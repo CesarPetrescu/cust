@@ -20978,7 +20978,6 @@ fn direct_double_named_row_address_preserves_const_width_lifetime_and_bounds() {
 #[test]
 fn two_dimensional_double_row_addresses_remain_consistently_unsupported() {
     for program in [
-        "struct Table { double rows[1][2]; }; int main(void) { return sizeof(&((struct Table){{{0}}}).rows[0]); }",
         "struct Table { double rows[1][2]; }; int main(void) { struct Table table = {{{0}}}; double *pointer = &table.rows; return *pointer != 0.0; }",
         "struct Table { double rows[1][2]; }; int main(void) { struct Table table = {{{0}}}; struct Table *owner = &table; double *pointer = &owner->rows; return *pointer != 0.0; }",
         "struct Table { double rows[1][2]; }; int main(void) { struct Table tables[1] = {{{{0}}}}; double *pointer = &tables[0].rows; return *pointer != 0.0; }",
@@ -20989,6 +20988,81 @@ fn two_dimensional_double_row_addresses_remain_consistently_unsupported() {
             "double pointers are not supported",
             "{program}"
         );
+    }
+}
+
+#[test]
+fn temporary_double_aggregate_field_row_address_keeps_hidden_owner() {
+    let program = r#"
+        struct Table { double rows[2][2]; };
+        int main(void) {
+            int index = 0;
+            double (*row)[2] = &((struct Table){{{1.5, 2.5}, {3.5, 4.5}}}).rows[index++];
+            if (index != 1 || row[1][0] != 3.5) return 1;
+            row[1][1] = 8.5;
+            if (row[1][1] != 8.5) return 2;
+            if (sizeof(&((struct Table){{{1.0, 2.0}, {3.0, 4.0}}}).rows[index++]) != sizeof(row)) return 3;
+            return index == 1 ? 0 : 4;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn temporary_double_whole_array_address_cannot_initialize_a_row_pointer() {
+    let source = r#"
+        struct T { double rows[2][2]; };
+        int main(void) {
+            double (*p)[2] = &((struct T){{{1,2},{3,4}}}).rows;
+            return (int)p[0][0];
+        }
+    "#;
+    assert_eq!(
+        interpret(source).unwrap_err().to_string(),
+        "pointer does not reference a two-dimensional array row"
+    );
+}
+
+#[test]
+fn temporary_double_whole_array_address_cannot_be_used_as_row_arithmetic() {
+    for source in [
+        "struct T { double rows[2][2]; }; int main(void) { double (*p)[2] = &((struct T){{{1,2},{3,4}}}).rows + 1; return (int)p[0][0]; }",
+        "struct T { double rows[2][2]; }; int main(void) { return sizeof(&((struct T){{{1,2},{3,4}}}).rows + 1); }",
+    ] {
+        assert_eq!(
+            interpret(source).unwrap_err().to_string(),
+            "double pointers are not supported",
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn temporary_double_aggregate_field_row_address_preserves_const_width_bounds_and_lifetime() {
+    for (source, message) in [
+        (
+            "struct T { const double rows[1][2]; }; int main(void) { double (*p)[2] = &((struct T){{{0}}}).rows[0]; return 0; }",
+            "cannot discard const qualifier",
+        ),
+        (
+            "struct T { const double rows[1][2]; }; int main(void) { const double (*p)[2] = &((struct T){{{0}}}).rows[0]; p[0][0] = 3.0; return 0; }",
+            "read-only",
+        ),
+        (
+            "struct T { double rows[1][3]; }; int main(void) { double (*p)[2] = &((struct T){{{0}}}).rows[0]; return 0; }",
+            "2 columns",
+        ),
+        (
+            "struct T { double rows[1][2]; }; int main(void) { double (*p)[2] = &((struct T){{{0}}}).rows[1]; return (int)p[0][0]; }",
+            "out of bounds",
+        ),
+        (
+            "struct T { double rows[1][2]; }; double (*escape(void))[2] { return &((struct T){{{1.0, 2.0}}}).rows[0]; } int main(void) { return (int)escape()[0][0]; }",
+            "out-of-scope",
+        ),
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(error.contains(message), "{source}: {error}");
     }
 }
 

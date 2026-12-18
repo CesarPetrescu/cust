@@ -2,7 +2,11 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-09-24
+Last updated: 2026-12-18
+
+## 2026-12-18 — Row addresses in compound literals
+
+`&((struct Table){...}).rows[i]` now produces a pointer into a fixed two-dimensional double array with the enclosing literal as its owner. The evaluated index runs once. An index inside `sizeof` has no side effects. Four focused tests cover these cases, width, const, bounds, lifetime, and rejection of whole-array addresses as row pointers. The C11 fixture and Cust both return 14. Formatting, Clippy, 2,697 host tests, Docker tests and the container example passed.
 
 Roadmap advancement (2026-09-24, indexed double aggregate row addresses): `&tables[j].rows[i]` now offsets the typed row base of the selected struct-array element instead of yielding a scalar pointer. Focused RED was `pointer does not reference a two-dimensional array row`, followed by the double-pointer classifier boundary; both focused tests are GREEN. Registered strict C11 oracle returns 14, with by-value copy isolation, index-once, width, const, bounds, lexical expiry and non-evaluating `sizeof` covered. Independent pre-gate review returned `AI_REVIEW:CLEAR`; formatting, strict Clippy, full Cargo tests and local compiler oracle passed. Both Docker Compose test and rebuilt runtime gates passed (runtime output `10`). Aggregate pointer-to-row fields and temporary aggregate row addresses remain distinct candidates.
 

@@ -4,9 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
-Completed this run (2026-09-24): indexed double aggregate row address `&tables[j].rows[i]`. The RED exposed scalar-pointer evaluation followed by a double-pointer guard; existing typed field-base and owner attachment now preserve row width/path without new storage. Two focused interpreter tests, strict C11 oracle, independent review, and local gates cover copy isolation, both indexes once, non-evaluation, const, bounds, width and lifetime.
+### 2026-12-18 — Check signed offsets from a live row pointer
 
-Current selection: reproduce `struct View { double (*rows)[2]; };` over live `double[R][2]` storage; implement only if separate field slot/copy/type/const/owner/`sizeof` handling is bounded. If disproportionate, investigate `&((struct Table){{...}}).rows[i]` with hidden-root lifetime, const, width, one-time index and non-evaluation tests. TODO 446 remains deferred without a demonstrated comma fallback.
+For `double a[2][2] = {{1,2},{3,4}}; double (*p)[2] = &a[1];`, native C returns 2 from `(int)p[-1][1]`. Cust accepts the equivalent `(p-1)[0][1]` but rejects the negative subscript before adding the base row. Reproduce in `checked_two_dimensional_array_index`. Cover reads and writes within the same live array, including a compound literal. Reject offsets before the first row, one-past dereferences, invalid columns and writes through const pointers. Keep owner checks and evaluate each index once.
+
+The compound literal case `&((struct Table){...}).rows[i]` is complete. Keep `struct View { double (*rows)[2]; };` as a separate field storage design with copy, const, width, lifetime and `sizeof` tests. TODO 446 remains deferred without a demonstrated comma fallback.
+
+## Earlier selections and completions
+
+Completed this run (2026-09-24): indexed double aggregate row address `&tables[j].rows[i]`. The RED exposed scalar-pointer evaluation followed by a double-pointer guard; existing typed field-base and owner attachment now preserve row width/path without new storage. Two focused interpreter tests, strict C11 oracle, independent review, and local gates cover copy isolation, both indexes once, non-evaluation, const, bounds, width and lifetime.
 
 Historical completion (2026-09-24): arrow-backed fixed double aggregate field row address `&owner->rows[i]`. Focused RED exposed a scalar pointer where metadata promised a row pointer; the narrow row-base runtime route preserves owner/path/width. Interpreter positive and negative tests, one registered warning-clean C11 oracle, and non-evaluating `sizeof` cover this bounded alternative to pointer-to-row fields.
 

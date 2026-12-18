@@ -4,7 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
-None. Indexed double aggregate-field row addresses passed focused interpreter/compiler-oracle tests, independent read-only `AI_REVIEW:CLEAR` review, and all local/Docker gates. Aggregate double row-pointer fields require a separate storage design, not an active gate blocker.
+None.
+
+### 2026-12-18 — Recovered the interrupted compound literal change
+
+The prior run stopped before verification and publication. Reproduced its failure against the previous commit and fixed an additional regression where a whole array could initialize a row pointer. The focused cases, compiler comparison and full host and container checks passed.
 
 ### 2026-09-24 — Indexed aggregate-array double row addresses
 

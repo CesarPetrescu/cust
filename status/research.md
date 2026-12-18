@@ -2,6 +2,12 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-18 — Compound literal row addresses
+
+- The previous interpreter rejected the new C11 fixture with `double pointers are not supported`. The interpreter now records the subscript during address lowering and keeps the hidden aggregate owner with the row. The registered fixture returns 14 in both Cust and the native compiler.
+- GCC with `-std=c11 -Wall -Werror` rejects assigning `&literal.rows` of type `double (*)[2][2]` to `double (*)[2]`. The partial implementation accepted it. Only the indexed form may use the new row representation. Tests also exclude whole-array addition in evaluated and unevaluated expressions.
+- For a pointer to row 1 in a two-row array, the native compiler gives 2 for both `p[-1][1]` and `(p-1)[0][1]` when row 0 is `{1,2}`. Cust rejects the former even for an ordinary named array. This gap is independent of literal storage.
+
 ## 2026-09-24 — Indexed aggregate-array double row addresses
 
 - Evaluated candidate impacts: pointer-to-row aggregate fields would need separate pointer slot/type/initializer/copy/const/lifetime metadata; temporary aggregate field addresses need captured hidden-root lifetime; indexed aggregate-array row addresses reused established `StructElement` field-backed row pointers with a narrower representation and an exact failing C program. TODO 446 comma diagnostics remain deferred without a demonstrated failure.

@@ -682,6 +682,8 @@ enum Expr {
     AddressOfAggregateField {
         aggregate: Box<Expr>,
         fields: Vec<String>,
+        // Distinguish &temporary.rows[i] from &temporary.rows + i (whole-array pointer).
+        row_subscript: bool,
     },
     ArrayLiteral {
         elem_type: CType,
@@ -14881,6 +14883,7 @@ impl Parser {
                 | Expr::AddressOfAggregateField {
                     aggregate: pointer,
                     fields,
+                    ..
                 }
                 | Expr::AggregateFieldGet {
                     aggregate: pointer,
@@ -15817,7 +15820,9 @@ impl Parser {
                     return Err(CustError::new("unary plus/minus requires a scalar operand"));
                 }
             }
-            Expr::AddressOfAggregateField { aggregate, fields } => {
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => {
                 self.validate_integer_constant_generic_association_constraints(
                     aggregate,
                     local_constants,
@@ -19581,9 +19586,11 @@ impl Parser {
                 init,
                 read_only,
             }),
-            Expr::AggregateFieldGet { aggregate, fields } => {
-                Ok(Expr::AddressOfAggregateField { aggregate, fields })
-            }
+            Expr::AggregateFieldGet { aggregate, fields } => Ok(Expr::AddressOfAggregateField {
+                aggregate,
+                fields,
+                row_subscript: false,
+            }),
             Expr::StringGet { values, index } => Ok(Expr::Binary(
                 Box::new(Expr::StringLiteral(values)),
                 BinaryOp::Add,
@@ -19597,7 +19604,11 @@ impl Parser {
                         ) =>
                     {
                         Ok(Expr::Binary(
-                            Box::new(Expr::AddressOfAggregateField { aggregate, fields }),
+                            Box::new(Expr::AddressOfAggregateField {
+                                aggregate,
+                                fields,
+                                row_subscript: true,
+                            }),
                             BinaryOp::Add,
                             right,
                         ))
@@ -22298,6 +22309,9 @@ impl Interpreter {
                 | Expr::AddressOfStructElementArrayField { .. }
                 | Expr::AddressOfStructPtrArrayField { .. }
                 if self.array2d_row_pointer_element_type(expr) == Some(CType::Double))
+            || matches!(expr, Expr::Binary(left, BinaryOp::Add, _)
+                if matches!(left.as_ref(), Expr::AddressOfAggregateField { row_subscript: true, .. })
+                    && self.array2d_row_pointer_element_type(left) == Some(CType::Double))
         {
             return false;
         }
@@ -22453,7 +22467,9 @@ impl Interpreter {
                             )
                     )
             }
-            Expr::AddressOfAggregateField { aggregate, fields } => self
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => self
                 .aggregate_expr_type_name(aggregate)
                 .is_ok_and(|type_name| {
                     self.aggregate_double_field_pointer_is_unsupported(&type_name, fields, true)
@@ -28969,7 +28985,9 @@ impl Interpreter {
                     },
                 )
             }
-            Expr::AddressOfAggregateField { aggregate, fields } => {
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => {
                 let DeclType::Struct(type_name) =
                     self.non_evaluating_generic_selection_type(aggregate, aliases)?
                 else {
@@ -29607,7 +29625,9 @@ impl Interpreter {
                 pointer: pointer.clone(),
                 fields: fields.clone(),
             }),
-            Expr::AddressOfAggregateField { aggregate, fields } => Some(Expr::AggregateFieldGet {
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => Some(Expr::AggregateFieldGet {
                 aggregate: aggregate.clone(),
                 fields: fields.clone(),
             }),
@@ -38085,7 +38105,9 @@ impl Interpreter {
             | Expr::AddressOfStructPtrField { .. } => {
                 self.non_evaluating_field_expr_targets_supported_double_memory_object(expr)
             }
-            Expr::AddressOfAggregateField { aggregate, fields } => {
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => {
                 self.aggregate_literal_field_metadata(aggregate, fields)
                     .is_ok_and(|metadata| {
                         metadata.is_some_and(|(field_type, _, _)| {
@@ -40075,7 +40097,9 @@ impl Interpreter {
                     matches!(expr, Expr::AddressOfStructPtrArrayField { .. }),
                 )
             }
-            Expr::AddressOfAggregateField { aggregate, fields } => {
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => {
                 Self::validate_non_evaluating_expression_depth(aggregate)?;
                 (
                     Some(Expr::AggregateFieldGet {
@@ -40130,9 +40154,9 @@ impl Interpreter {
             Expr::AddressOfStructPtrField { pointer, fields } => {
                 self.struct_pointer_expr_field_metadata(pointer, fields)?
             }
-            Expr::AddressOfAggregateField { aggregate, fields } => {
-                self.aggregate_literal_field_metadata(aggregate, fields)?
-            }
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => self.aggregate_literal_field_metadata(aggregate, fields)?,
             _ => None,
         };
         if let Some((StructFieldType::PointerOutput(pointee), _, _)) = metadata {
@@ -42693,29 +42717,28 @@ impl Interpreter {
             Expr::AddressOfAggregateLiteral { type_name, .. } => {
                 Ok(Some(PointeeType::Struct(type_name.clone())))
             }
-            Expr::AddressOfAggregateField { aggregate, fields } => {
-                match self.aggregate_literal_field_metadata(aggregate, fields)? {
-                    Some((StructFieldType::Scalar(ty), _, _)) => Ok(Some(PointeeType::Scalar(ty))),
-                    Some((StructFieldType::Array(elem_type, _), _, _)) => {
-                        Ok(Some(PointeeType::Scalar(elem_type)))
-                    }
-                    Some((StructFieldType::Array2D(_, _, _), _, _)) => Ok(None),
-                    Some((StructFieldType::Struct(type_name), _, _)) => {
-                        Ok(Some(PointeeType::Struct(type_name)))
-                    }
-                    Some((StructFieldType::StructArray(type_name, _), _, _)) => {
-                        Ok(Some(PointeeType::Struct(type_name)))
-                    }
-                    Some((StructFieldType::Pointer(ty), _, _)) => Ok(Some(ty)),
-                    Some((
-                        StructFieldType::PointerOutput(_)
-                        | StructFieldType::PointerOutputArray(_, _),
-                        _,
-                        _,
-                    )) => Ok(None),
-                    None => Ok(None),
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => match self.aggregate_literal_field_metadata(aggregate, fields)? {
+                Some((StructFieldType::Scalar(ty), _, _)) => Ok(Some(PointeeType::Scalar(ty))),
+                Some((StructFieldType::Array(elem_type, _), _, _)) => {
+                    Ok(Some(PointeeType::Scalar(elem_type)))
                 }
-            }
+                Some((StructFieldType::Array2D(_, _, _), _, _)) => Ok(None),
+                Some((StructFieldType::Struct(type_name), _, _)) => {
+                    Ok(Some(PointeeType::Struct(type_name)))
+                }
+                Some((StructFieldType::StructArray(type_name, _), _, _)) => {
+                    Ok(Some(PointeeType::Struct(type_name)))
+                }
+                Some((StructFieldType::Pointer(ty), _, _)) => Ok(Some(ty)),
+                Some((
+                    StructFieldType::PointerOutput(_) | StructFieldType::PointerOutputArray(_, _),
+                    _,
+                    _,
+                )) => Ok(None),
+                None => Ok(None),
+            },
             Expr::AggregateFieldGet { aggregate, fields }
             | Expr::AggregateFieldSet {
                 aggregate, fields, ..
@@ -43134,7 +43157,9 @@ impl Interpreter {
                     _ => None,
                 }),
             Expr::AggregateFieldGet { aggregate, fields }
-            | Expr::AddressOfAggregateField { aggregate, fields } => self
+            | Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => self
                 .aggregate_literal_field_metadata(aggregate, fields)
                 .ok()
                 .flatten()
@@ -44593,7 +44618,9 @@ impl Interpreter {
                     )
             }
             Expr::AggregateFieldGet { aggregate, fields }
-            | Expr::AddressOfAggregateField { aggregate, fields } => self
+            | Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => self
                 .aggregate_pointer_argument_union_field_paths_with_calls(
                     aggregate,
                     parameter_provenance,
@@ -46179,7 +46206,9 @@ impl Interpreter {
                 .is_some_and(|(field_type, _, points_to_const)| {
                     matches!(field_type, StructFieldType::Pointer(_)) && points_to_const
                 }),
-            Expr::AddressOfAggregateField { aggregate, fields } => self
+            Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => self
                 .aggregate_literal_field_metadata(aggregate, fields)
                 .ok()
                 .flatten()
@@ -48282,6 +48311,7 @@ impl Interpreter {
         &mut self,
         aggregate: &Expr,
         fields: &[String],
+        row_subscript: bool,
     ) -> CustResult<PointerValue> {
         let Expr::AggregateLiteral {
             type_name, init, ..
@@ -48300,6 +48330,16 @@ impl Interpreter {
                             name,
                             element_index: None,
                             fields: fields.to_vec(),
+                        })
+                    }
+                    StructFieldValue::Array { value, .. }
+                        if row_subscript && value.borrow().dimensions.is_some() =>
+                    {
+                        Ok(PointerValue::Array2DRow {
+                            array: Rc::clone(value),
+                            source_name: Some(name.clone()),
+                            row: 0,
+                            owner: Some(ArrayPointerOwner { scope_id, name }),
                         })
                     }
                     StructFieldValue::Array { value, .. } => Ok(PointerValue::ArrayBase {
@@ -52305,9 +52345,15 @@ impl Interpreter {
             Expr::AddressOfAggregateLiteral {
                 type_name, init, ..
             } => self.make_aggregate_compound_literal_pointer(type_name, init),
-            Expr::AddressOfAggregateField { aggregate, fields } => {
-                self.make_aggregate_compound_literal_field_pointer(aggregate, fields)
-            }
+            Expr::AddressOfAggregateField {
+                aggregate,
+                fields,
+                row_subscript,
+            } => self.make_aggregate_compound_literal_field_pointer(
+                aggregate,
+                fields,
+                *row_subscript,
+            ),
             Expr::StringLiteral(values) => Ok(PointerValue::ArrayBase {
                 array: Rc::new(RefCell::new(ArrayValue::read_only(values.clone()))),
                 source_name: None,
@@ -53495,7 +53541,16 @@ impl Interpreter {
     ) -> CustResult<PointerValue> {
         let left_is_pointer = self.expr_is_pointer_value(left);
         let right_is_pointer = self.expr_is_pointer_value(right);
-        if self.expr_is_unsupported_double_pointer(left)
+        if (self.expr_is_unsupported_double_pointer(left)
+            && !(op == BinaryOp::Add
+                && matches!(
+                    left,
+                    Expr::AddressOfAggregateField {
+                        row_subscript: true,
+                        ..
+                    }
+                )
+                && self.array2d_row_pointer_element_type(left) == Some(CType::Double)))
             || self.expr_is_unsupported_double_pointer(right)
         {
             return Err(CustError::new("double pointers are not supported"));
@@ -58096,7 +58151,11 @@ impl Interpreter {
             }
             if let Expr::Binary(left, _, right) = expr
                 && (self.expr_is_unsupported_double_pointer(expr)
-                    || self.expr_is_unsupported_double_pointer(left)
+                    || (self.expr_is_unsupported_double_pointer(left)
+                        && !matches!(expr, Expr::Binary(_, BinaryOp::Add, _)
+                            if matches!(left.as_ref(), Expr::AddressOfAggregateField { row_subscript: true, .. })
+                                && self.array2d_row_pointer_element_type(left)
+                                    == Some(CType::Double)))
                     || self.expr_is_unsupported_double_pointer(right))
             {
                 return Err(CustError::new("double pointers are not supported"));
@@ -58125,6 +58184,18 @@ impl Interpreter {
             ) && self.expr_is_unsupported_double_pointer(expr)
             {
                 return Err(CustError::new("double pointers are not supported"));
+            }
+            if let Expr::Binary(left, BinaryOp::Add, index) = expr
+                && let Expr::AddressOfAggregateField {
+                    aggregate,
+                    row_subscript: true,
+                    ..
+                } = left.as_ref()
+                && self.array2d_row_pointer_element_type(left) == Some(CType::Double)
+            {
+                self.sizeof_expr(aggregate)?;
+                self.validate_array_subscript(index)?;
+                return Ok(POINTER_SIZE);
             }
             if let Some((base, index)) = Self::array2d_indexed_row_base(expr)
                 && self.array2d_row_pointer_element_type(&base).is_some()
