@@ -4,6 +4,10 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-18
 
+## 2026-12-18 — Signed row-pointer subscripts
+
+A row pointer such as `double (*row)[2] = &values[1];` now supports `row[-1][1]` for reads and writes. The root cause was converting the relative row to `usize` before adding the pointer's base row; checked signed arithmetic now resolves the absolute row while preserving owner/liveness and const checks. Six focused tests cover named and compound-literal owners, single evaluation, non-evaluating `sizeof`, bounds, columns, and const writes. The registered C11 fixture and native compiler both return 0. Independent Codex review returned `AI_REVIEW:CLEAR`; formatting, Clippy, full Cargo tests, Docker tests, and the container example passed.
+
 ## 2026-12-18 — Row addresses in compound literals
 
 `&((struct Table){...}).rows[i]` now produces a pointer into a fixed two-dimensional double array with the enclosing literal as its owner. The evaluated index runs once. An index inside `sizeof` has no side effects. Four focused tests cover these cases, width, const, bounds, lifetime, and rejection of whole-array addresses as row pointers. The C11 fixture and Cust both return 14. Formatting, Clippy, 2,697 host tests, Docker tests and the container example passed.

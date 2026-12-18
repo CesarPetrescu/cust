@@ -33254,6 +33254,100 @@ fn adjusted_two_dimensional_array_row_pointer_arithmetic_matches_fixture() {
 }
 
 #[test]
+fn explicit_two_dimensional_row_pointers_support_negative_row_offsets() {
+    let program = r#"
+        int main(void) {
+            double values[2][2] = {{1, 2}, {3, 4}};
+            double (*row)[2] = &values[1];
+            return (int)row[-1][1];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(2));
+}
+
+#[test]
+fn negative_row_offsets_support_writes_and_single_evaluation() {
+    let program = r#"
+        int main(void) {
+            double values[2][2] = {{1, 2}, {3, 4}};
+            double (*row)[2] = &values[1];
+            int marker = 0;
+            row[marker++ - 1][1] = 6;
+            if (marker != 1) return 1;
+            row[-1][marker++ - 1] += 2;
+            if (marker != 2) return 2;
+            return (int)values[0][1] + (int)values[0][0];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(9));
+}
+
+#[test]
+fn negative_row_offsets_preserve_compound_literal_owners() {
+    let program = r#"
+        struct Table { double rows[2][2]; };
+        int main(void) {
+            double (*row)[2] = &((struct Table){{{1, 2}, {3, 4}}}).rows[1];
+            row[-1][0] = 5;
+            return (int)row[-1][0];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(5));
+}
+
+#[test]
+fn negative_row_offsets_match_fixture() {
+    let program = include_str!("fixtures/compat/valid/negative_row_offsets.c");
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn negative_row_offsets_are_non_evaluating_in_sizeof() {
+    let program = r#"
+        int main(void) {
+            double values[2][2] = {{1, 2}, {3, 4}};
+            double (*row)[2] = &values[1];
+            int marker = 0;
+            if (sizeof(row[marker++ - 1][marker++]) != sizeof(double)) return 1;
+            if (marker != 0) return 2;
+            return (int)row[-1][1];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(2));
+}
+
+#[test]
+fn negative_row_offsets_preserve_bounds_and_const_diagnostics() {
+    let cases = [
+        (
+            "int main(void) { double values[2][2] = {{1, 2}, {3, 4}}; double (*row)[2] = &values[1]; return (int)row[-2][1]; }",
+            "array 'row' first dimension index -2 out of bounds for length 1",
+        ),
+        (
+            "int main(void) { double values[2][2] = {{1, 2}, {3, 4}}; double (*row)[2] = &values[1]; return (int)row[1][1]; }",
+            "array 'row' first dimension index 1 out of bounds for length 1",
+        ),
+        (
+            "int main(void) { double values[2][2] = {{1, 2}, {3, 4}}; double (*row)[2] = &values[1]; return (int)row[-1][2]; }",
+            "array 'row' second dimension index 2 out of bounds for length 2",
+        ),
+        (
+            "int main(void) { double values[2][2] = {{1, 2}, {3, 4}}; const double (*row)[2] = &values[1]; row[-1][1] = 5; return 0; }",
+            "cannot modify read-only array 'row'",
+        ),
+    ];
+
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
 fn explicit_two_dimensional_row_pointer_declarations_support_reads_writes_and_offsets() {
     let program = r#"
         int main(void) {

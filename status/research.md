@@ -2,6 +2,11 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-18 — Signed row-pointer subscripts
+
+- C11 N1570 §6.5.2.1 defines subscripting through pointer addition, so a negative relative row is valid when the absolute row remains in the same array (https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf). The native oracle returned 2 for the minimal `p[-1][1]` repro and 0 for the registered read/write fixture.
+- Before the fix, Cust rejected the relative `-1` while converting it to `usize`; `(p-1)[0][1]` already worked because pointer arithmetic had adjusted the stored base row. The implementation now checks `i64` base-plus-offset arithmetic before converting to `usize`, preserving existing diagnostics for invalid absolute rows and leaving column, const, owner, and `sizeof` paths unchanged.
+
 ## 2026-12-18 — Compound literal row addresses
 
 - The previous interpreter rejected the new C11 fixture with `double pointers are not supported`. The interpreter now records the subscript during address lowering and keeps the hidden aggregate owner with the row. The registered fixture returns 14 in both Cust and the native compiler.

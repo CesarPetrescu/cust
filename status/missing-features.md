@@ -2,6 +2,10 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-18 — Negative row offsets completed
+
+Signed relative row subscripts now work through an existing row pointer, including `row[-1][1]` for a pointer to the second row. The fix uses checked signed base-plus-offset arithmetic and retains bounds, owner, const, and non-evaluation behavior. A strict C11 fixture covers reads, writes, index-once evaluation, and compound-literal ownership. Still missing: `struct View { double (*rows)[2]; };` needs distinct pointer-slot storage with width, pointee/slot constness, copy, call, lifetime, and `sizeof` acceptance tests.
+
 ## 2026-12-18 — Compound literal row addresses completed
 
 The fixed double array in a compound literal now supports `&literal.rows[i]` with a typed row and a tracked owner. A field declared as `double (*rows)[2]` still requires distinct pointer storage. Test that future feature by copying a view, writing through the copy while the array is live, and rejecting access after its owner expires.

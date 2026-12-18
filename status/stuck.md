@@ -6,6 +6,10 @@ Use this file to log blockers that need user input or deeper research.
 
 None.
 
+### 2026-12-18 — Signed row-offset verification timeout resolved
+
+The first foreground Docker test wait reached its 600-second window without a test failure; a subsequent complete `docker compose run --rm test` invocation exited 0, and `docker compose run --rm cust` also exited 0 with output `10`. No active blocker remains.
+
 ### 2026-12-18 — Recovered the interrupted compound literal change
 
 The prior run stopped before verification and publication. Reproduced its failure against the previous commit and fixed an additional regression where a whole array could initialize a row pointer. The focused cases, compiler comparison and full host and container checks passed.

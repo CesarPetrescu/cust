@@ -54448,24 +54448,17 @@ impl Interpreter {
             .borrow()
             .dimensions
             .ok_or_else(|| CustError::new(format!("array '{name}' is not two-dimensional")))?;
-        let Ok(relative_row) = usize::try_from(row_value) else {
-            return Err(CustError::new(format!(
-                "array '{name}' first dimension index {row_value} out of bounds for length {}",
-                rows - base_row
-            )));
-        };
-        let Some(row_index) = base_row.checked_add(relative_row) else {
-            return Err(CustError::new(format!(
-                "array '{name}' first dimension index {row_value} out of bounds for length {}",
-                rows - base_row
-            )));
-        };
-        if row_index >= rows {
-            return Err(CustError::new(format!(
-                "array '{name}' first dimension index {row_value} out of bounds for length {}",
-                rows - base_row
-            )));
-        }
+        let row_index = i64::try_from(base_row)
+            .ok()
+            .and_then(|base_row| base_row.checked_add(row_value))
+            .and_then(|row| usize::try_from(row).ok())
+            .filter(|row| *row < rows)
+            .ok_or_else(|| {
+                CustError::new(format!(
+                    "array '{name}' first dimension index {row_value} out of bounds for length {}",
+                    rows.saturating_sub(base_row)
+                ))
+            })?;
         let Ok(column_index) = usize::try_from(column_value) else {
             return Err(CustError::new(format!(
                 "array '{name}' second dimension index {column_value} out of bounds for length {columns}"

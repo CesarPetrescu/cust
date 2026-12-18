@@ -4,7 +4,11 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
-### 2026-12-18 — Check signed offsets from a live row pointer
+### 2026-12-18 — Pointer-to-row aggregate fields
+
+Completed signed row subscripts: `row[-1][1]` now resolves relative to the row pointer's stored base with checked signed arithmetic, while invalid absolute rows, columns, const writes, and expired owners remain rejected. Next investigate `struct View { double (*rows)[2]; };`: reproduce initialization and copying, then define acceptance tests for row width, pointer-slot versus pointee constness, assignment/calls, owner lifetime, signed offsets, and non-evaluating `sizeof`. TODO 446 remains deferred without a demonstrated comma fallback.
+
+### Completed (2026-12-18) — Check signed offsets from a live row pointer
 
 For `double a[2][2] = {{1,2},{3,4}}; double (*p)[2] = &a[1];`, native C returns 2 from `(int)p[-1][1]`. Cust accepts the equivalent `(p-1)[0][1]` but rejects the negative subscript before adding the base row. Reproduce in `checked_two_dimensional_array_index`. Cover reads and writes within the same live array, including a compound literal. Reject offsets before the first row, one-past dereferences, invalid columns and writes through const pointers. Keep owner checks and evaluate each index once.
 
