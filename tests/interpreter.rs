@@ -20976,6 +20976,167 @@ fn direct_double_named_row_address_preserves_const_width_lifetime_and_bounds() {
 }
 
 #[test]
+fn pointer_to_row_aggregate_fields_support_initialization_copy_and_call() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        int read(struct View view) {
+            struct View copy = view;
+            return (int)(copy.rows[1][0] * 1);
+        }
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct View view = {values};
+            return (int)read(view);
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(3));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_support_direct_writes_and_sizeof() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct View view = {values};
+            if (sizeof(view.rows) != sizeof(double *)) return 1;
+            view.rows[0][1] = 5.0;
+            return values[0][1] == 5.0 ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_reject_const_pointee_writes() {
+    let program = r#"
+        struct View { const double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct View view = {values};
+            view.rows[0][0] = 5.0;
+            return 0;
+        }
+    "#;
+
+    assert!(interpret(program).is_err());
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_separate_slot_and_pointee_const() {
+    let const_container = r#"
+        struct View { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            const struct View view = {values};
+            view.rows[0][0] = 5.0;
+            return values[0][0] == 5.0 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(const_container), Ok(0));
+
+    let const_slot = r#"
+        struct View { double (* const rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct View view = {values};
+            view.rows[0][0] = 5.0;
+            return values[0][0] == 5.0 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(const_slot), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_validate_slot_assignment() {
+    let valid = r#"
+        struct View { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct View view = {values};
+            view.rows = values + 1;
+            return view.rows[0][0] == 3.0 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    let invalid = r#"
+        struct View { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            double scalar = 1.0;
+            struct View view = {values};
+            view.rows = &scalar;
+            return 0;
+        }
+    "#;
+    assert!(interpret(invalid).is_err());
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_ignore_slot_const_for_pointee_reads() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct ConstSlotView { double (* const rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            const struct View const_view = {values};
+            struct View view = {const_view.rows};
+            struct ConstSlotView slot_view = {values};
+            struct ConstSlotView slot_copy = {slot_view.rows};
+            return view.rows[1][0] == 3.0 && slot_copy.rows[1][0] == 3.0 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_preserve_safety_and_non_evaluation() {
+    let valid = r#"
+        struct View { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct View view = {values};
+            int marker = 0;
+            if (sizeof(view.rows[marker++][marker++]) != sizeof(double)) return 1;
+            if (marker != 0) return 2;
+            view.rows = values + 1;
+            return view.rows[0][1] == 4.0 ? 0 : 3;
+        }
+    "#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    for (source, expected) in [
+        (
+            "struct View { double (*rows)[2]; }; int main(void) { double values[2][3] = {{0}}; struct View view = {values}; return 0; }",
+            "row pointer expected a two-dimensional double array with 2 columns",
+        ),
+        (
+            "struct View { double (* const rows)[2]; }; int main(void) { double values[2][2] = {{0}}; struct View view = {values}; view.rows = values + 1; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { const double (*rows)[2]; }; int main(void) { double values[2][2] = {{0}}; struct View view = {values}; view.rows[0][0] = 1.0; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { double (*rows)[2]; }; int main(void) { double values[2][2] = {{0}}; struct View view = {values}; return (int)view.rows[2][0]; }",
+            "out of bounds",
+        ),
+    ] {
+        assert!(
+            interpret(source)
+                .unwrap_err()
+                .to_string()
+                .contains(expected),
+            "{source}"
+        );
+    }
+}
+
+#[test]
 fn two_dimensional_double_row_addresses_remain_consistently_unsupported() {
     for program in [
         "struct Table { double rows[1][2]; }; int main(void) { struct Table table = {{{0}}}; double *pointer = &table.rows; return *pointer != 0.0; }",

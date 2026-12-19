@@ -2,9 +2,9 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
-## 2026-12-19 — Pointer-to-row aggregate fields remain missing; design accepted
+## 2026-12-19 — Direct pointer-to-row fields completed; embedded routes remain
 
-The reproducible declaration and nested compound-write gaps are documented in `references/cust-pointer-to-row-aggregate-fields-design.md`. The accepted representation is the existing pointer slot plus `PointerValue::Array2DRow`, with `StructFieldDef::row_columns` as metadata; no new storage enum variants. Acceptance still requires direct initialization/copy/call, embedded-element reads/writes, all const combinations, width/bounds/owner checks, one-time index evaluation, non-evaluating `sizeof`, and a warning-free native fixture. Unions, pointer arrays, recursive derivatives, and whole-object byte access remain excluded from the first slice.
+Direct `double (*rows)[C]` aggregate fields now support initialization, by-value copy/call, direct reads/writes, slot assignment, const/width/bounds handling, and non-evaluating `sizeof` using the existing pointer slot plus `PointerValue::Array2DRow` and `StructFieldDef::row_columns`. Seven focused interpreter tests and a warning-free native fixture pass. The remaining missing slice is embedded aggregate-element access such as `views.items[0].rows[-1][1] += 1.0`, plus arrow/root-element parity and explicit owner/lifetime coverage. Unions, pointer arrays, recursive derivatives, and whole-object byte access remain excluded.
 
 ## 2026-12-18 — Negative row offsets completed
 

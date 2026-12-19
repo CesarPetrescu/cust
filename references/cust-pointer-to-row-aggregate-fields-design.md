@@ -1,6 +1,6 @@
 # Pointer-to-row aggregate fields: implementation decision
 
-Status: design only (2026-12-19). No runtime implementation is included in this run.
+Status: direct-field slice implemented and verified on 2026-12-19; embedded-element, arrow/root-element, and remaining lifetime/conformance phases are still pending.
 
 ## Reproducible before-state
 

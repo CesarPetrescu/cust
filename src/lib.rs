@@ -823,6 +823,7 @@ struct StructFieldDef {
     ty: StructFieldType,
     is_const: bool,
     points_to_const: bool,
+    row_columns: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9195,6 +9196,38 @@ impl Parser {
         )
     }
 
+    fn parenthesized_pointer_declarator_is_row_at(&self, index: usize) -> bool {
+        if !matches!(
+            (
+                self.tokens.get(index).map(|token| &token.kind),
+                self.tokens.get(index + 1).map(|token| &token.kind)
+            ),
+            (Some(Token::LParen), Some(Token::Star))
+        ) {
+            return false;
+        }
+
+        let mut cursor = self.skip_type_qualifiers_at(index + 2);
+        if !matches!(
+            self.tokens.get(cursor).map(|token| &token.kind),
+            Some(Token::Ident(_))
+        ) {
+            return false;
+        }
+        cursor += 1;
+        cursor = self.skip_type_qualifiers_at(cursor);
+        if !matches!(
+            self.tokens.get(cursor).map(|token| &token.kind),
+            Some(Token::RParen)
+        ) {
+            return false;
+        }
+        matches!(
+            self.tokens.get(cursor + 1).map(|token| &token.kind),
+            Some(Token::LBracket)
+        )
+    }
+
     fn starts_malformed_function_definition(&self) -> bool {
         let type_start = self.skip_type_qualifiers_at(self.pos);
         if let Some(mut index) = self
@@ -13406,7 +13439,7 @@ impl Parser {
                     ));
                 }
                 let is_pointer = has_explicit_star || matches!(decl_type, DeclType::Pointer { .. });
-                let (is_const, points_to_const) = if is_pointer {
+                let (mut is_const, mut points_to_const) = if is_pointer {
                     if has_explicit_star {
                         (post_star_const, leading_const)
                     } else {
@@ -13415,7 +13448,9 @@ impl Parser {
                 } else {
                     (leading_const, false)
                 };
-                let ty = match decl_type.clone() {
+                let mut row_columns = None;
+                let mut parsed_row_name = None;
+                let mut ty = match decl_type.clone() {
                     DeclType::PointerOutputArray(_, _) => {
                         unreachable!("output array metadata is not a declaration specifier")
                     }
@@ -13482,6 +13517,33 @@ impl Parser {
                     DeclType::Struct(type_name) => StructFieldType::Struct(type_name),
                 };
                 if !has_explicit_star
+                    && matches!(&ty, StructFieldType::Scalar(CType::Double))
+                    && self.check(&Token::LParen)
+                    && self.parenthesized_pointer_declarator_is_row_at(self.pos)
+                {
+                    self.expect(Token::LParen)?;
+                    self.expect(Token::Star)?;
+                    let row_slot_const = self.consume_type_qualifiers();
+                    parsed_row_name =
+                        Some(self.parse_declarator_name("row pointer field name after '*'")?);
+                    self.expect_closing_paren_after("row pointer aggregate field declarator")?;
+                    self.expect(Token::LBracket)?;
+                    let columns = self.expect_array_len()?;
+                    self.expect_closing_bracket_after("row pointer aggregate field width")?;
+                    if self.check(&Token::LBracket) {
+                        return Err(Self::error_at(
+                            "row pointer aggregate fields with more than two dimensions are not supported"
+                                .to_string(),
+                            self.peek_located(),
+                        ));
+                    }
+                    row_columns = Some(columns);
+                    is_const = row_slot_const;
+                    points_to_const = leading_const || embedded_qualifier || alias_is_qualified;
+                    ty = StructFieldType::Pointer(PointeeType::Scalar(CType::Double));
+                }
+                if !has_explicit_star
+                    && row_columns.is_none()
                     && self.check(&Token::LParen)
                     && matches!(self.peek_next(), Token::Star)
                 {
@@ -13496,8 +13558,11 @@ impl Parser {
                         self.peek_located(),
                     ));
                 }
-                let name =
-                    self.parse_declarator_name(&format!("{keyword} field name after type"))?;
+                let name = if let Some(name) = parsed_row_name {
+                    name
+                } else {
+                    self.parse_declarator_name(&format!("{keyword} field name after type"))?
+                };
                 if self.check(&Token::Colon) {
                     return Err(Self::error_at(
                         "bit-field aggregate fields are not supported".to_string(),
@@ -13510,7 +13575,9 @@ impl Parser {
                         self.previous(),
                     ));
                 }
-                let ty = if self.matches(&Token::LBracket) {
+                let ty = if row_columns.is_some() {
+                    ty
+                } else if self.matches(&Token::LBracket) {
                     if self.check(&Token::RBracket) {
                         return Err(Self::error_at(
                             "flexible array aggregate fields are not supported".to_string(),
@@ -13644,6 +13711,7 @@ impl Parser {
                     ty,
                     is_const,
                     points_to_const,
+                    row_columns,
                 });
                 if !self.matches(&Token::Comma) {
                     break;
@@ -27412,6 +27480,19 @@ impl Interpreter {
         type_name: &str,
         fields: &[String],
     ) -> CustResult<DeclType> {
+        if let Some(columns) = self.aggregate_row_pointer_columns(type_name, fields)
+            && let Some((
+                StructFieldType::Pointer(PointeeType::Scalar(elem_type)),
+                _,
+                points_to_const,
+            )) = self.aggregate_type_field_metadata(type_name, fields)?
+        {
+            return Ok(DeclType::Array2DPointer {
+                elem_type,
+                columns,
+                points_to_const,
+            });
+        }
         if let Some((StructFieldType::Array2D(elem_type, _, columns), is_const, _)) =
             self.aggregate_type_field_metadata(type_name, fields)?
         {
@@ -27518,6 +27599,14 @@ impl Interpreter {
                 (type_name, fields)
             }
         };
+        if self
+            .aggregate_row_pointer_columns(&type_name, fields)
+            .is_some()
+            && let Some((StructFieldType::Pointer(PointeeType::Scalar(elem_type)), _, _)) =
+                self.aggregate_type_field_metadata(&type_name, fields)?
+        {
+            return Ok(Some(elem_type));
+        }
         match self.aggregate_type_field_metadata(&type_name, fields)? {
             Some((StructFieldType::Array2D(elem_type, _, _), _, _)) => Ok(Some(elem_type)),
             Some(_) => Err(CustError::new("array field is not two-dimensional")),
@@ -46168,8 +46257,12 @@ impl Interpreter {
                 })
                 .unwrap_or(false),
             Expr::StructGet { name, fields } => {
-                self.direct_struct_array_field_points_to_const(name, fields)
-                    || self.struct_pointer_field_points_to_const(name, fields)
+                if self.struct_field_is_pointer(name, fields) {
+                    self.struct_pointer_field_points_to_const(name, fields)
+                } else {
+                    self.direct_struct_array_field_points_to_const(name, fields)
+                        || self.struct_pointer_field_points_to_const(name, fields)
+                }
             }
             Expr::AggregateFieldGet { aggregate, fields } => self
                 .aggregate_literal_field_metadata(aggregate, fields)
@@ -48902,16 +48995,28 @@ impl Interpreter {
                 StructFieldValue::Pointer { pointer, .. },
                 StructInitializer::Expr(expr),
             ) => {
-                if self.expr_is_unsupported_double_pointer(expr) {
-                    return Err(CustError::new("double pointers are not supported"));
-                }
                 self.ensure_pointer_conversion_preserves_const(field.points_to_const, expr)?;
-                let assigned = self.eval_pointer(expr)?;
-                let assigned = self.attach_array_pointer_owner(assigned);
-                if let StructFieldType::Pointer(expected_ty) = &field.ty {
-                    let assigned = self.coerce_object_byte_pointer(expected_ty, assigned)?;
-                    self.ensure_pointer_type_matches(expected_ty, &assigned)?;
+                if let Some(columns) = field.row_columns {
+                    let StructFieldType::Pointer(PointeeType::Scalar(elem_type)) = &field.ty else {
+                        unreachable!("row pointer field must have a scalar element type")
+                    };
+                    let assigned = self.eval_pointer(expr)?;
+                    let assigned = self.attach_array_pointer_owner(assigned);
+                    self.ensure_two_dimensional_row_pointer_type_matches(
+                        *elem_type, columns, &assigned,
+                    )?;
                     *pointer = assigned;
+                } else {
+                    if self.expr_is_unsupported_double_pointer(expr) {
+                        return Err(CustError::new("double pointers are not supported"));
+                    }
+                    let assigned = self.eval_pointer(expr)?;
+                    let assigned = self.attach_array_pointer_owner(assigned);
+                    if let StructFieldType::Pointer(expected_ty) = &field.ty {
+                        let assigned = self.coerce_object_byte_pointer(expected_ty, assigned)?;
+                        self.ensure_pointer_type_matches(expected_ty, &assigned)?;
+                        *pointer = assigned;
+                    }
                 }
             }
             (
@@ -49537,8 +49642,15 @@ impl Interpreter {
         value: PointerValue,
     ) -> CustResult<()> {
         self.ensure_variable_mutable(name)?;
+        let row_metadata = self.direct_row_pointer_field_metadata(name, path)?;
         let mut value = self.attach_array_pointer_owner(value);
-        if let Some(expected) = self.direct_struct_pointer_field_type(name, path)? {
+        if let Some((expected_type, expected_columns)) = row_metadata {
+            self.ensure_two_dimensional_row_pointer_type_matches(
+                expected_type,
+                expected_columns,
+                &value,
+            )?;
+        } else if let Some(expected) = self.direct_struct_pointer_field_type(name, path)? {
             value = self.coerce_object_byte_pointer(&expected, value)?;
             self.ensure_pointer_type_matches(&expected, &value)?;
         }
@@ -49580,6 +49692,25 @@ impl Interpreter {
             }
             Some(_) => Err(CustError::new(format!("variable '{name}' is not a struct"))),
             None => Err(CustError::new(format!("undefined variable '{name}'"))),
+        }
+    }
+
+    fn direct_row_pointer_field_metadata(
+        &self,
+        name: &str,
+        path: &[String],
+    ) -> CustResult<Option<(CType, usize)>> {
+        let Some(Value::Struct { type_name, .. }) = self.find_variable(name) else {
+            return Ok(None);
+        };
+        let Some(columns) = self.aggregate_row_pointer_columns(type_name, path) else {
+            return Ok(None);
+        };
+        match self.aggregate_type_field_metadata(type_name, path)? {
+            Some((StructFieldType::Pointer(PointeeType::Scalar(element_type)), _, _)) => {
+                Ok(Some((element_type, columns)))
+            }
+            _ => Ok(None),
         }
     }
 
@@ -52635,14 +52766,18 @@ impl Interpreter {
                 fields,
                 value,
             } => {
-                if self.expr_is_unsupported_double_pointer(value) {
+                let row_metadata = self.direct_row_pointer_field_metadata(name, fields)?;
+                if row_metadata.is_none() && self.expr_is_unsupported_double_pointer(value) {
                     return Err(CustError::new("double pointers are not supported"));
                 }
                 self.ensure_pointer_conversion_preserves_const(
                     self.struct_pointer_field_points_to_const(name, fields),
                     value,
                 )?;
-                if let Some(expected_ty) = self.direct_struct_pointer_field_type(name, fields)? {
+                if row_metadata.is_none()
+                    && let Some(expected_ty) =
+                        self.direct_struct_pointer_field_type(name, fields)?
+                {
                     self.ensure_pointer_expr_type_matches(&expected_ty, value)?;
                 }
                 let pointer = self.eval_pointer(value)?;
@@ -54489,12 +54624,69 @@ impl Interpreter {
         Ok(())
     }
 
+    fn aggregate_row_pointer_columns(&self, type_name: &str, path: &[String]) -> Option<usize> {
+        let (field_name, rest) = path.split_first()?;
+        let aggregate = self.struct_types.get(type_name)?;
+        let field = aggregate
+            .fields
+            .iter()
+            .find(|field| field.name == *field_name)?;
+        if rest.is_empty() {
+            return field.row_columns;
+        }
+        match &field.ty {
+            StructFieldType::Struct(nested_type) => {
+                self.aggregate_row_pointer_columns(nested_type, rest)
+            }
+            _ => None,
+        }
+    }
+
     fn checked_two_dimensional_struct_field_index(
         &mut self,
         target: &Array2DFieldTarget,
         row: &Expr,
         column: &Expr,
     ) -> CustResult<(Rc<RefCell<ArrayValue>>, usize)> {
+        if let Array2DFieldTarget::Direct { name, fields } = target
+            && let Some(Value::Struct { type_name, .. }) = self.find_variable(name)
+            && let Some(expected_columns) = self.aggregate_row_pointer_columns(type_name, fields)
+        {
+            let base = self.read_direct_struct_pointer_field(name, fields)?;
+            let row_value = self.eval_array_subscript(row)?;
+            let pointer = self.offset_array_pointer(&base, row_value)?;
+            let PointerValue::Array2DRow { array, row, .. } = pointer else {
+                return Err(CustError::new(
+                    "pointer does not reference a two-dimensional array row",
+                ));
+            };
+            let columns = array
+                .borrow()
+                .dimensions
+                .map(|(_, columns)| columns)
+                .ok_or_else(|| {
+                    CustError::new("pointer does not reference a two-dimensional array")
+                })?;
+            if columns != expected_columns {
+                return Err(CustError::new(
+                    "row pointer field width does not match its array",
+                ));
+            }
+            let column_value = self.eval_array_subscript(column)?;
+            let Ok(column_index) = usize::try_from(column_value) else {
+                return Err(CustError::new(format!(
+                    "array field '{}' second dimension index {column_value} out of bounds for length {columns}",
+                    Self::field_path_label(fields)
+                )));
+            };
+            if column_index >= columns {
+                return Err(CustError::new(format!(
+                    "array field '{}' second dimension index {column_value} out of bounds for length {columns}",
+                    Self::field_path_label(fields)
+                )));
+            }
+            return Ok((array, row * columns + column_index));
+        }
         let (array, label) = match target {
             Array2DFieldTarget::Direct { name, fields } => (
                 self.find_struct_array_field(name, fields)?,
@@ -54548,6 +54740,23 @@ impl Interpreter {
         &self,
         target: &Array2DFieldTarget,
     ) -> CustResult<()> {
+        if let Array2DFieldTarget::Direct { name, fields } = target
+            && let Some(Value::Struct { type_name, .. }) = self.find_variable(name)
+            && self
+                .aggregate_row_pointer_columns(type_name, fields)
+                .is_some()
+        {
+            if let Some((_, _, points_to_const)) =
+                self.aggregate_type_field_metadata(type_name, fields)?
+                && points_to_const
+            {
+                return Err(CustError::new(format!(
+                    "cannot assign to const struct field '{}'",
+                    Self::field_path_label(fields)
+                )));
+            }
+            return Ok(());
+        }
         match target {
             Array2DFieldTarget::Direct { name, fields } => {
                 self.ensure_variable_mutable(name)?;
@@ -57365,6 +57574,16 @@ impl Interpreter {
         &self,
         target: &Array2DFieldTarget,
     ) -> CustResult<i64> {
+        if let Array2DFieldTarget::Direct { name, fields } = target
+            && let Some(Value::Struct { type_name, .. }) = self.find_variable(name)
+            && self
+                .aggregate_row_pointer_columns(type_name, fields)
+                .is_some()
+            && let Some((StructFieldType::Pointer(PointeeType::Scalar(elem_type)), _, _)) =
+                self.aggregate_type_field_metadata(type_name, fields)?
+        {
+            return Ok(elem_type.size());
+        }
         let metadata = match target {
             Array2DFieldTarget::Direct { name, fields } => match self.find_variable(name) {
                 Some(Value::Struct { type_name, .. }) => {
@@ -63411,7 +63630,8 @@ impl Interpreter {
                         self.struct_pointer_field_points_to_const(name, fields),
                         value,
                     )?;
-                    if self.expr_is_unsupported_double_pointer(value) {
+                    let row_metadata = self.direct_row_pointer_field_metadata(name, fields)?;
+                    if row_metadata.is_none() && self.expr_is_unsupported_double_pointer(value) {
                         return Err(CustError::new("double pointers are not supported"));
                     }
                     let pointer = self.eval_pointer(value)?;

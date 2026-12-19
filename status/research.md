@@ -2,6 +2,11 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-19 — Direct pointer-to-row field implementation research
+
+- The direct slice reuses `StructFieldValue::Pointer`/`PointerValue::Array2DRow` and adds only `StructFieldDef::row_columns`; it does not introduce host addresses or new storage variants. A const containing aggregate qualifies the pointer slot, not the pointee, so direct pointer-field const classification must use the field's `points_to_const` metadata rather than root constness.
+- Two non-evaluating paths needed explicit row-field handling: `sizeof` of a two-subscript field expression returns the element size without evaluating either index, while `sizeof(view.rows)` remains pointer-sized. Width, owner, bounds, and const checks reuse the existing row-pointer helpers.
+
 ## 2026-12-19 — Pointer-to-row aggregate field design research
 
 - Baseline: native `cc -std=c11 -Wall -Wextra -Werror` accepted the basic and nested probes; native exits were 3 and 4. Cust rejected both at line 1, column 22 with `parenthesized pointer aggregate fields are not supported`.
