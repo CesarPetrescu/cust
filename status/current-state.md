@@ -2,7 +2,13 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-18
+Last updated: 2026-12-19
+
+## 2026-12-19 — Pointer-to-row aggregate fields design
+
+Design-only run; no runtime code or tests changed. The current checkout rejects `struct View { double (*rows)[2]; };` at line 1, column 22. Native C11 accepts the basic copy/call probe (exit 3) and the embedded-element compound-write probe (exit 4), while Cust exits 1 at the declaration. The preserved prototype's direct-field success does not cover the nested parser route. The selected design reuses existing pointer slots and `Array2DRow`, adds field-only row-width metadata, and requires metadata-first classification plus explicit embedded-element routing. Full design: `references/cust-pointer-to-row-aggregate-fields-design.md`.
+
+Verification: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, and `docker compose run --rm test` each exited 0. The first `docker compose run --rm cust` exited 66 because the isolated worktree bind-mounted `examples` as mode 700 and `examples/sum.c` as mode 600, denying the non-root container user. After changing only those isolated permissions to 755/644, the required command exited 0 and printed `10`. No runtime code or tests were changed.
 
 ## 2026-12-18 — Signed row-pointer subscripts
 

@@ -4,7 +4,11 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
-### 2026-12-18 — Pointer-to-row aggregate fields
+### 2026-12-19 — Implement the bounded pointer-to-row field design
+
+Current design decision (supersedes the 2026-12-18 investigation note below): reuse `StructFieldValue::Pointer`/`PointerValue::Array2DRow` and add only `StructFieldDef::row_columns`; do not add new storage enum variants. First land a RED direct initialization/copy/call slice (native and Cust exit 3), then independently land the embedded-element route `views.items[0].rows[-1][1] += 1.0` (native and Cust exit 4). The next coding step is the parser metadata plus existing pointer initializer/evaluator path, followed by the explicit `StructFieldArrayElementGet` two-subscript route. Require const-slot versus pointee-const tests, width/signed bounds, owner lifetime, one-time indexes, and non-evaluating `sizeof`; see `references/cust-pointer-to-row-aggregate-fields-design.md`. TODO 446 remains deferred without a demonstrated comma fallback.
+
+### Historical (2026-12-18) — Pointer-to-row aggregate fields
 
 Completed signed row subscripts: `row[-1][1]` now resolves relative to the row pointer's stored base with checked signed arithmetic, while invalid absolute rows, columns, const writes, and expired owners remain rejected. Next investigate `struct View { double (*rows)[2]; };`: reproduce initialization and copying, then define acceptance tests for row width, pointer-slot versus pointee constness, assignment/calls, owner lifetime, signed offsets, and non-evaluating `sizeof`. TODO 446 remains deferred without a demonstrated comma fallback.
 

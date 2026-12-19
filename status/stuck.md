@@ -4,7 +4,7 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
-None.
+- Pointer-to-row aggregate fields: two prior implementation attempts did not produce a safe complete slice. The preserved prototype handles direct initialization/copy but misses the embedded-element parser route, and a new storage enum caused exhaustive-match fanout. The 2026-12-19 design in `references/cust-pointer-to-row-aggregate-fields-design.md` selects the smaller existing-pointer representation and phased acceptance plan. No runtime implementation is claimed or pushed in this design-only run.
 
 ### 2026-12-18 — Signed row-offset verification timeout resolved
 

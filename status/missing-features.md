@@ -2,9 +2,13 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-19 — Pointer-to-row aggregate fields remain missing; design accepted
+
+The reproducible declaration and nested compound-write gaps are documented in `references/cust-pointer-to-row-aggregate-fields-design.md`. The accepted representation is the existing pointer slot plus `PointerValue::Array2DRow`, with `StructFieldDef::row_columns` as metadata; no new storage enum variants. Acceptance still requires direct initialization/copy/call, embedded-element reads/writes, all const combinations, width/bounds/owner checks, one-time index evaluation, non-evaluating `sizeof`, and a warning-free native fixture. Unions, pointer arrays, recursive derivatives, and whole-object byte access remain excluded from the first slice.
+
 ## 2026-12-18 — Negative row offsets completed
 
-Signed relative row subscripts now work through an existing row pointer, including `row[-1][1]` for a pointer to the second row. The fix uses checked signed base-plus-offset arithmetic and retains bounds, owner, const, and non-evaluation behavior. A strict C11 fixture covers reads, writes, index-once evaluation, and compound-literal ownership. Still missing: `struct View { double (*rows)[2]; };` needs distinct pointer-slot storage with width, pointee/slot constness, copy, call, lifetime, and `sizeof` acceptance tests.
+Signed relative row subscripts now work through an existing row pointer, including `row[-1][1]` for a pointer to the second row. The fix uses checked signed base-plus-offset arithmetic and retains bounds, owner, const, and non-evaluation behavior. A strict C11 fixture covers reads, writes, index-once evaluation, and compound-literal ownership. Historical investigation only: the 2026-12-19 design supersedes the earlier distinct-storage idea and selects existing pointer-slot/`Array2DRow` storage with field-only row-width metadata. The feature remains missing pending the phased acceptance tests above.
 
 ## 2026-12-18 — Compound literal row addresses completed
 

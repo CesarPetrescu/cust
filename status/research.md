@@ -2,6 +2,13 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-19 — Pointer-to-row aggregate field design research
+
+- Baseline: native `cc -std=c11 -Wall -Wextra -Werror` accepted the basic and nested probes; native exits were 3 and 4. Cust rejected both at line 1, column 22 with `parenthesized pointer aggregate fields are not supported`.
+- C11 N1570 §6.5.2.1 and §6.5.3.2 (https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) provide the subscript/addressing rules used by the existing `Array2DRow` representation. A separate native const-container probe compiled and returned 3, confirming that a const containing struct makes the pointer slot non-assignable without implicitly making its pointee const.
+- Candidate comparison: new field/value enum variants repeat broad exhaustive-match fanout; the selected sidecar metadata reuses existing pointer storage and copy/owner machinery. The nested failure also requires parser routing for `StructFieldArrayElementGet`, not just evaluator changes. Details and acceptance phases: `references/cust-pointer-to-row-aggregate-fields-design.md`.
+- Isolated-worktree Docker gate finding: the non-root `cust` service could not read a bind-mounted fixture when the worktree directories/files were modes 700/600. Changing only `examples` to 755 and `examples/sum.c` to 644 made the required `docker compose run --rm cust` gate exit 0; this was an environment permission correction, not a source change.
+
 ## 2026-12-18 — Signed row-pointer subscripts
 
 - C11 N1570 §6.5.2.1 defines subscripting through pointer addition, so a negative relative row is valid when the absolute row remains in the same array (https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf). The native oracle returned 2 for the minimal `p[-1][1]` repro and 0 for the registered read/write fixture.
