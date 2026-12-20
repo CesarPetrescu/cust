@@ -22062,6 +22062,15 @@ fn bounded_memory_memcpy_supports_whole_two_dimensional_double_objects() {
 }
 
 #[test]
+fn bounded_memory_whole_two_dimensional_integer_objects() {
+    let program = include_str!(
+        "fixtures/compat/valid/bounded_memory_whole_two_dimensional_integer_objects.c"
+    );
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
 fn bounded_memory_memcpy_supports_whole_two_dimensional_character_objects() {
     let program = r#"
         void *memcpy(void *, const void *, unsigned long int);
@@ -22350,18 +22359,99 @@ fn bounded_memory_whole_two_dimensional_double_results_preserve_pointer_identity
 }
 
 #[test]
-fn bounded_memory_whole_two_dimensional_scalar_objects_remain_row_local() {
+fn bounded_memory_whole_two_dimensional_scalar_row_pointers_remain_row_local() {
     let program = r#"
         void *memset(void *, int, unsigned long int);
         int main(void) {
             int values[2][2] = {{0}};
-            memset(values, 0, sizeof(values));
+            int (*row)[2] = values;
+            memset(row, 0, sizeof(values));
             return 0;
         }
     "#;
     let error = interpret(program).unwrap_err().to_string();
     assert!(
-        error.contains("two-dimensional array 'values' does not decay to a scalar pointer"),
+        error.contains("does not decay to a scalar pointer"),
+        "{error}"
+    );
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_integer_objects_are_non_evaluating_and_cross_rows() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        int main(void) {
+            int source[2][2] = {{1, 2}, {3, 4}};
+            int destination[2][2] = {{0}};
+            int marker = 0;
+            if (sizeof(memcpy(destination, source, marker++)) != sizeof(void *)) return 1;
+            if (sizeof(memset(destination, marker++, sizeof(destination))) != sizeof(void *)) return 2;
+            if (sizeof(memcmp(source, destination, marker++)) != sizeof(int)) return 3;
+            if (sizeof(memchr(source, marker++, sizeof(source))) != sizeof(void *)) return 4;
+            if (marker != 0 || source[1][1] != 4 || destination[1][1] != 0) return 5;
+
+            int values[3][2] = {{0}};
+            char *found = memchr(values, 0, sizeof(values));
+            if (found == 0) return 6;
+            return ((found + sizeof(int)) + sizeof(int)) - found == 2 * sizeof(int) ? 0 : 7;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_integer_objects_preserve_safety() {
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); int main(void) { int values[2][2] = {{0}}; memset(values, 0, sizeof(values) + 1); return 0; }",
+            "destination argument 1 to function 'memset' requires 33 bytes, but only 32 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { int source[2][2] = {{1}}; int destination[2][2] = {{0}}; memcpy(destination, source, sizeof(source) + 1); return 0; }",
+            "source argument 2 to function 'memcpy' requires 33 bytes, but only 32 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { int values[2][2] = {{1}}; memcpy(values, values, sizeof(values)); return 0; }",
+            "overlapping source and destination ranges passed to function 'memcpy'",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); int main(void) { const int values[2][2] = {{1}}; memset(values, 0, sizeof(values)); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+    ];
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+
+    let aggregate_address = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Box { int values[2][2]; };
+        int main(void) {
+            struct Box box = {{{{0}}}};
+            memset(&box.values, 0, sizeof(box.values));
+            return 0;
+        }
+    "#;
+    assert!(interpret(aggregate_address).is_err());
+
+    let expired = r#"
+        void *memchr(const void *, int, unsigned long int);
+        void *saved;
+        int main(void) {
+            {
+                int local[2][2] = {{0}};
+                saved = memchr(local, 0, sizeof(local));
+            }
+            return memchr(saved, 0, 1) != 0;
+        }
+    "#;
+    let error = interpret(expired).unwrap_err().to_string();
+    assert!(
+        error.contains("pointer to out-of-scope variable"),
         "{error}"
     );
 }

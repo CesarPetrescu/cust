@@ -2,6 +2,10 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-20 — Whole two-dimensional integer object bytes completed
+
+Direct standalone fixed-size `int` 2D arrays now support whole-object bounded memory intrinsics over their flat deterministic integer storage. The registered C11 fixture uses `sizeof` relationships rather than native integer-width constants and matches native execution. Focused tests cover all five intrinsics, row-pointer results, cross-row object-byte arithmetic, non-evaluation, bounds/overlap/const/owner safety, and exclusion of explicit row pointers and aggregate-root addresses. Full host and Docker gates passed; see `status/current-state.md`.
+
 ## 2026-12-20 — Whole two-dimensional character object bytes completed
 
 Direct standalone fixed-size `char values[R][C]` objects now support whole-object bounded memory intrinsics over their flattened byte storage. The implementation preserves selected-row boundaries and rejects explicit row pointers, aggregate-field roots, aggregate addresses, unions, other scalar element types, and general multi-level pointers. Eight focused interpreter tests and the registered warning-free C11 fixture cover valid operations, result conversion, pointer identity, safety, lifetime, excluded roots, and non-evaluation; all host and Docker gates passed.

@@ -2,6 +2,12 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-20 — Whole two-dimensional integer object-byte research
+
+- Before-state: direct `int source[2][2]` / `destination[2][2]` passed to `memcpy(destination, source, sizeof(source))` failed with `two-dimensional array 'destination' does not decay to a scalar pointer`; strict C11 compilation and native execution returned 0.
+- Reused the existing flat array storage and scalar-object byte helpers by admitting `CType::Int` in the six existing whole-flat-array predicates. The direct-owner check remains the boundary: explicit row pointers and aggregate-owned arrays are still rejected. Cust uses deterministic eight-byte integers; the native fixture uses `sizeof` rather than native width constants.
+- Focused interpreter tests cover all five intrinsics, row results, non-evaluation, cross-row arithmetic, bounds, overlap, const, aggregate roots, and expired owners. Actual `c_compat`, formatting, strict Clippy, full `cargo test` (2,576 interpreter tests), and both Docker gates exited 0. Diff self-review was clean; no independent subagent was dispatched in this cron context. See `references/cust-bounded-memory-two-dimensional-integer-object-bytes.md`.
+
 ## 2026-12-20 — Whole two-dimensional character object-byte research
 
 - Before-state: `memcpy(destination, source, sizeof(source))` for direct `char source[2][3]` / `destination[2][3]` failed with `two-dimensional array 'destination' does not decay to a scalar pointer`; the focused interpreter test was RED for that reason. Native C11 compilation/execution and the registered `c_compat` fixture passed after implementation.

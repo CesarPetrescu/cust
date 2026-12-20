@@ -4,6 +4,10 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-20
 
+## 2026-12-20 — Whole two-dimensional integer object bytes
+
+Implemented bounded whole-object `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` for direct standalone fixed-size `int values[R][C]` arrays. The slice reuses the existing flat `ArrayValue` storage, deterministic eight-byte integer object-byte helpers, owner/const/range/overlap checks, and non-evaluating call handling; no new storage variant or host address path was added. Direct row-zero memory arguments retain the whole-array root, including row-pointer result conversion and checked cross-row object-byte arithmetic. Explicit row pointers, aggregate fields/addresses, unions, and other element types remain excluded. Added a warning-free native-oracle fixture and focused interpreter coverage for all five operations, non-evaluation, identity, safety, and expired owners. `cargo fmt --check`, strict Clippy, full `cargo test` (2,576 interpreter tests), actual `c_compat`, `docker compose run --rm test`, and `docker compose run --rm cust` all exited 0; the container example printed `10`.
+
 ## 2026-12-20 — Whole two-dimensional character object bytes
 
 Implemented bounded whole-object `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` for direct standalone fixed-size `char values[R][C]` arrays. The slice reuses flat `ArrayValue` storage and existing owner, const, range, overlap, and non-evaluating `sizeof` checks; explicit row pointers, aggregate fields, unions, and other scalar element types remain excluded. Added eight focused interpreter tests covering all operations through a native-oracle fixture, row-pointer results, transitive/logical identity, cross-row object-byte arithmetic, safety/lifetime boundaries, excluded roots, and non-evaluation. `cargo fmt --check`, strict Clippy, full `cargo test` (2,573 interpreter tests), `c_compat`, and both Docker gates exited 0; the container example printed `10`.

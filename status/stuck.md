@@ -6,6 +6,10 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-20 — Integer whole-object boundary resolved
+
+The former test asserting that direct `int` 2D `memset` must fail was intentionally replaced now that whole direct arrays are supported. The explicit `int (*row)[2]` route remains rejected, and aggregate-address, const, bounds, overlap, and expired-owner probes pass. No active blocker remains.
+
 ### 2026-12-20 — Character whole-object root boundary resolved
 
 The preserved character-object prototype initially broadened `ArrayBase` handling enough to admit `memset(&grid.values, ...)`; the focused safety test reproduced that RED. A direct standalone-array owner check now restricts whole-flat access while preserving the valid direct-array slice. Focused safety tests, compiler-oracle coverage, and all host/Docker gates passed. No active blocker remains.

@@ -4,6 +4,10 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-20) — Whole two-dimensional integer object bytes
+
+Implemented and verified whole-object bounded memory operations for direct standalone fixed-size `int` 2D arrays, including all five intrinsics, row-pointer result conversion, flat cross-row object-byte arithmetic, non-evaluation, and safety/lifetime boundaries. Explicit row pointers, aggregate fields/addresses, unions, and other scalar element types remain separate boundaries. Next semantic slice: stage-1 inventory of another bounded object-byte root with a concrete reproducer and a safe representation/oracle decision. Preserve aggregate-field whole-object access as a separate design; its acceptance probe is `memcpy(box.values, source, sizeof(box.values))` with `&box.values` remaining rejected, and do not broaden to unions or general multi-level pointers without a new design.
+
 ### Completed (2026-12-20) — Whole two-dimensional character object bytes
 
 Implemented and verified whole-object bounded memory operations for direct standalone fixed-size `char` 2D arrays, including all five intrinsics, flat cross-row object-byte pointers, row-pointer result conversion, transitive identity, safety/lifetime checks, and non-evaluation. Explicit row pointers, aggregate fields/addresses, unions, and other scalar element types remain separate boundaries. Next semantic slice: stage-1 inventory of a bounded whole-object byte operation for another existing selected byte root (for example standalone 2D `int` arrays), requiring a concrete reproducer, ABI-independent oracle plan, and direct-root representation review before TDD. Do not broaden to aggregate fields or unions without a separate design.
