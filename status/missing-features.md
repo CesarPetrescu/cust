@@ -2,6 +2,10 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-20 — Whole two-dimensional character object bytes completed
+
+Direct standalone fixed-size `char values[R][C]` objects now support whole-object bounded memory intrinsics over their flattened byte storage. The implementation preserves selected-row boundaries and rejects explicit row pointers, aggregate-field roots, aggregate addresses, unions, other scalar element types, and general multi-level pointers. Eight focused interpreter tests and the registered warning-free C11 fixture cover valid operations, result conversion, pointer identity, safety, lifetime, excluded roots, and non-evaluation; all host and Docker gates passed.
+
 ## 2026-12-20 — Whole two-dimensional double object bytes completed
 
 Standalone named fixed-size `double` 2D arrays now support whole-object `memcpy`, `memmove`, `memset`, `memcmp`, and `memchr` over their flattened binary64 storage, while selected-row operations remain row-local. The narrow direct-variable memory-argument conversion reuses `ArrayBase`, flat array storage, owner/const/bounds/overlap checks, and non-evaluating `sizeof`; object-byte pointers retain the whole-array root across cross-row arithmetic. Seven focused interpreter tests and a registered warning-free native fixture cover operations, return identity, safety, non-evaluation, pointer arithmetic, and the scalar-array boundary. Full host and Docker gates are recorded in `status/current-state.md` after verification.

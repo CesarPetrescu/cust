@@ -6,6 +6,10 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-20 — Character whole-object root boundary resolved
+
+The preserved character-object prototype initially broadened `ArrayBase` handling enough to admit `memset(&grid.values, ...)`; the focused safety test reproduced that RED. A direct standalone-array owner check now restricts whole-flat access while preserving the valid direct-array slice. Focused safety tests, compiler-oracle coverage, and all host/Docker gates passed. No active blocker remains.
+
 ### 2026-12-20 — Embedded row-pointer routes resolved
 
 The preserved prototype's missing `StructFieldArrayElementGet` two-subscript route was reproduced as focused RED failures. Reusing the existing pointer-slot/`Array2DRow` carriers and field metadata closed the route; focused tests, full host tests, compiler-oracle coverage, and both Docker gates passed. No active implementation blocker remains.

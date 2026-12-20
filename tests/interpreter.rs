@@ -22062,6 +22062,212 @@ fn bounded_memory_memcpy_supports_whole_two_dimensional_double_objects() {
 }
 
 #[test]
+fn bounded_memory_memcpy_supports_whole_two_dimensional_character_objects() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        int main(void) {
+            char source[2][3] = {{'a', 'b', 'c'}, {'d', 'e', 'f'}};
+            char destination[2][3] = {{0}};
+            memcpy(destination, source, sizeof(source));
+            return destination[0][0] == 'a' && destination[1][2] == 'f' ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_character_results_convert_to_row_pointers() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            char values[2][3] = {{'a', 'b', 'c'}, {'d', 'e', 'f'}};
+            char (*row)[3] = memset(values, 0, sizeof(values));
+            row[1][2] = 'x';
+            return row[1][2] == 'x' && values[1][2] == 'x' ? 0 : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_character_pointer_identity_is_transitive() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            char values[2][3] = {{0}};
+            void *result = memset(values, 0, sizeof(values));
+            void *row = values;
+            void *cell = values[0];
+            if (result != row) return 1;
+            if (result != cell) return 2;
+            if (row != cell) return 3;
+            return 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_character_pointer_identity_in_logical_expression() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            char values[2][3] = {{0}};
+            void *result = memset(values, 0, sizeof(values));
+            void *row = values;
+            char (*typed_row)[3] = values;
+            void *cell = values[0];
+            if (result != row || result != cell || row != cell) return 1;
+            if (result != typed_row || typed_row != cell) return 2;
+            return 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_character_object_bytes_keep_flat_roots() {
+    let program = r#"
+        void *memchr(const void *, int, unsigned long int);
+        int main(void) {
+            char values[2][3] = {{'a', 'b', 'c'}, {'d', 'e', 'f'}};
+            char *found = memchr(values, 'c', sizeof(values));
+            if (found == 0) return 1;
+            if ((found + 2) - found != 2) return 2;
+            return *found == 'c' ? 0 : 3;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_character_objects_are_non_evaluating() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        int main(void) {
+            char source[2][3] = {{'a', 'b', 'c'}, {'d', 'e', 'f'}};
+            char destination[2][3] = {{0}};
+            int marker = 0;
+            if (sizeof(memcpy(destination, source, marker++)) != sizeof(void *)) return 1;
+            if (sizeof(memmove(destination, source, marker++)) != sizeof(void *)) return 2;
+            if (sizeof(memset(destination, marker++, sizeof(destination))) != sizeof(void *)) return 3;
+            if (sizeof(memcmp(source, destination, marker++)) != sizeof(int)) return 4;
+            if (sizeof(memchr(source, marker++, sizeof(source))) != sizeof(void *)) return 5;
+            return marker != 0 || source[1][2] != 'f' || destination[1][2] != 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_character_objects_match_fixture() {
+    let program = include_str!(
+        "fixtures/compat/valid/bounded_memory_whole_two_dimensional_character_objects.c"
+    );
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_character_objects_preserve_safety() {
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); int main(void) { char values[2][3] = {{0}}; memset(values, 0, sizeof(values) + 1); return 0; }",
+            "destination argument 1 to function 'memset' requires 7 bytes, but only 6 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { char source[2][3] = {{'a'}}; char destination[2][3] = {{0}}; memcpy(destination, source, sizeof(source) + 1); return 0; }",
+            "source argument 2 to function 'memcpy' requires 7 bytes, but only 6 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { char values[2][3] = {{'a'}}; memcpy(values, values, sizeof(values)); return 0; }",
+            "overlapping source and destination ranges passed to function 'memcpy'",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); int main(void) { const char values[2][3] = {{0}}; memset(values, 0, sizeof(values)); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+    ];
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+
+    let excluded_roots = [
+        r#"
+            void *memset(void *, int, unsigned long int);
+            int main(void) {
+                char values[2][3] = {{0}};
+                char (*row)[3] = values;
+                memset(row, 0, sizeof(values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Grid { char values[2][3]; };
+            int main(void) {
+                struct Grid grid = {{{0}}};
+                memset(grid.values, 0, sizeof(grid.values));
+                return 0;
+            }
+        "#,
+    ];
+    for program in excluded_roots {
+        let error = interpret(program).unwrap_err().to_string();
+        assert!(error.contains("two-dimensional"), "{error}");
+    }
+
+    let aggregate_address = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Grid { char values[2][3]; };
+        int main(void) {
+            struct Grid grid = {{{0}}};
+            memset(&grid.values, 'x', sizeof(grid.values));
+            return 0;
+        }
+    "#;
+    assert!(interpret(aggregate_address).is_err());
+
+    let expired = r#"
+        void *memchr(const void *, int, unsigned long int);
+        void *saved;
+        int main(void) {
+            {
+                char local[2][3] = {{0}};
+                saved = memchr(local, 0, sizeof(local));
+            }
+            return memchr(saved, 0, 1) != 0;
+        }
+    "#;
+    let error = interpret(expired).unwrap_err().to_string();
+    assert!(
+        error.contains("pointer to out-of-scope variable"),
+        "{error}"
+    );
+
+    let wrong_result_row = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            char values[2][3] = {{0}};
+            char (*row)[2] = memset(values, 0, sizeof(values));
+            return 0;
+        }
+    "#;
+    let error = interpret(wrong_result_row).unwrap_err().to_string();
+    assert!(error.contains("two-dimensional"), "{error}");
+}
+
+#[test]
 fn bounded_memory_remaining_intrinsics_support_whole_two_dimensional_double_objects() {
     let program = r#"
         void *memcpy(void *, const void *, unsigned long int);

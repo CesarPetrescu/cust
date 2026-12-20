@@ -2,6 +2,13 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-20 — Whole two-dimensional character object-byte research
+
+- Before-state: `memcpy(destination, source, sizeof(source))` for direct `char source[2][3]` / `destination[2][3]` failed with `two-dimensional array 'destination' does not decay to a scalar pointer`; the focused interpreter test was RED for that reason. Native C11 compilation/execution and the registered `c_compat` fixture passed after implementation.
+- Reused the existing flat `ArrayValue` and object-byte machinery for `char` and `double`; only direct standalone whole arrays are converted from row-zero metadata to `ArrayBase`. A direct-owner check excludes aggregate-field/address roots after a focused RED exposed the overly broad prototype.
+- Offset-zero results convert to matching row-zero pointers only when element type and column count match. Object-byte identity compares backing storage and byte offset across array/row/object-byte representations; `void *` versus row-pointer equality remains a separate static-type compatibility case. See `references/cust-bounded-memory-two-dimensional-character-object-bytes.md`.
+- Verification: eight focused interpreter tests, 49 bounded-memory tests, actual `c_compat`, `cargo fmt --check`, strict Clippy, full `cargo test`, `docker compose run --rm test`, and `docker compose run --rm cust` all exited 0. The one-shot added-line security/debug scan and self-review were clean; no independent subagent was dispatched in this cron context.
+
 ## 2026-12-20 — Whole two-dimensional double object-byte research
 
 - The before-state reproducer `memcpy(destination, source, sizeof(source))` for `double source[2][2]` / `destination[2][2]` failed with `two-dimensional array 'destination' does not decay to a scalar pointer`; native compilation and execution succeeded with exit 0 after the implementation.

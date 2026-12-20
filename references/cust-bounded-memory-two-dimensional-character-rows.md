@@ -10,7 +10,7 @@ Cust's exactly prototyped `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` 
 
 - `PointerValue::Array2DRow` remains the pointer-to-row representation.
 - Dereferencing or indexing a row pointer yields `PointerValue::ArrayElement` with retained `(rows, columns)` metadata and a flattened backing index.
-- Raw-memory validation accepts that scalar row-element representation, but still rejects `ArrayBase`/`Array2DRow` because those designate arrays of rows rather than character cells.
+- For selected-row raw-memory validation, `ArrayBase`/`Array2DRow` remain rejected because those designate arrays of rows rather than character cells. Direct standalone whole-object character arrays are a separate supported slice described in `cust-bounded-memory-two-dimensional-character-object-bytes.md`.
 - Reads and destination preflight use `character_sequence_array_end()`, so `(flat_index % columns)` determines the selected row's remaining capacity. A count may not cross into the next row even though storage is backed by one flattened `ArrayValue`.
 - Existing pointer identity and overlap comparisons remain valid after row-local capacity preflight because independently selected rows have disjoint flattened ranges.
 

@@ -24917,7 +24917,8 @@ impl Interpreter {
                 Some(Value::Array(array))
                     if {
                         let array = array.borrow();
-                        array.elem_type == CType::Double && array.dimensions.is_some()
+                        matches!(array.elem_type, CType::Double | CType::Char)
+                            && array.dimensions.is_some()
                     }
             )
             && let PointerValue::Array2DRow {
@@ -25719,11 +25720,11 @@ impl Interpreter {
         Ok(())
     }
 
-    fn is_whole_double_array_base(pointer: &PointerValue) -> bool {
+    fn is_whole_flat_array_base(pointer: &PointerValue) -> bool {
         match pointer {
             PointerValue::ArrayBase { array, .. } => {
                 let array = array.borrow();
-                array.elem_type == CType::Double && array.dimensions.is_some()
+                matches!(array.elem_type, CType::Double | CType::Char) && array.dimensions.is_some()
             }
             _ => false,
         }
@@ -25869,7 +25870,10 @@ impl Interpreter {
             PointerValue::ArrayBase { array, owner, .. } => {
                 self.ensure_array_pointer_owner_live(owner.as_ref())?;
                 let array = array.borrow();
-                if array.dimensions.is_some() && array.elem_type != CType::Double {
+                if array.dimensions.is_some()
+                    && (!matches!(array.elem_type, CType::Double | CType::Char)
+                        || !self.is_direct_whole_flat_array_base(base))
+                {
                     return Err(CustError::new(
                         "pointer does not reference scalar object storage",
                     ));
@@ -25928,11 +25932,11 @@ impl Interpreter {
             owner,
         } = base
         {
-            let whole_double = {
+            let whole_flat = {
                 let array = array.borrow();
-                array.elem_type == CType::Double && array.dimensions.is_some()
+                matches!(array.elem_type, CType::Double | CType::Char) && array.dimensions.is_some()
             };
-            if whole_double {
+            if whole_flat {
                 let cell_offset = i64::try_from(cell_offset)
                     .map_err(|_| CustError::new("scalar object byte offset overflow"))?;
                 return self.array_pointer_at(
@@ -26850,7 +26854,7 @@ impl Interpreter {
         let absolute = Self::object_byte_offset(pointer)
             .checked_add(offset)
             .ok_or_else(|| CustError::new("object byte offset overflow"))?;
-        if Self::is_whole_double_array_base(base) {
+        if Self::is_whole_flat_array_base(base) {
             return Ok(PointerValue::ObjectByte {
                 base: Box::new(base.clone()),
                 offset: absolute,
@@ -31161,6 +31165,20 @@ impl Interpreter {
                         )),
                     },
                     BinaryOp::Eq | BinaryOp::Ne => match (&left_type, &right_type) {
+                        (
+                            DeclType::Pointer {
+                                pointee: PointeeType::Void,
+                                ..
+                            },
+                            DeclType::Array2DPointer { .. },
+                        )
+                        | (
+                            DeclType::Array2DPointer { .. },
+                            DeclType::Pointer {
+                                pointee: PointeeType::Void,
+                                ..
+                            },
+                        ) => Ok(DeclType::Scalar(CType::Int)),
                         (
                             DeclType::Array2DPointer {
                                 elem_type: left_elem,
@@ -46923,6 +46941,32 @@ impl Interpreter {
         })
     }
 
+    fn is_direct_whole_flat_array_base(&self, pointer: &PointerValue) -> bool {
+        let PointerValue::ArrayBase { array, owner, .. } = pointer else {
+            return false;
+        };
+        {
+            let array = array.borrow();
+            if !matches!(array.elem_type, CType::Double | CType::Char) || array.dimensions.is_none()
+            {
+                return false;
+            }
+        }
+        let owner = owner
+            .clone()
+            .or_else(|| self.find_array_pointer_owner(array));
+        let Some(owner) = owner else {
+            return false;
+        };
+        let value = self
+            .scopes
+            .iter()
+            .find(|scope| scope.id == owner.scope_id)
+            .and_then(|scope| scope.values.get(&owner.name))
+            .or_else(|| self.static_value_by_scope(owner.scope_id, &owner.name));
+        matches!(value, Some(Value::Array(candidate)) if Rc::ptr_eq(candidate, array))
+    }
+
     fn attach_array_pointer_owner(&self, pointer: PointerValue) -> PointerValue {
         match pointer {
             PointerValue::ArrayBase {
@@ -47212,6 +47256,33 @@ impl Interpreter {
         expected_columns: usize,
         pointer: PointerValue,
     ) -> CustResult<PointerValue> {
+        if let PointerValue::ArrayBase {
+            array,
+            source_name,
+            owner,
+        } = &pointer
+        {
+            let metadata = {
+                let array = array.borrow();
+                array
+                    .dimensions
+                    .map(|(_, columns)| (array.elem_type, columns))
+            };
+            if let Some((actual_type, columns)) = metadata
+                && matches!(actual_type, CType::Double | CType::Char)
+                && actual_type == expected_type
+                && columns == expected_columns
+                && self.is_direct_whole_flat_array_base(&pointer)
+            {
+                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                return Ok(PointerValue::Array2DRow {
+                    array: Rc::clone(array),
+                    source_name: source_name.clone(),
+                    row: 0,
+                    owner: owner.clone(),
+                });
+            }
+        }
         let PointerValue::ObjectByte { base, offset } = pointer else {
             return Ok(pointer);
         };
@@ -54143,7 +54214,7 @@ impl Interpreter {
                     .ok()
                     .and_then(|byte_offset| byte_offset.checked_add(offset))
                     .ok_or_else(|| CustError::new("scalar object byte offset overflow"))?;
-                if Self::is_whole_double_array_base(base.as_ref())
+                if Self::is_whole_flat_array_base(base.as_ref())
                     && let PointerValue::ArrayBase {
                         array,
                         source_name,
@@ -55514,6 +55585,17 @@ impl Interpreter {
         }
         if matches!(left, PointerValue::ObjectByte { .. })
             || matches!(right, PointerValue::ObjectByte { .. })
+            || (matches!(
+                left,
+                PointerValue::ArrayBase { .. }
+                    | PointerValue::ArrayElement { .. }
+                    | PointerValue::Array2DRow { .. }
+            ) && matches!(
+                right,
+                PointerValue::ArrayBase { .. }
+                    | PointerValue::ArrayElement { .. }
+                    | PointerValue::Array2DRow { .. }
+            ))
         {
             let (left_identity, left_offset) = self.memory_pointer_position(left)?;
             let (right_identity, right_offset) = self.memory_pointer_position(right)?;

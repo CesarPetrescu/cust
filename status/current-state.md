@@ -4,6 +4,10 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-20
 
+## 2026-12-20 — Whole two-dimensional character object bytes
+
+Implemented bounded whole-object `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` for direct standalone fixed-size `char values[R][C]` arrays. The slice reuses flat `ArrayValue` storage and existing owner, const, range, overlap, and non-evaluating `sizeof` checks; explicit row pointers, aggregate fields, unions, and other scalar element types remain excluded. Added eight focused interpreter tests covering all operations through a native-oracle fixture, row-pointer results, transitive/logical identity, cross-row object-byte arithmetic, safety/lifetime boundaries, excluded roots, and non-evaluation. `cargo fmt --check`, strict Clippy, full `cargo test` (2,573 interpreter tests), `c_compat`, and both Docker gates exited 0; the container example printed `10`.
+
 ## 2026-12-20 — Whole two-dimensional double object bytes
 
 Implemented bounded whole-object memory intrinsics for standalone named fixed-size `double values[R][C]` arrays. Direct memory-argument variables narrowly convert ordinary row decay to `ArrayBase`; all five intrinsics reuse flat row-major binary64 storage and existing owner, const, range, overlap, and non-evaluating `sizeof` behavior. Object-byte results retain the whole-array root so checked arithmetic can cross rows without redefining selected-row operations. Added seven focused interpreter tests for the five operations, return identity, safety and scalar boundaries, non-evaluation, and chained cross-row pointer arithmetic, plus a registered native-oracle fixture (`native_build=0 native_run=0 cust_run=0`; `c_compat` passed; 41 bounded-memory tests passed). `cargo fmt --check`, strict Clippy, full `cargo test` (including 2,565 interpreter tests and all integration suites), `docker compose run --rm test`, and `docker compose run --rm cust` all exited 0; the container example printed `10`.
