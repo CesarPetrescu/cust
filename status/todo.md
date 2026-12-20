@@ -4,7 +4,11 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
-### 2026-12-19 — Implement embedded pointer-to-row field routes
+### Completed (2026-12-20) — Embedded pointer-to-row field routes
+
+Implemented and verified `views.items[i].rows[r][c]` using the existing pointer-slot/`Array2DRow` representation and field width metadata. Twelve focused interpreter tests, direct/arrow/root/nested coverage, const and lifetime checks, non-evaluating `sizeof`, and a native-oracle fixture pass. The complete host and Docker gate passed. Next semantic slice: stage-1 inventory of a bounded aggregate object-byte operation over an existing selected byte root; require a concrete C reproducer and a safe representation decision before TDD. Do not broaden to unions or general multi-level pointers without a separate design.
+
+### Historical (2026-12-19) — Implement embedded pointer-to-row field routes
 
 The direct initialization/copy/call slice is complete and verified. Next independently land the embedded-element route `views.items[0].rows[-1][1] += 1.0` (native and Cust exit 4), using the existing pointer-slot/`Array2DRow` representation and `StructFieldDef::row_columns`; do not add new storage enum variants. Require explicit `StructFieldArrayElementGet` parser routing, metadata-first classification/evaluation, one-time indexes, const-slot versus pointee-const checks, width/signed bounds, owner lifetime, and non-evaluating `sizeof`. Preserve existing embedded 2D-array fields and keep unions, pointer arrays, recursive derivatives, and whole-object byte access excluded. See `references/cust-pointer-to-row-aggregate-fields-design.md`. TODO 446 remains deferred without a demonstrated comma fallback.
 

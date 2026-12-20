@@ -2,7 +2,11 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-19
+Last updated: 2026-12-20
+
+## 2026-12-20 — Embedded pointer-to-row aggregate fields
+
+Implemented the embedded-element semantic slice for `struct View { double (*rows)[C]; };`. Parser classification now recognizes row-pointer fields reached through `StructFieldArrayElementGet` and lowers two-subscript access through the existing `AddressOfStructArrayField`/`StructPtrArrayGet` carriers. Runtime reads, writes, slot assignment, arrow/root-element and nested embedded-array routes reuse `StructFieldValue::Pointer`, `PointerValue::Array2DRow`, and `StructFieldDef::row_columns`; no new storage enum variants were added. Added 12 focused interpreter tests covering reads/writes, one-time indexes, signed bounds, expired owners, const slot versus pointee behavior, non-evaluating `sizeof`, and nested/arrow coverage, plus one warning-free native-oracle fixture. Focused tests passed (19/19), full host `cargo test` passed (2,558 interpreter tests), and the final `cargo fmt --check`, strict Clippy, full Cargo test, Docker test, and Docker Cust gates all exited 0; the container example printed `10`.
 
 ## 2026-12-19 — Direct pointer-to-row aggregate fields
 

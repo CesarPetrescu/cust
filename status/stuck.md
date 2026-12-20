@@ -4,7 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
-- Embedded pointer-to-row aggregate fields remain an active implementation boundary: the direct-field slice is complete, but `StructFieldArrayElementGet` still lacks the two-subscript route needed by `views.items[0].rows[-1][1]`. Earlier attempts also showed that adding a new storage enum causes exhaustive-match fanout; the accepted design reuses existing pointer slots and field-only row-width metadata. No direct-slice blocker remains, and no nested-route implementation is claimed.
+- None.
+
+### 2026-12-20 — Embedded row-pointer routes resolved
+
+The preserved prototype's missing `StructFieldArrayElementGet` two-subscript route was reproduced as focused RED failures. Reusing the existing pointer-slot/`Array2DRow` carriers and field metadata closed the route; focused tests, full host tests, compiler-oracle coverage, and both Docker gates passed. No active implementation blocker remains.
 
 ### 2026-12-18 — Signed row-offset verification timeout resolved
 

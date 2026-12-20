@@ -20994,6 +20994,213 @@ fn pointer_to_row_aggregate_fields_support_initialization_copy_and_call() {
 }
 
 #[test]
+fn pointer_to_row_aggregate_fields_support_embedded_element_read() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct Outer views = {{{values}}};
+            return (int)views.items[0].rows[0][1];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(2));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_support_embedded_element_write() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[3][2] = {{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}};
+            struct Outer views = {{{values + 1}}};
+            views.items[0].rows[-1][1] += 1.0;
+            return values[0][1] == 3.0 ? 0 : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_embedded_element_evaluates_indexes_once() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct Outer views = {{{values}}};
+            int element = 0;
+            int row = 0;
+            int column = 0;
+            views.items[element++].rows[row++][column++] = 9.0;
+            return element == 1 && row == 1 && column == 1 && values[0][0] == 9.0 ? 0 : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_embedded_element_preserves_bounds_and_lifetime() {
+    for (source, expected) in [
+        (
+            "struct View { double (*rows)[2]; }; struct Outer { struct View items[1]; }; int main(void) { double values[2][2] = {{0}}; struct Outer views = {{{values}}}; return (int)views.items[1].rows[0][0]; }",
+            "out of bounds",
+        ),
+        (
+            "struct View { double (*rows)[2]; }; struct Outer { struct View items[1]; }; int main(void) { double values[2][2] = {{0}}; struct Outer views = {{{values}}}; return (int)views.items[0].rows[2][0]; }",
+            "out of bounds",
+        ),
+        (
+            "struct View { double (*rows)[2]; }; struct Outer { struct View items[1]; }; int main(void) { double values[2][2] = {{0}}; struct Outer views = {{{values}}}; return (int)views.items[0].rows[-1][0]; }",
+            "out of bounds",
+        ),
+        (
+            "struct View { double (*rows)[2]; }; struct Outer { struct View items[1]; }; double (*escape(void))[2] { double values[2][2] = {{1.0, 2.0}}; struct Outer views = {{{values}}}; return views.items[0].rows; } int main(void) { return (int)escape()[0][0]; }",
+            "out-of-scope",
+        ),
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(error.contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_support_root_element_read() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 3.0}, {5.0, 7.0}};
+            struct View views[1] = {{values}};
+            return (int)views[0].rows[0][1];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(3));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_support_arrow_element_read_write() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[3][2] = {{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}};
+            struct Outer views = {{{values + 1}}};
+            struct Outer *owner = &views;
+            owner->items[0].rows[-1][1] += 1.0;
+            return values[0][1] == 3.0 ? (int)owner->items[0].rows[0][0] : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(3));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_support_nested_element_read() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Middle { struct View items[1]; };
+        struct Outer { struct Middle middles[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct Outer views = {{{{{values}}}}};
+            return (int)views.middles[0].items[0].rows[1][0];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(3));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_embedded_element_sizeof_is_non_evaluating() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct Outer views = {{{values}}};
+            int marker = 0;
+            if (sizeof(views.items[marker++].rows[marker++][marker++]) != sizeof(values[0][0])) return 1;
+            if (marker != 0) return 2;
+            return 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_embedded_element_reject_const_pointee() {
+    let program = r#"
+        struct View { const double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct Outer views = {{{values}}};
+            views.items[0].rows[0][0] = 5.0;
+            return 0;
+        }
+    "#;
+
+    let error = interpret(program).expect_err(program).to_string();
+    assert!(error.contains("const"), "{error}");
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_embedded_element_const_container_allows_pointee_write() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            const struct Outer views = {{{values}}};
+            views.items[0].rows[0][0] = 5.0;
+            return values[0][0] == 5.0 ? 0 : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_embedded_element_reject_const_slot_assignment() {
+    let program = r#"
+        struct View { double (* const rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct Outer views = {{{values}}};
+            views.items[0].rows = values + 1;
+            return 0;
+        }
+    "#;
+
+    let error = interpret(program).expect_err(program).to_string();
+    assert!(error.contains("const"), "{error}");
+}
+
+#[test]
+fn pointer_to_row_aggregate_fields_embedded_element_assigns_row_pointer_slot() {
+    let program = r#"
+        struct View { double (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct Outer views = {{{values}}};
+            views.items[0].rows = values + 1;
+            views.items[0].rows[0][0] = 7.0;
+            return values[1][0] == 7.0 ? 0 : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
 fn pointer_to_row_aggregate_fields_support_direct_writes_and_sizeof() {
     let program = r#"
         struct View { double (*rows)[2]; };

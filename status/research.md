@@ -2,6 +2,12 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-20 — Embedded pointer-to-row field implementation research
+
+- Reused `Expr::AddressOfStructArrayField` plus `Expr::StructPtrArrayGet` as the carrier for an embedded aggregate element's row-pointer field. This preserves the selected element's owner/path and evaluates its index once in evaluated accesses; metadata-only `sizeof` does not evaluate element, row, or column expressions.
+- Kept pointer-slot constness separate from pointee constness. Assignment routes validate row type/width through the existing row-pointer helpers, while const containing objects reject slot assignment without implicitly rejecting writes through an already initialized mutable pointee.
+- The direct, arrow, root-element, and nested embedded-array probes are coverage closures where the existing generic routes already passed; the original embedded two-subscript routes were demonstrated RED before implementation. No new official documentation was needed beyond the existing C11 N1570 subscript/addressing reference.
+
 ## 2026-12-19 — Direct pointer-to-row field implementation research
 
 - The direct slice reuses `StructFieldValue::Pointer`/`PointerValue::Array2DRow` and adds only `StructFieldDef::row_columns`; it does not introduce host addresses or new storage variants. A const containing aggregate qualifies the pointer slot, not the pointee, so direct pointer-field const classification must use the field's `points_to_const` metadata rather than root constness.

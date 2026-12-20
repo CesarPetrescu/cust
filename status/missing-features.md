@@ -2,7 +2,11 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
-## 2026-12-19 — Direct pointer-to-row fields completed; embedded routes remain
+## 2026-12-20 — Embedded pointer-to-row fields completed
+
+Embedded aggregate-element row-pointer access now supports `views.items[i].rows[r][c]` reads, writes, compound writes, and row-pointer slot assignment, with direct, arrow, root-element, and nested embedded-array coverage. Existing pointer-slot/`Array2DRow` storage preserves owner/lifetime, signed bounds, const-slot versus pointee-const behavior, and non-evaluating `sizeof`. Twelve focused interpreter tests and the registered `pointer_to_row_aggregate_field_embedded_elements.c` native fixture pass. Unions, pointer arrays, recursive pointer derivatives, and whole-object byte access remain excluded.
+
+## Historical (2026-12-19) — Direct pointer-to-row fields completed; embedded routes remain
 
 Direct `double (*rows)[C]` aggregate fields now support initialization, by-value copy/call, direct reads/writes, slot assignment, const/width/bounds handling, and non-evaluating `sizeof` using the existing pointer slot plus `PointerValue::Array2DRow` and `StructFieldDef::row_columns`. Seven focused interpreter tests and a warning-free native fixture pass. The remaining missing slice is embedded aggregate-element access such as `views.items[0].rows[-1][1] += 1.0`, plus arrow/root-element parity and explicit owner/lifetime coverage. Unions, pointer arrays, recursive derivatives, and whole-object byte access remain excluded.
 
