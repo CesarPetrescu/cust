@@ -2,6 +2,12 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-20 — Whole two-dimensional double object-byte research
+
+- The before-state reproducer `memcpy(destination, source, sizeof(source))` for `double source[2][2]` / `destination[2][2]` failed with `two-dimensional array 'destination' does not decay to a scalar pointer`; native compilation and execution succeeded with exit 0 after the implementation.
+- Reused the existing flat `ArrayValue.elements` and eight-byte binary64 object-byte machinery rather than introducing host addresses or a new aggregate storage variant. Only direct variable memory arguments convert `Array2DRow` to `ArrayBase`; ordinary decay and selected-row behavior remain unchanged.
+- A chained `memchr` result exposed a row-rebase bug during TDD: `(found + 16) + 16` was treated as row-pointer arithmetic. Retaining the whole `ArrayBase` root in `ObjectByte` and validating a flat cell offset fixes that root cause. A return-identity regression also required the narrow row-zero `ArrayBase`/`Array2DRow` equality alias for whole `double` arrays. The warning-free fixture covers all five intrinsics and both native and Cust return 0. See `references/cust-bounded-memory-two-dimensional-double-object-bytes.md`.
+
 ## 2026-12-20 — Embedded pointer-to-row field implementation research
 
 - Reused `Expr::AddressOfStructArrayField` plus `Expr::StructPtrArrayGet` as the carrier for an embedded aggregate element's row-pointer field. This preserves the selected element's owner/path and evaluates its index once in evaluated accesses; metadata-only `sizeof` does not evaluate element, row, or column expressions.

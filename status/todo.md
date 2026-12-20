@@ -4,6 +4,10 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-20) — Whole two-dimensional double object bytes
+
+Implemented and verified whole-object bounded memory operations for standalone fixed-size `double` 2D arrays, including cross-row object-byte pointer arithmetic and non-evaluating calls. Existing selected-row operations remain row-local; direct scalar 2D arrays, unions, aggregate-field routes, casts, and general multi-level pointers remain separate boundaries. Next semantic slice: stage-1 inventory of a bounded object-byte operation over another existing selected byte root; require a concrete C reproducer and a safe representation decision before TDD.
+
 ### Completed (2026-12-20) — Embedded pointer-to-row field routes
 
 Implemented and verified `views.items[i].rows[r][c]` using the existing pointer-slot/`Array2DRow` representation and field width metadata. Twelve focused interpreter tests, direct/arrow/root/nested coverage, const and lifetime checks, non-evaluating `sizeof`, and a native-oracle fixture pass. The complete host and Docker gate passed. Next semantic slice: stage-1 inventory of a bounded aggregate object-byte operation over an existing selected byte root; require a concrete C reproducer and a safe representation decision before TDD. Do not broaden to unions or general multi-level pointers without a separate design.

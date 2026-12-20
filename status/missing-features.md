@@ -2,6 +2,10 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-20 — Whole two-dimensional double object bytes completed
+
+Standalone named fixed-size `double` 2D arrays now support whole-object `memcpy`, `memmove`, `memset`, `memcmp`, and `memchr` over their flattened binary64 storage, while selected-row operations remain row-local. The narrow direct-variable memory-argument conversion reuses `ArrayBase`, flat array storage, owner/const/bounds/overlap checks, and non-evaluating `sizeof`; object-byte pointers retain the whole-array root across cross-row arithmetic. Seven focused interpreter tests and a registered warning-free native fixture cover operations, return identity, safety, non-evaluation, pointer arithmetic, and the scalar-array boundary. Full host and Docker gates are recorded in `status/current-state.md` after verification.
+
 ## 2026-12-20 — Embedded pointer-to-row fields completed
 
 Embedded aggregate-element row-pointer access now supports `views.items[i].rows[r][c]` reads, writes, compound writes, and row-pointer slot assignment, with direct, arrow, root-element, and nested embedded-array coverage. Existing pointer-slot/`Array2DRow` storage preserves owner/lifetime, signed bounds, const-slot versus pointee-const behavior, and non-evaluating `sizeof`. Twelve focused interpreter tests and the registered `pointer_to_row_aggregate_field_embedded_elements.c` native fixture pass. Unions, pointer arrays, recursive pointer derivatives, and whole-object byte access remain excluded.

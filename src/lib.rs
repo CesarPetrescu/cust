@@ -24853,7 +24853,7 @@ impl Interpreter {
             )));
         }
 
-        let destination = self.eval_pointer(&arg_exprs[0])?;
+        let destination = self.eval_memory_object_pointer(&arg_exprs[0])?;
         let value_expr = &arg_exprs[1];
         let value = if self.expr_is_pointer_value(value_expr) {
             self.eval_pointer(value_expr)?;
@@ -24909,6 +24909,33 @@ impl Interpreter {
         }))
     }
 
+    fn eval_memory_object_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
+        let pointer = self.eval_pointer(expr)?;
+        if let Expr::Var(name) = expr
+            && matches!(
+                self.find_variable(name),
+                Some(Value::Array(array))
+                    if {
+                        let array = array.borrow();
+                        array.elem_type == CType::Double && array.dimensions.is_some()
+                    }
+            )
+            && let PointerValue::Array2DRow {
+                array,
+                source_name,
+                owner,
+                ..
+            } = pointer
+        {
+            return Ok(PointerValue::ArrayBase {
+                array,
+                source_name,
+                owner,
+            });
+        }
+        Ok(pointer)
+    }
+
     fn call_memory_copy_function(
         &mut self,
         name: &str,
@@ -24921,8 +24948,8 @@ impl Interpreter {
             )));
         }
 
-        let destination = self.eval_pointer(&arg_exprs[0])?;
-        let source = self.eval_pointer(&arg_exprs[1])?;
+        let destination = self.eval_memory_object_pointer(&arg_exprs[0])?;
+        let source = self.eval_memory_object_pointer(&arg_exprs[1])?;
         let count_expr = &arg_exprs[2];
         if self.expr_is_pointer_value(count_expr) {
             self.eval_pointer(count_expr)?;
@@ -25389,7 +25416,11 @@ impl Interpreter {
         match Self::object_byte_base(pointer) {
             PointerValue::Scalar { .. } => true,
             PointerValue::ArrayBase { array, .. } => {
-                array.borrow().dimensions.is_none()
+                let supported_storage = {
+                    let array = array.borrow();
+                    array.elem_type == CType::Double || array.dimensions.is_none()
+                };
+                supported_storage
                     && self
                         .memory_pointer_targets_union_field(pointer)
                         .is_ok_and(|targets_union| !targets_union)
@@ -25688,6 +25719,16 @@ impl Interpreter {
         Ok(())
     }
 
+    fn is_whole_double_array_base(pointer: &PointerValue) -> bool {
+        match pointer {
+            PointerValue::ArrayBase { array, .. } => {
+                let array = array.borrow();
+                array.elem_type == CType::Double && array.dimensions.is_some()
+            }
+            _ => false,
+        }
+    }
+
     fn object_byte_base(pointer: &PointerValue) -> &PointerValue {
         match pointer {
             PointerValue::ObjectByte { base, .. } => Self::object_byte_base(base),
@@ -25828,7 +25869,7 @@ impl Interpreter {
             PointerValue::ArrayBase { array, owner, .. } => {
                 self.ensure_array_pointer_owner_live(owner.as_ref())?;
                 let array = array.borrow();
-                if array.dimensions.is_some() {
+                if array.dimensions.is_some() && array.elem_type != CType::Double {
                     return Err(CustError::new(
                         "pointer does not reference scalar object storage",
                     ));
@@ -25876,6 +25917,37 @@ impl Interpreter {
         Ok(())
     }
 
+    fn offset_memory_cell_pointer(
+        &self,
+        base: &PointerValue,
+        cell_offset: usize,
+    ) -> CustResult<PointerValue> {
+        if let PointerValue::ArrayBase {
+            array,
+            source_name,
+            owner,
+        } = base
+        {
+            let whole_double = {
+                let array = array.borrow();
+                array.elem_type == CType::Double && array.dimensions.is_some()
+            };
+            if whole_double {
+                let cell_offset = i64::try_from(cell_offset)
+                    .map_err(|_| CustError::new("scalar object byte offset overflow"))?;
+                return self.array_pointer_at(
+                    array,
+                    source_name.clone(),
+                    owner.clone(),
+                    cell_offset,
+                );
+            }
+        }
+        let cell_offset = i64::try_from(cell_offset)
+            .map_err(|_| CustError::new("scalar object byte offset overflow"))?;
+        self.offset_array_pointer(base, cell_offset)
+    }
+
     fn scalar_memory_cell_pointer(
         &self,
         pointer: &PointerValue,
@@ -25899,7 +25971,7 @@ impl Interpreter {
         let cell_pointer = if cell_offset == 0 {
             base.clone()
         } else {
-            self.offset_array_pointer(base, cell_offset as i64)?
+            self.offset_memory_cell_pointer(base, cell_offset)?
         };
         Ok((cell_pointer, ty, within))
     }
@@ -26778,6 +26850,12 @@ impl Interpreter {
         let absolute = Self::object_byte_offset(pointer)
             .checked_add(offset)
             .ok_or_else(|| CustError::new("object byte offset overflow"))?;
+        if Self::is_whole_double_array_base(base) {
+            return Ok(PointerValue::ObjectByte {
+                base: Box::new(base.clone()),
+                offset: absolute,
+            });
+        }
         let cell_size = self.scalar_memory_cell_size(base)?;
         let cell_offset = absolute / cell_size;
         let within = absolute % cell_size;
@@ -27006,7 +27084,7 @@ impl Interpreter {
             )));
         }
 
-        let source = self.eval_pointer(&arg_exprs[0])?;
+        let source = self.eval_memory_object_pointer(&arg_exprs[0])?;
         let search_expr = &arg_exprs[1];
         let search = if self.expr_is_pointer_value(search_expr) {
             self.eval_pointer(search_expr)?;
@@ -27107,8 +27185,8 @@ impl Interpreter {
             )));
         }
 
-        let left = self.eval_pointer(&arg_exprs[0])?;
-        let right = self.eval_pointer(&arg_exprs[1])?;
+        let left = self.eval_memory_object_pointer(&arg_exprs[0])?;
+        let right = self.eval_memory_object_pointer(&arg_exprs[1])?;
         let count_expr = &arg_exprs[2];
         if self.expr_is_pointer_value(count_expr) {
             self.eval_pointer(count_expr)?;
@@ -38232,7 +38310,7 @@ impl Interpreter {
             Expr::Var(name) => match self.find_variable(name) {
                 Some(Value::Array(array)) => {
                     let array = array.borrow();
-                    array.elem_type == CType::Double && array.dimensions.is_none()
+                    array.elem_type == CType::Double
                 }
                 Some(Value::Pointer { pointer, .. }) => {
                     self.pointer_targets_supported_double_memory_object(pointer)
@@ -54065,6 +54143,22 @@ impl Interpreter {
                     .ok()
                     .and_then(|byte_offset| byte_offset.checked_add(offset))
                     .ok_or_else(|| CustError::new("scalar object byte offset overflow"))?;
+                if Self::is_whole_double_array_base(base.as_ref())
+                    && let PointerValue::ArrayBase {
+                        array,
+                        source_name,
+                        owner,
+                    } = base.as_ref()
+                {
+                    let cell_offset = byte_offset.div_euclid(cell_size);
+                    self.array_pointer_at(array, source_name.clone(), owner.clone(), cell_offset)?;
+                    let offset = usize::try_from(byte_offset)
+                        .map_err(|_| CustError::new("scalar object byte offset overflow"))?;
+                    return Ok(PointerValue::ObjectByte {
+                        base: base.clone(),
+                        offset,
+                    });
+                }
                 let cell_offset = byte_offset.div_euclid(cell_size);
                 let within = byte_offset.rem_euclid(cell_size) as usize;
                 let cell_pointer = if cell_offset == 0 {
@@ -55327,6 +55421,28 @@ impl Interpreter {
                 PointerValue::ArrayBase { array: left, .. },
                 PointerValue::ArrayBase { array: right, .. },
             ) => Rc::ptr_eq(left, right),
+            (
+                PointerValue::ArrayBase { array: left, .. },
+                PointerValue::Array2DRow {
+                    array: right, row, ..
+                },
+            ) => {
+                *row == 0 && Rc::ptr_eq(left, right) && {
+                    let array = left.borrow();
+                    array.elem_type == CType::Double && array.dimensions.is_some()
+                }
+            }
+            (
+                PointerValue::Array2DRow {
+                    array: left, row, ..
+                },
+                PointerValue::ArrayBase { array: right, .. },
+            ) => {
+                *row == 0 && Rc::ptr_eq(left, right) && {
+                    let array = right.borrow();
+                    array.elem_type == CType::Double && array.dimensions.is_some()
+                }
+            }
             (
                 PointerValue::ArrayBase { array: left, .. },
                 PointerValue::ArrayElement {
