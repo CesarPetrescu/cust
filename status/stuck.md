@@ -6,6 +6,10 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-20 — Direct integer aggregate-field memory slice resolved
+
+The initial direct-field `memcpy` rejection, saved-row owner detection, non-evaluating wrapper gap, and expired-owner regression were resolved with focused tests. The earlier formatting/Clippy gate failures were mechanical and rerun cleanly; both Docker commands subsequently exited 0. No active blocker remains.
+
 ### 2026-12-20 — Integer whole-object boundary resolved
 
 The former test asserting that direct `int` 2D `memset` must fail was intentionally replaced now that whole direct arrays are supported. The explicit `int (*row)[2]` route remains rejected, and aggregate-address, const, bounds, overlap, and expired-owner probes pass. No active blocker remains.

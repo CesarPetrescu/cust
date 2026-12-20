@@ -4,9 +4,13 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-20) — Direct integer aggregate-field object bytes
+
+Implemented and verified whole-object bounded-memory operations for direct named `struct` fields containing fixed-size 2D `int` arrays. The five intrinsics preserve ownership, field offsets, const/read-only checks, overlap/bounds, and expired-owner diagnostics; non-evaluating `sizeof` accepts only the direct field shape. Nested/arrow/union/aggregate-literal/address-of/saved-row/pointer-derived routes and other element types remain excluded. Focused tests, the native C11 fixture, and the full local/Docker gate passed. Next recommended task: stage-1 inventory of direct named-struct fields containing fixed-size 1D scalar arrays for bounded memory intrinsics, with a concrete reproducer and explicit layout/ownership boundaries; do not broaden to unions or general multi-level pointers without a new design. See `references/cust-bounded-memory-two-dimensional-integer-field-objects.md`.
+
 ### Completed (2026-12-20) — Whole two-dimensional integer object bytes
 
-Implemented and verified whole-object bounded memory operations for direct standalone fixed-size `int` 2D arrays, including all five intrinsics, row-pointer result conversion, flat cross-row object-byte arithmetic, non-evaluation, and safety/lifetime boundaries. Explicit row pointers, aggregate fields/addresses, unions, and other scalar element types remain separate boundaries. Next semantic slice: stage-1 inventory of another bounded object-byte root with a concrete reproducer and a safe representation/oracle decision. Preserve aggregate-field whole-object access as a separate design; its acceptance probe is `memcpy(box.values, source, sizeof(box.values))` with `&box.values` remaining rejected, and do not broaden to unions or general multi-level pointers without a new design.
+Implemented and verified whole-object bounded memory operations for direct standalone fixed-size `int` 2D arrays, including all five intrinsics, row-pointer result conversion, flat cross-row object-byte arithmetic, non-evaluation, and safety/lifetime boundaries. Explicit row pointers, aggregate fields/addresses, unions, and other scalar element types remain separate boundaries. The direct aggregate-field `int` slice is recorded above; nested/arrow/union/general-pointer forms remain separate boundaries, with acceptance coverage in the registered fixture.
 
 ### Completed (2026-12-20) — Whole two-dimensional character object bytes
 

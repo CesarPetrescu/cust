@@ -22071,6 +22071,218 @@ fn bounded_memory_whole_two_dimensional_integer_objects() {
 }
 
 #[test]
+fn bounded_memory_memcpy_supports_direct_integer_field_objects() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        struct Box { int values[2][2]; };
+        int main(void) {
+            struct Box box = {{{1, 2}, {3, 4}}};
+            struct Box source = {{{5, 6}, {7, 8}}};
+            memcpy(box.values, source.values, sizeof(box.values));
+            return box.values[1][1] == 8 ? 0 : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_integer_field_objects_match_fixture() {
+    let program = include_str!(
+        "fixtures/compat/valid/bounded_memory_whole_two_dimensional_integer_field_objects.c"
+    );
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_integer_field_objects_are_non_evaluating() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        struct Box { int values[2][2]; };
+        int main(void) {
+            struct Box source = {{{1, 2}, {3, 4}}};
+            struct Box destination = {{{0}}};
+            int marker = 0;
+            if (sizeof(memcpy(destination.values, source.values, marker++)) != sizeof(void *)) return 1;
+            if (sizeof(memmove(destination.values, source.values, marker++)) != sizeof(void *)) return 2;
+            if (sizeof(memset(destination.values, marker++, sizeof(destination.values))) != sizeof(void *)) return 3;
+            if (sizeof(memcmp(source.values, destination.values, marker++)) != sizeof(int)) return 4;
+            if (sizeof(memchr(source.values, marker++, sizeof(source.values))) != sizeof(void *)) return 5;
+            return marker != 0 || source.values[1][1] != 4 || destination.values[1][1] != 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_integer_field_objects_preserve_safety() {
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { int values[2][2]; }; int main(void) { struct Box box = {{{0}}}; memset(box.values, 0, sizeof(box.values) + 1); return 0; }",
+            "destination argument 1 to function 'memset' requires 33 bytes, but only 32 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); struct Box { int values[2][2]; }; int main(void) { struct Box box = {{{0}}}; memcpy(box.values, box.values, sizeof(box.values)); return 0; }",
+            "overlapping source and destination ranges passed to function 'memcpy'",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { int values[2][2]; }; int main(void) { const struct Box box = {{{0}}}; memset(box.values, 0, sizeof(box.values)); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { const int values[2][2]; }; int main(void) { struct Box box = {{{0}}}; memset(box.values, 0, sizeof(box.values)); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+    ];
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+
+    let excluded = [
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                int (*row)[2] = box.values;
+                memset(row, 0, sizeof(box.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                memset(&box.values, 0, sizeof(box.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            struct Outer { struct Box inner; };
+            int main(void) {
+                struct Outer outer = {{{{{{0}}}}};
+                memset(outer.inner.values, 0, sizeof(outer.inner.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                struct Box *pointer = &box;
+                memset(pointer->values, 0, sizeof(box.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            union Box { int values[2][2]; };
+            int main(void) {
+                union Box box = {{{0}}};
+                memset(box.values, 0, sizeof(box.values));
+                return 0;
+            }
+        "#,
+    ];
+    for program in excluded {
+        assert!(interpret(program).is_err(), "{program}");
+    }
+
+    let expired = r#"
+        void *memchr(const void *, int, unsigned long int);
+        struct Box { int values[2][2]; };
+        void *expired(void) {
+            struct Box box = {{{0}}};
+            return memchr(box.values, 0, sizeof(box.values));
+        }
+        int main(void) { return memchr(expired(), 0, 1) != 0; }
+    "#;
+    let error = interpret(expired).unwrap_err().to_string();
+    assert!(error.contains("out-of-scope"), "{error}");
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_integer_field_objects_reject_excluded_sizeof_routes() {
+    let programs = [
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                return sizeof(memset(&box.values, 0, sizeof(box.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            struct Outer { struct Box inner; };
+            int main(void) {
+                struct Outer outer = {{{{{{0}}}}};
+                return sizeof(memset(outer.inner.values, 0, sizeof(outer.inner.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                struct Box *pointer = &box;
+                return sizeof(memset(pointer->values, 0, sizeof(box.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            union Box { int values[2][2]; };
+            int main(void) {
+                union Box box = {{{0}}};
+                return sizeof(memset(box.values, 0, sizeof(box.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                int (*row)[2] = box.values;
+                return sizeof(memset(row, 0, sizeof(box.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                struct Box other = {{{0}}};
+                int flag = 1;
+                return sizeof(memset(flag ? box.values : other.values, 0, sizeof(box.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box box = {{{0}}};
+                struct Box other = {{{0}}};
+                return sizeof(memset((box.values, other.values), 0, sizeof(box.values)));
+            }
+        "#,
+    ];
+    for program in programs {
+        assert!(interpret(program).is_err(), "{program}");
+    }
+}
+
+#[test]
 fn bounded_memory_memcpy_supports_whole_two_dimensional_character_objects() {
     let program = r#"
         void *memcpy(void *, const void *, unsigned long int);

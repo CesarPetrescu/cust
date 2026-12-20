@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-20
 
+## 2026-12-20 — Direct integer aggregate-field object bytes
+
+Implemented bounded-memory whole-object access for direct named `struct` fields
+containing fixed-size 2D `int` arrays. The five intrinsics (`memcpy`, `memmove`,
+`memcmp`, `memset`, `memchr`) now preserve aggregate ownership, field offsets,
+const/read-only checks, overlap/bounds diagnostics, and owner lifetimes. Runtime
+and non-evaluating `sizeof` routes accept only this direct field shape; nested,
+arrow, union, saved-row, address-of, pointer-valued, and other aggregate routes
+remain excluded. Focused tests and the native C11 compatibility fixture are
+registered; the complete local/Docker gate passed (2,581 interpreter tests).
+See `references/cust-bounded-memory-two-dimensional-integer-field-objects.md`.
+
 ## 2026-12-20 — Whole two-dimensional integer object bytes
 
 Implemented bounded whole-object `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` for direct standalone fixed-size `int values[R][C]` arrays. The slice reuses the existing flat `ArrayValue` storage, deterministic eight-byte integer object-byte helpers, owner/const/range/overlap checks, and non-evaluating call handling; no new storage variant or host address path was added. Direct row-zero memory arguments retain the whole-array root, including row-pointer result conversion and checked cross-row object-byte arithmetic. Explicit row pointers, aggregate fields/addresses, unions, and other element types remain excluded. Added a warning-free native-oracle fixture and focused interpreter coverage for all five operations, non-evaluation, identity, safety, and expired owners. `cargo fmt --check`, strict Clippy, full `cargo test` (2,576 interpreter tests), actual `c_compat`, `docker compose run --rm test`, and `docker compose run --rm cust` all exited 0; the container example printed `10`.

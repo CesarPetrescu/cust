@@ -2,6 +2,13 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-20 — Direct integer aggregate-field object-byte research
+
+- Before-state: `memcpy(box.values, source.values, sizeof(box.values))` was rejected by Cust, while strict C11 compilation/execution with `-Wall -Wextra -Werror` returned 0.
+- Decision: reuse `Array2DRow` to `ArrayBase` conversion only for a direct named `struct` field whose declaration metadata is fixed-size `Array2D(CType::Int, ...)`; retain the containing aggregate as owner and reuse existing range/const/overlap/lifetime checks.
+- Non-evaluating `sizeof` uses metadata-only recursion and owner fallback for saved rows; nested, arrow, union, aggregate-literal, address-of, pointer-derived, and other element-type routes remain rejected without evaluation.
+- Added a registered native-oracle fixture using `sizeof` relationships, plus focused runtime/safety/exclusion tests. Manual diff review closed the pointer-field metadata and wrapper gaps. Full `cargo fmt --check`, strict Clippy, `cargo test` (2,581 interpreter tests), actual `c_compat`, and both Docker commands passed; see `references/cust-bounded-memory-two-dimensional-integer-field-objects.md`.
+
 ## 2026-12-20 — Whole two-dimensional integer object-byte research
 
 - Before-state: direct `int source[2][2]` / `destination[2][2]` passed to `memcpy(destination, source, sizeof(source))` failed with `two-dimensional array 'destination' does not decay to a scalar pointer`; strict C11 compilation and native execution returned 0.

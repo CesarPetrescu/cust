@@ -24909,6 +24909,28 @@ impl Interpreter {
         }))
     }
 
+    fn direct_integer_field_memory_object(&self, expr: &Expr) -> bool {
+        let Expr::StructGet { name, fields } = expr else {
+            return false;
+        };
+        if fields.len() != 1 {
+            return false;
+        }
+        let Some(Value::Struct { type_name, .. }) = self.find_variable(name) else {
+            return false;
+        };
+        self.struct_types
+            .get(type_name)
+            .is_some_and(|definition| definition.kind == AggregateKind::Struct)
+            && self
+                .aggregate_type_field_metadata(type_name, fields)
+                .ok()
+                .flatten()
+                .is_some_and(|(field_type, _, _)| {
+                    matches!(field_type, StructFieldType::Array2D(CType::Int, _, _))
+                })
+    }
+
     fn eval_memory_object_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
         let pointer = self.eval_pointer(expr)?;
         if let Expr::Var(name) = expr
@@ -24933,6 +24955,28 @@ impl Interpreter {
                 source_name,
                 owner,
             });
+        }
+        if let Expr::StructGet { .. } = expr
+            && self.direct_integer_field_memory_object(expr)
+            && let PointerValue::Array2DRow {
+                array,
+                source_name,
+                row: 0,
+                ..
+            } = &pointer
+            && array.borrow().elem_type == CType::Int
+        {
+            let owner = self.find_array_pointer_owner(array);
+            return Ok(PointerValue::ArrayBase {
+                array: Rc::clone(array),
+                source_name: source_name.clone(),
+                owner,
+            });
+        }
+        if self.is_aggregate_field_whole_flat_array_base(&pointer) {
+            return Err(CustError::new(
+                "two-dimensional array field pointer does not decay to a scalar pointer",
+            ));
         }
         Ok(pointer)
     }
@@ -25873,7 +25917,8 @@ impl Interpreter {
                 let array = array.borrow();
                 if array.dimensions.is_some()
                     && (!matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
-                        || !self.is_direct_whole_flat_array_base(base))
+                        || (!self.is_direct_whole_flat_array_base(base)
+                            && !self.is_aggregate_field_whole_flat_array_base(base)))
                 {
                     return Err(CustError::new(
                         "pointer does not reference scalar object storage",
@@ -38467,12 +38512,158 @@ impl Interpreter {
         }
     }
 
+    fn non_evaluating_direct_integer_field_memory_object(&self, expr: &Expr) -> bool {
+        self.direct_integer_field_memory_object(expr)
+    }
+
+    fn non_evaluating_pointer_targets_aggregate_integer_field(
+        &self,
+        pointer: &PointerValue,
+    ) -> bool {
+        let (PointerValue::Array2DRow { array, owner, .. }
+        | PointerValue::ArrayElement { array, owner, .. }) = Self::object_byte_base(pointer)
+        else {
+            return self.is_aggregate_field_whole_flat_array_base(pointer);
+        };
+        {
+            let array = array.borrow();
+            if array.elem_type != CType::Int || array.dimensions.is_none() {
+                return false;
+            }
+        }
+        let owner = owner
+            .clone()
+            .or_else(|| self.find_array_pointer_owner(array));
+        let value = owner.as_ref().and_then(|owner| {
+            self.scopes
+                .iter()
+                .find(|scope| scope.id == owner.scope_id)
+                .and_then(|scope| scope.values.get(&owner.name))
+                .or_else(|| self.static_value_by_scope(owner.scope_id, &owner.name))
+        });
+        matches!(value, Some(Value::Struct { .. }))
+    }
+
+    fn non_evaluating_aggregate_integer_field_memory_object(&self, expr: &Expr) -> bool {
+        let is_int_field = |metadata: Option<(StructFieldType, bool, bool)>| {
+            metadata.is_some_and(|(field_type, _, _)| {
+                matches!(field_type, StructFieldType::Array2D(CType::Int, _, _))
+            })
+        };
+        match expr {
+            Expr::Var(name) => match self.find_variable(name) {
+                Some(Value::Pointer { pointer, .. }) => {
+                    self.non_evaluating_pointer_targets_aggregate_integer_field(pointer)
+                }
+                _ => false,
+            },
+            Expr::StructGet { name, fields }
+            | Expr::AddressOfStructField { name, fields }
+            | Expr::AddressOfStructArrayField { name, fields, .. } => self
+                .find_variable(name)
+                .and_then(|value| match value {
+                    Value::Struct { type_name, .. } | Value::StructArray { type_name, .. } => {
+                        Some(type_name)
+                    }
+                    _ => None,
+                })
+                .is_some_and(|type_name| {
+                    self.aggregate_type_field_metadata(type_name, fields)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|metadata| is_int_field(Some(metadata)))
+                }),
+            Expr::StructElementGet {
+                name,
+                index,
+                fields,
+                ..
+            }
+            | Expr::AddressOfStructElementField {
+                name,
+                index,
+                fields,
+                ..
+            }
+            | Expr::AddressOfStructElementArrayField {
+                name,
+                index,
+                fields,
+                ..
+            } => self
+                .struct_element_expr_field_metadata(name, index, fields)
+                .ok()
+                .flatten()
+                .is_some_and(|metadata| is_int_field(Some(metadata))),
+            Expr::StructPtrGet { pointer, fields }
+            | Expr::AddressOfStructPtrField { pointer, fields }
+            | Expr::AddressOfStructPtrArrayField {
+                pointer, fields, ..
+            } => self
+                .struct_pointer_expr_field_metadata(pointer, fields)
+                .ok()
+                .flatten()
+                .is_some_and(|metadata| is_int_field(Some(metadata))),
+            Expr::AggregateFieldGet { aggregate, fields }
+            | Expr::AddressOfAggregateField {
+                aggregate, fields, ..
+            } => self
+                .aggregate_literal_field_metadata(aggregate, fields)
+                .ok()
+                .flatten()
+                .is_some_and(|metadata| is_int_field(Some(metadata))),
+            Expr::PointerCast { expr, .. } => {
+                self.non_evaluating_aggregate_integer_field_memory_object(expr)
+            }
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.non_evaluating_aggregate_integer_field_memory_object(then_expr)
+                    || self.non_evaluating_aggregate_integer_field_memory_object(else_expr)
+            }
+            Expr::Comma(_, right) => {
+                self.non_evaluating_aggregate_integer_field_memory_object(right)
+            }
+            Expr::Assign { value, .. } => {
+                self.non_evaluating_aggregate_integer_field_memory_object(value)
+            }
+            Expr::Deref(pointer) => {
+                self.non_evaluating_aggregate_integer_field_memory_object(pointer)
+            }
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Sub, right) => {
+                self.non_evaluating_aggregate_integer_field_memory_object(left)
+                    || self.non_evaluating_aggregate_integer_field_memory_object(right)
+            }
+            Expr::GenericSelection { .. } => self
+                .selected_generic_association_after_validation(expr)
+                .is_ok_and(|selected| {
+                    self.non_evaluating_aggregate_integer_field_memory_object(selected)
+                }),
+            _ => false,
+        }
+    }
+
+    fn validate_non_evaluating_memory_two_dimensional_field(&self, expr: &Expr) -> CustResult<()> {
+        if self.non_evaluating_direct_integer_field_memory_object(expr) {
+            return Ok(());
+        }
+        if self.non_evaluating_aggregate_integer_field_memory_object(expr) {
+            return Err(CustError::new(
+                "two-dimensional array field pointer does not decay to a scalar pointer",
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_non_evaluating_memory_double_storage(
         &self,
         name: &str,
         argument: usize,
         expr: &Expr,
     ) -> CustResult<()> {
+        self.validate_non_evaluating_memory_two_dimensional_field(expr)?;
         if self.non_evaluating_expr_targets_supported_double_memory_object(expr) {
             return Ok(());
         }
@@ -46968,6 +47159,30 @@ impl Interpreter {
             .and_then(|scope| scope.values.get(&owner.name))
             .or_else(|| self.static_value_by_scope(owner.scope_id, &owner.name));
         matches!(value, Some(Value::Array(candidate)) if Rc::ptr_eq(candidate, array))
+    }
+
+    fn is_aggregate_field_whole_flat_array_base(&self, pointer: &PointerValue) -> bool {
+        let PointerValue::ArrayBase {
+            array,
+            owner: Some(owner),
+            ..
+        } = Self::object_byte_base(pointer)
+        else {
+            return false;
+        };
+        {
+            let array = array.borrow();
+            if array.elem_type != CType::Int || array.dimensions.is_none() {
+                return false;
+            }
+        }
+        let value = self
+            .scopes
+            .iter()
+            .find(|scope| scope.id == owner.scope_id)
+            .and_then(|scope| scope.values.get(&owner.name))
+            .or_else(|| self.static_value_by_scope(owner.scope_id, &owner.name));
+        matches!(value, Some(Value::Struct { .. }))
     }
 
     fn attach_array_pointer_owner(&self, pointer: PointerValue) -> PointerValue {
