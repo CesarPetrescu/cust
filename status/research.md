@@ -2,6 +2,23 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Direct 2D char/double field object-byte research
+
+- Before-state: whole-field `memcpy`/`memmove`/`memset` on direct 2D `char` and
+  `double` struct fields was rejected by Cust; the registered strict C11 fixture
+  compiled and ran with `-Wall -Wextra -Werror` and returned 0.
+- Decision: reuse the existing row-zero `Array2DRow` to flat `ArrayBase` conversion
+  only for a direct named-struct field with fixed-size `Array2D` metadata and
+  `char`, `double`, or `int` elements. Keep containing-struct ownership and the
+  existing range/const/overlap/lifetime checks; do not emulate host ABI padding.
+- Non-evaluating `sizeof` admission was generalized with the runtime metadata so
+  supported direct fields remain non-evaluating while address-of, arrow, union,
+  saved-row, cast, and other excluded routes stay rejected.
+- Verification: focused 2D interpreter tests passed 23/23; actual `c_compat` passed;
+  final `cargo fmt --check`, strict Clippy, `cargo test` (2,585 interpreter tests),
+  `docker compose run --rm test`, and `docker compose run --rm cust` all passed.
+  See `references/cust-bounded-memory-two-dimensional-scalar-field-objects.md`.
+
 ## 2026-12-20 — Direct integer aggregate-field object-byte research
 
 - Before-state: `memcpy(box.values, source.values, sizeof(box.values))` was rejected by Cust, while strict C11 compilation/execution with `-Wall -Wextra -Werror` returned 0.

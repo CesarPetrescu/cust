@@ -24909,7 +24909,7 @@ impl Interpreter {
         }))
     }
 
-    fn direct_integer_field_memory_object(&self, expr: &Expr) -> bool {
+    fn direct_scalar_field_memory_object(&self, expr: &Expr) -> bool {
         let Expr::StructGet { name, fields } = expr else {
             return false;
         };
@@ -24927,7 +24927,10 @@ impl Interpreter {
                 .ok()
                 .flatten()
                 .is_some_and(|(field_type, _, _)| {
-                    matches!(field_type, StructFieldType::Array2D(CType::Int, _, _))
+                    matches!(
+                        field_type,
+                        StructFieldType::Array2D(CType::Double | CType::Char | CType::Int, _, _)
+                    )
                 })
     }
 
@@ -24957,14 +24960,17 @@ impl Interpreter {
             });
         }
         if let Expr::StructGet { .. } = expr
-            && self.direct_integer_field_memory_object(expr)
+            && self.direct_scalar_field_memory_object(expr)
             && let PointerValue::Array2DRow {
                 array,
                 source_name,
                 row: 0,
                 ..
             } = &pointer
-            && array.borrow().elem_type == CType::Int
+            && matches!(
+                array.borrow().elem_type,
+                CType::Double | CType::Char | CType::Int
+            )
         {
             let owner = self.find_array_pointer_owner(array);
             return Ok(PointerValue::ArrayBase {
@@ -38512,11 +38518,11 @@ impl Interpreter {
         }
     }
 
-    fn non_evaluating_direct_integer_field_memory_object(&self, expr: &Expr) -> bool {
-        self.direct_integer_field_memory_object(expr)
+    fn non_evaluating_direct_scalar_field_memory_object(&self, expr: &Expr) -> bool {
+        self.direct_scalar_field_memory_object(expr)
     }
 
-    fn non_evaluating_pointer_targets_aggregate_integer_field(
+    fn non_evaluating_pointer_targets_aggregate_scalar_field(
         &self,
         pointer: &PointerValue,
     ) -> bool {
@@ -38527,7 +38533,9 @@ impl Interpreter {
         };
         {
             let array = array.borrow();
-            if array.elem_type != CType::Int || array.dimensions.is_none() {
+            if !matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
+                || array.dimensions.is_none()
+            {
                 return false;
             }
         }
@@ -38544,16 +38552,19 @@ impl Interpreter {
         matches!(value, Some(Value::Struct { .. }))
     }
 
-    fn non_evaluating_aggregate_integer_field_memory_object(&self, expr: &Expr) -> bool {
-        let is_int_field = |metadata: Option<(StructFieldType, bool, bool)>| {
+    fn non_evaluating_aggregate_scalar_field_memory_object(&self, expr: &Expr) -> bool {
+        let is_scalar_field = |metadata: Option<(StructFieldType, bool, bool)>| {
             metadata.is_some_and(|(field_type, _, _)| {
-                matches!(field_type, StructFieldType::Array2D(CType::Int, _, _))
+                matches!(
+                    field_type,
+                    StructFieldType::Array2D(CType::Double | CType::Char | CType::Int, _, _)
+                )
             })
         };
         match expr {
             Expr::Var(name) => match self.find_variable(name) {
                 Some(Value::Pointer { pointer, .. }) => {
-                    self.non_evaluating_pointer_targets_aggregate_integer_field(pointer)
+                    self.non_evaluating_pointer_targets_aggregate_scalar_field(pointer)
                 }
                 _ => false,
             },
@@ -38571,7 +38582,7 @@ impl Interpreter {
                     self.aggregate_type_field_metadata(type_name, fields)
                         .ok()
                         .flatten()
-                        .is_some_and(|metadata| is_int_field(Some(metadata)))
+                        .is_some_and(|metadata| is_scalar_field(Some(metadata)))
                 }),
             Expr::StructElementGet {
                 name,
@@ -38594,7 +38605,7 @@ impl Interpreter {
                 .struct_element_expr_field_metadata(name, index, fields)
                 .ok()
                 .flatten()
-                .is_some_and(|metadata| is_int_field(Some(metadata))),
+                .is_some_and(|metadata| is_scalar_field(Some(metadata))),
             Expr::StructPtrGet { pointer, fields }
             | Expr::AddressOfStructPtrField { pointer, fields }
             | Expr::AddressOfStructPtrArrayField {
@@ -38603,7 +38614,7 @@ impl Interpreter {
                 .struct_pointer_expr_field_metadata(pointer, fields)
                 .ok()
                 .flatten()
-                .is_some_and(|metadata| is_int_field(Some(metadata))),
+                .is_some_and(|metadata| is_scalar_field(Some(metadata))),
             Expr::AggregateFieldGet { aggregate, fields }
             | Expr::AddressOfAggregateField {
                 aggregate, fields, ..
@@ -38611,45 +38622,45 @@ impl Interpreter {
                 .aggregate_literal_field_metadata(aggregate, fields)
                 .ok()
                 .flatten()
-                .is_some_and(|metadata| is_int_field(Some(metadata))),
+                .is_some_and(|metadata| is_scalar_field(Some(metadata))),
             Expr::PointerCast { expr, .. } => {
-                self.non_evaluating_aggregate_integer_field_memory_object(expr)
+                self.non_evaluating_aggregate_scalar_field_memory_object(expr)
             }
             Expr::Conditional {
                 then_expr,
                 else_expr,
                 ..
             } => {
-                self.non_evaluating_aggregate_integer_field_memory_object(then_expr)
-                    || self.non_evaluating_aggregate_integer_field_memory_object(else_expr)
+                self.non_evaluating_aggregate_scalar_field_memory_object(then_expr)
+                    || self.non_evaluating_aggregate_scalar_field_memory_object(else_expr)
             }
             Expr::Comma(_, right) => {
-                self.non_evaluating_aggregate_integer_field_memory_object(right)
+                self.non_evaluating_aggregate_scalar_field_memory_object(right)
             }
             Expr::Assign { value, .. } => {
-                self.non_evaluating_aggregate_integer_field_memory_object(value)
+                self.non_evaluating_aggregate_scalar_field_memory_object(value)
             }
             Expr::Deref(pointer) => {
-                self.non_evaluating_aggregate_integer_field_memory_object(pointer)
+                self.non_evaluating_aggregate_scalar_field_memory_object(pointer)
             }
             Expr::Binary(left, BinaryOp::Add | BinaryOp::Sub, right) => {
-                self.non_evaluating_aggregate_integer_field_memory_object(left)
-                    || self.non_evaluating_aggregate_integer_field_memory_object(right)
+                self.non_evaluating_aggregate_scalar_field_memory_object(left)
+                    || self.non_evaluating_aggregate_scalar_field_memory_object(right)
             }
             Expr::GenericSelection { .. } => self
                 .selected_generic_association_after_validation(expr)
                 .is_ok_and(|selected| {
-                    self.non_evaluating_aggregate_integer_field_memory_object(selected)
+                    self.non_evaluating_aggregate_scalar_field_memory_object(selected)
                 }),
             _ => false,
         }
     }
 
     fn validate_non_evaluating_memory_two_dimensional_field(&self, expr: &Expr) -> CustResult<()> {
-        if self.non_evaluating_direct_integer_field_memory_object(expr) {
+        if self.non_evaluating_direct_scalar_field_memory_object(expr) {
             return Ok(());
         }
-        if self.non_evaluating_aggregate_integer_field_memory_object(expr) {
+        if self.non_evaluating_aggregate_scalar_field_memory_object(expr) {
             return Err(CustError::new(
                 "two-dimensional array field pointer does not decay to a scalar pointer",
             ));
@@ -38664,7 +38675,9 @@ impl Interpreter {
         expr: &Expr,
     ) -> CustResult<()> {
         self.validate_non_evaluating_memory_two_dimensional_field(expr)?;
-        if self.non_evaluating_expr_targets_supported_double_memory_object(expr) {
+        if self.non_evaluating_direct_scalar_field_memory_object(expr)
+            || self.non_evaluating_expr_targets_supported_double_memory_object(expr)
+        {
             return Ok(());
         }
         if self.current_expr_has_double_storage(expr)? {
@@ -47172,7 +47185,9 @@ impl Interpreter {
         };
         {
             let array = array.borrow();
-            if array.elem_type != CType::Int || array.dimensions.is_none() {
+            if !matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
+                || array.dimensions.is_none()
+            {
                 return false;
             }
         }

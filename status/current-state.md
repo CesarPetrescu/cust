@@ -2,7 +2,22 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
+
+## 2026-12-21 — Direct 2D char/double aggregate-field object bytes
+
+Implemented whole-object bounded-memory access for direct named `struct` fields
+containing fixed-size 2D `char` and `double` arrays, alongside the existing `int`
+support. The five intrinsics preserve containing-struct ownership, separate field
+offsets, const/read-only checks, overlap/bounds diagnostics, and owner lifetimes.
+Non-evaluating `sizeof` uses the same direct-field metadata admission without
+evaluating arguments. Nested, arrow, union, aggregate-literal/address-of,
+saved-row/pointer-derived, cast, and other-element-type routes remain excluded.
+Added a native C11 fixture, focused runtime/safety/non-evaluation/exclusion tests,
+and `references/cust-bounded-memory-two-dimensional-scalar-field-objects.md`.
+Focused 2D tests passed 23/23; the actual `c_compat` harness passed. Final gates
+passed: `cargo fmt --check`, strict Clippy, `cargo test` (2,585 interpreter tests
+plus other suites), `docker compose run --rm test`, and `docker compose run --rm cust`.
 
 ## 2026-12-20 — Direct integer aggregate-field object bytes
 

@@ -6,6 +6,13 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Direct 2D char/double field slice resolved
+
+The excluded `sizeof(memset(&box.values, ...))` route initially became accepted after
+generalizing aggregate metadata predicates. The direct-field/non-evaluating helpers
+were aligned to the same `char`/`double`/`int` admission rules, focused exclusion and
+safety tests passed, and the final local/Docker gate passed. No active blocker remains.
+
 ### 2026-12-20 — Direct integer aggregate-field memory slice resolved
 
 The initial direct-field `memcpy` rejection, saved-row owner detection, non-evaluating wrapper gap, and expired-owner regression were resolved with focused tests. The earlier formatting/Clippy gate failures were mechanical and rerun cleanly; both Docker commands subsequently exited 0. No active blocker remains.

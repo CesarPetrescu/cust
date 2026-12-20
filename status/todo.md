@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Direct 2D char/double aggregate-field object bytes
+
+Implemented and verified whole-object bounded-memory operations for direct named
+`struct` fields containing fixed-size 2D `char` and `double` arrays. The five
+intrinsics preserve ownership, field offsets, const/read-only checks, overlap/bounds,
+and expired-owner diagnostics; non-evaluating `sizeof` accepts only the direct field
+shape. Excluded routes remain rejected in runtime and metadata-only paths. Focused
+tests, the native C11 fixture, and the full local/Docker gate passed. Next recommended
+task: evaluate direct 2D `_Bool` aggregate-field objects, first proving Cust's
+deterministic byte representation with an ABI-independent oracle; do not assume host
+layout or broaden to unions/general pointers without a new design. See
+`references/cust-bounded-memory-two-dimensional-scalar-field-objects.md`.
+
 ### Completed (2026-12-20) — Direct integer aggregate-field object bytes
 
 Implemented and verified whole-object bounded-memory operations for direct named `struct` fields containing fixed-size 2D `int` arrays. The five intrinsics preserve ownership, field offsets, const/read-only checks, overlap/bounds, and expired-owner diagnostics; non-evaluating `sizeof` accepts only the direct field shape. Nested/arrow/union/aggregate-literal/address-of/saved-row/pointer-derived routes and other element types remain excluded. Focused tests, the native C11 fixture, and the full local/Docker gate passed. Next recommended task: stage-1 inventory of direct named-struct fields containing fixed-size 1D scalar arrays for bounded memory intrinsics, with a concrete reproducer and explicit layout/ownership boundaries; do not broaden to unions or general multi-level pointers without a new design. See `references/cust-bounded-memory-two-dimensional-integer-field-objects.md`.

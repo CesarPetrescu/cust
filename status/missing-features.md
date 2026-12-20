@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Direct 2D char/double aggregate-field object bytes completed
+
+Completed whole-object bounded-memory intrinsics for direct named `struct` fields
+with fixed-size 2D `char` and `double` arrays: all five operations, const sources,
+separate fields, metadata-only `sizeof`, bounds/overlap, and expired owners. Nested
+paths, struct-array elements, arrow access, unions, aggregate literals/address-of,
+saved rows/pointer-derived views, casts, and other element types remain excluded.
+Registered native C11 fixture and focused regressions passed the full local/Docker
+gate; see `references/cust-bounded-memory-two-dimensional-scalar-field-objects.md`.
+
 ## 2026-12-20 — Direct integer aggregate-field object bytes completed
 
 Completed whole-object bounded-memory intrinsics for direct named `struct` fields with fixed-size 2D `int` arrays: all five operations, const sources, separate fields, metadata-only `sizeof`, bounds/overlap, and expired owners. Nested/arrow/union/aggregate-literal/address-of/saved-row/pointer-derived routes and other element types remain excluded. Registered fixture and focused regressions passed the full local/Docker gate; see `references/cust-bounded-memory-two-dimensional-integer-field-objects.md`.
