@@ -21013,6 +21013,94 @@ fn direct_double_named_row_address_preserves_const_width_lifetime_and_bounds() {
 }
 
 #[test]
+fn pointer_to_row_int_aggregate_fields_support_direct_and_embedded_access() {
+    let program = r#"
+        struct View { int (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int read(struct View view) {
+            struct View copy = view;
+            copy.rows[1][0] += 1;
+            return copy.rows[1][0];
+        }
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            if (read(view) != 4) return 1;
+            struct Outer views = {{{values}}};
+            views.items[0].rows[0][1] = 9;
+            return values[0][1] == 9 && values[1][0] == 4 ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn pointer_to_row_int_aggregate_fields_match_compiler_oracle_fixture() {
+    let program = include_str!("fixtures/compat/valid/pointer_to_row_int_aggregate_fields.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn pointer_to_row_int_aggregate_fields_keep_other_field_forms_excluded() {
+    for source in [
+        "struct View { char (*rows)[2]; }; int main(void) { return 0; }",
+        "struct View { _Bool (*rows)[2]; }; int main(void) { return 0; }",
+        "typedef int Row[2]; struct View { Row (*rows); }; int main(void) { return 0; }",
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(
+            error.contains("parenthesized pointer aggregate fields are not supported"),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+fn pointer_to_row_int_aggregate_fields_preserve_safety_and_non_evaluation() {
+    let valid = r#"
+        struct View { int (*rows)[2]; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            int marker = 0;
+            if (sizeof(view.rows[marker++][marker++]) != sizeof(int)) return 1;
+            if (marker != 0) return 2;
+            view.rows = values + 1;
+            return view.rows[0][1] == 4 ? 0 : 3;
+        }
+    "#;
+    assert_eq!(interpret(valid).unwrap(), 0);
+
+    for (source, expected) in [
+        (
+            "struct View { int (*rows)[2]; }; int main(void) { int values[2][3] = {{0}}; struct View view = {values}; return 0; }",
+            "row pointer expected a two-dimensional int array with 2 columns",
+        ),
+        (
+            "struct View { int (* const rows)[2]; }; int main(void) { int values[2][2] = {{0}}; struct View view = {values}; view.rows = values + 1; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { const int (*rows)[2]; }; int main(void) { int values[2][2] = {{0}}; struct View view = {values}; view.rows[0][0] = 1; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { int (*rows)[2]; }; int main(void) { int values[2][2] = {{0}}; struct View view = {values}; return view.rows[2][0]; }",
+            "out of bounds",
+        ),
+        (
+            "struct View { int (*rows)[2]; }; int (*escape(void))[2] { int values[2][2] = {{1, 2}}; struct View view = {values}; return view.rows; } int main(void) { return escape()[0][0]; }",
+            "out-of-scope",
+        ),
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(error.contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
 fn pointer_to_row_aggregate_fields_support_initialization_copy_and_call() {
     let program = r#"
         struct View { double (*rows)[2]; };
@@ -27047,7 +27135,7 @@ fn rejects_parenthesized_pointer_aggregate_fields_with_context() {
 
     assert_eq!(
         err.to_string(),
-        "parenthesized pointer aggregate fields are not supported at line 2, column 9"
+        "parenthesized pointer aggregate fields are not supported at line 2, column 10"
     );
 }
 

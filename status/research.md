@@ -2,6 +2,23 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Direct 2D `int` row-pointer aggregate fields
+
+- Before-state: `struct View { int (*rows)[2]; };` was rejected with
+  `parenthesized pointer aggregate fields are not supported`, while direct 2D
+  `int` row pointers and the analogous `double` field path already worked.
+- Decision: extend only the existing row-field branch to `int | double` and
+  preserve the parsed scalar element type. Reuse pointer-slot/`Array2DRow`
+  ownership, width, const, bounds, lifetime, and non-evaluation metadata; add no
+  storage variant.
+- Boundaries: direct and embedded `int` fields, copies/calls, slot assignment,
+  and qualified views are supported. Unions, pointer arrays, typedef-derived row
+  fields, char/_Bool row-pointer fields, recursive derivatives, and row-field
+  whole-object byte access remain excluded.
+- Oracle: `tests/fixtures/compat/valid/pointer_to_row_int_aggregate_fields.c`
+  passes `cc -std=c11 -Wall -Wextra -Werror` and matches Cust. See
+  `references/cust-pointer-to-row-int-aggregate-fields.md`.
+
 ## 2026-12-21 — Whole-struct fixed 2D `double` object bytes
 
 - Before-state: `struct Real { double values[2][2]; };` rejected direct

@@ -4,6 +4,22 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-21
 
+## 2026-12-21 — Direct 2D `int` row-pointer aggregate fields
+
+Direct `struct View { int (*rows)[C]; };` fields now reuse the existing
+pointer-slot/`Array2DRow` representation. Initialization, by-value copies/calls,
+direct and embedded reads/writes, slot assignment, const slot/pointee separation,
+width/bounds/lifetime checks, and non-evaluating `sizeof` are covered by four
+focused interpreter tests and a registered warning-free native C11 fixture.
+The focused `pointer_to_row` suite (28 tests) and full `c_compat` test pass.
+Unions, pointer arrays, typedef-derived row fields, char/_Bool row-pointer fields,
+recursive derivatives, and whole-object byte access through row-pointer fields
+remain excluded. See `references/cust-pointer-to-row-int-aggregate-fields.md`.
+The complete canonical gate passes: `cargo fmt --check`, warning-denied Clippy,
+`cargo test`, both Docker services, and `git diff --check`. The obsolete negative
+fixture now uses an excluded `char` row field and preserves its source-located
+rejection coverage.
+
 ## 2026-12-21 — Whole-struct fixed 2D `double` object bytes
 
 Whole supported structs with fixed-size two-dimensional `double` fields now

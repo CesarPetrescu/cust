@@ -6,6 +6,16 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Direct `int` row-pointer field slice resolved
+
+The first focused test reproduced `parenthesized pointer aggregate fields are
+not supported` at the `int (*rows)[2]` declarator. The narrow parser change and
+preserved scalar element type made direct, embedded, const, safety, non-evaluation,
+and native-oracle checks pass. The obsolete negative fixture now uses `char (*row)[3]`
+so it remains rejected, with its expected diagnostic column updated for the longer
+type spelling. No active blocker remains; the initial test's expected arithmetic
+was corrected against a strict native C11 execution before the final GREEN run.
+
 ### 2026-12-21 — Whole-struct 2D `double` object-byte slice resolved
 
 The initial focused test reproduced `function 'memset' does not yet support

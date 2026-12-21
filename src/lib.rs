@@ -13510,7 +13510,7 @@ impl Parser {
                     DeclType::Struct(type_name) => StructFieldType::Struct(type_name),
                 };
                 if !has_explicit_star
-                    && matches!(&ty, StructFieldType::Scalar(CType::Double))
+                    && matches!(&ty, StructFieldType::Scalar(CType::Int | CType::Double))
                     && self.check(&Token::LParen)
                     && self.parenthesized_pointer_declarator_is_row_at(self.pos)
                 {
@@ -13533,7 +13533,12 @@ impl Parser {
                     row_columns = Some(columns);
                     is_const = row_slot_const;
                     points_to_const = leading_const || embedded_qualifier || alias_is_qualified;
-                    ty = StructFieldType::Pointer(PointeeType::Scalar(CType::Double));
+                    ty = match ty {
+                        StructFieldType::Scalar(elem_type) => {
+                            StructFieldType::Pointer(PointeeType::Scalar(elem_type))
+                        }
+                        _ => unreachable!("row pointer guard requires a scalar field type"),
+                    };
                 }
                 if !has_explicit_star
                     && row_columns.is_none()

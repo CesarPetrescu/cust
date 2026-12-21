@@ -4,6 +4,21 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Direct 2D `int` row-pointer aggregate fields
+
+Extended only the existing aggregate-field row declarator branch to admit `int`
+alongside `double`, preserving the parsed scalar element type and existing
+pointer-slot/`Array2DRow` metadata. Four focused interpreter tests cover direct
+and embedded access, copies/calls, const slot/pointee behavior, width/bounds/
+lifetime safety, and non-evaluating `sizeof`; a registered warning-free native
+C11 fixture passes. The focused `pointer_to_row` suite and full `c_compat` test
+pass. The complete canonical gate, including both Docker services and
+`git diff --check`, passes. Unions, pointer arrays, typedef-derived row fields,
+char/_Bool row-pointer fields, recursive derivatives, and row-field whole-object
+byte access stay excluded. Next recommended task: stage-1 inventory of char/_Bool row-pointer
+aggregate fields, with explicit element-type, const, ownership, and oracle tests;
+do not broaden unions or recursive derivatives.
+
 ### Completed (2026-12-21) — Whole-struct fixed 2D `double` object bytes
 
 Removed only the direct whole-struct admission guard for fixed-size 2D
@@ -12,9 +27,10 @@ five bounded-memory intrinsics with direct whole-object pointers, including
 runtime/`sizeof` parity and const/bounds/overlap/pointer-field safety checks.
 Character pointer casts and general pointer-derived views stay rejected. Added
 five focused interpreter tests and a registered warning-free native C11
-fixture. Next recommended task: stage-1 inventory of whole supported structs
-with nested fixed-size 2D `double` fields, requiring explicit ownership and
-representation tests before broadening the admission guard.
+fixture. Historical next recommendation (superseded by the int row-field slice):
+stage-1 inventory of whole supported structs with nested fixed-size 2D `double`
+fields, requiring explicit ownership and representation tests before broadening
+the admission guard.
 
 ### Completed (2026-12-21) — Direct `double` array parameters
 
@@ -23,7 +39,7 @@ Direct unsized/fixed-length `double` arrays now use the existing typed-pointer
 adjustment and binary64 storage, including prototypes, typedef aliases, mutation,
 forwarding, and non-evaluating calls. Four focused interpreter tests and a
 registered strict-C11 fixture pass; const-source rejection remains intact.
-Next recommended task: stage-1 design only for whole-struct aggregates containing
+Next recommended task (historical, superseded): stage-1 design only for whole-struct aggregates containing
 fixed-size 2D `double` fields; require a safe representation and explicit
 rejection tests before implementation. Do not broaden unions or general pointers.
 
