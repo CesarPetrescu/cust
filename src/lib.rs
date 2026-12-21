@@ -13500,11 +13500,26 @@ impl Parser {
                     DeclType::Array2D(ty, rows, columns) => {
                         StructFieldType::Array2D(ty, rows, columns)
                     }
-                    DeclType::Array2DPointer { .. } => {
-                        return Err(Self::error_at(
-                            "pointer-to-row aggregate fields are not supported".to_string(),
-                            self.previous(),
-                        ));
+                    DeclType::Array2DPointer {
+                        elem_type,
+                        columns,
+                        points_to_const: alias_points_to_const,
+                    } => {
+                        if has_explicit_star {
+                            return Err(Self::error_at(
+                                format!("pointer-to-pointer {keyword} fields are not supported"),
+                                self.previous(),
+                            ));
+                        }
+                        if kind == AggregateKind::Union {
+                            return Err(Self::error_at(
+                                "pointer-to-row aggregate fields are not supported".to_string(),
+                                self.previous(),
+                            ));
+                        }
+                        row_columns = Some(columns);
+                        points_to_const = alias_points_to_const;
+                        StructFieldType::Pointer(PointeeType::Scalar(elem_type))
                     }
                     DeclType::Scalar(ty) => StructFieldType::Scalar(ty),
                     DeclType::Struct(type_name) => StructFieldType::Struct(type_name),
@@ -13573,6 +13588,12 @@ impl Parser {
                     return Err(Self::error_at(
                         format!("duplicate {keyword} field '{name}'"),
                         self.previous(),
+                    ));
+                }
+                if row_columns.is_some() && self.check(&Token::LBracket) {
+                    return Err(Self::error_at(
+                        format!("pointer array {keyword} fields are not supported"),
+                        self.peek_located(),
                     ));
                 }
                 let ty = if row_columns.is_some() {

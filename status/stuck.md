@@ -6,6 +6,16 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Typedef-derived row-pointer field slice resolved
+
+The initial alias-field test reproduced `pointer-to-row aggregate fields are not
+supported`, then passed after lowering the existing `Array2DPointer` metadata to
+the established pointer-slot plus `row_columns` representation. A safety test
+also exposed that `Row rows[2]` fell through to a generic semicolon error; a
+narrow row-field suffix guard restored the intended pointer-array diagnostic.
+Const-alias, embedded/copy/call, bounds/lifetime, non-evaluation, native-oracle,
+and full local/Docker checks passed. No active blocker remains.
+
 ### 2026-12-21 — Direct `char`/`_Bool` row-pointer field slice resolved
 
 Each new element type first reproduced `parenthesized pointer aggregate fields are

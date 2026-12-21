@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Typedef-derived row-pointer struct fields completed
+
+Direct `struct` fields can now use `typedef T (*Row)[C];` aliases through the
+existing typed row-pointer representation. Direct/embedded access, copies/
+calls, const slot/pointee behavior, width/bounds/lifetime safety, and
+non-evaluating `sizeof` have focused coverage and a native C11 fixture for all
+four existing scalar element types. Unions, pointer arrays, recursive
+derivatives, and row-field whole-object byte access remain excluded. A next
+candidate is a stage-1 union representation review with explicit shared-storage
+and oracle acceptance tests; it is not admitted implicitly.
+
 ## 2026-12-21 — Direct 2D `char`/`_Bool` row-pointer aggregate fields completed
 
 Direct struct fields now support `char (*rows)[C]` and `_Bool (*rows)[C]` through

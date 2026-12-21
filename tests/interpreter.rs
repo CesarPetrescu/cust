@@ -21059,6 +21059,130 @@ fn pointer_to_row_char_aggregate_fields_support_direct_and_embedded_access() {
 }
 
 #[test]
+fn pointer_to_row_typedef_aggregate_fields_support_direct_access() {
+    let program = r#"
+        typedef int (*Row)[2];
+        struct View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            return view.rows[1][0];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(3));
+}
+
+#[test]
+fn pointer_to_row_typedef_aggregate_fields_support_copies_calls_and_embedded_access() {
+    let program = r#"
+        typedef int (*Row)[2];
+        struct View { Row rows; };
+        struct Outer { struct View items[1]; };
+        int read(struct View view) {
+            struct View copy = view;
+            copy.rows[1][0] += 1;
+            return copy.rows[1][0];
+        }
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            if (read(view) != 4) return 1;
+            struct Outer views = {{{values + 1}}};
+            views.items[0].rows[-1][1] += 1;
+            return values[0][1] == 3 && values[1][0] == 4 ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_typedef_aggregate_fields_preserve_const_aliases() {
+    let valid = r#"
+        typedef int (*Row)[2];
+        typedef const int (*ConstRow)[2];
+        typedef int (* const FixedRow)[2];
+        struct Views { Row rows; ConstRow const_rows; FixedRow fixed_rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct Views views = {values, values, values};
+            if (views.const_rows[1][0] != 3) return 1;
+            views.fixed_rows[0][0] = 7;
+            views.rows = values + 1;
+            return views.rows[0][1] == 4 && values[0][0] == 7 ? 0 : 2;
+        }
+    "#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    for (source, expected) in [
+        (
+            "typedef const int (*ConstRow)[2]; struct View { ConstRow rows; }; int main(void) { int values[1][2]; struct View view = {values}; view.rows[0][0] = 1; return 0; }",
+            "const",
+        ),
+        (
+            "typedef int (* const FixedRow)[2]; struct View { FixedRow rows; }; int main(void) { int values[2][2]; struct View view = {values}; view.rows = values + 1; return 0; }",
+            "const",
+        ),
+        (
+            "typedef int (*Row)[2]; struct View { const Row rows; }; int main(void) { int values[2][2]; struct View view = {values}; view.rows = values + 1; return 0; }",
+            "const",
+        ),
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(error.contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_typedef_aggregate_fields_preserve_safety_and_non_evaluation() {
+    let valid = r#"
+        typedef int (*Row)[2];
+        struct View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            int marker = 0;
+            if (sizeof(view.rows[marker++][marker++]) != sizeof(int)) return 1;
+            if (marker != 0) return 2;
+            view.rows = values + 1;
+            return view.rows[0][1] == 4 ? 0 : 3;
+        }
+    "#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    for (source, expected) in [
+        (
+            "typedef int (*Row)[2]; struct View { Row rows; }; int main(void) { int values[2][3]; struct View view = {values}; return 0; }",
+            "2 columns",
+        ),
+        (
+            "typedef int (*Row)[2]; struct View { Row rows; }; int main(void) { int values[2][2]; struct View view = {values}; return view.rows[2][0]; }",
+            "out of bounds",
+        ),
+        (
+            "typedef int (*Row)[2]; struct View { Row rows; }; Row escape(void) { int values[1][2]; struct View view = {values}; return view.rows; } int main(void) { Row row = escape(); return row[0][0]; }",
+            "out-of-scope",
+        ),
+        (
+            "typedef int (*Row)[2]; union View { Row rows; }; int main(void) { return 0; }",
+            "pointer-to-row aggregate fields are not supported",
+        ),
+        (
+            "typedef int (*Row)[2]; struct View { Row rows[2]; }; int main(void) { return 0; }",
+            "pointer array struct fields are not supported",
+        ),
+        (
+            "typedef int (*Row)[2]; struct View { Row *rows; }; int main(void) { return 0; }",
+            "pointer-to-pointer struct fields are not supported",
+        ),
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(error.contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
 fn pointer_to_row_int_aggregate_fields_support_direct_and_embedded_access() {
     let program = r#"
         struct View { int (*rows)[2]; };
@@ -21084,6 +21208,13 @@ fn pointer_to_row_int_aggregate_fields_support_direct_and_embedded_access() {
 #[test]
 fn pointer_to_row_char_bool_aggregate_fields_match_compiler_oracle_fixture() {
     let program = include_str!("fixtures/compat/valid/pointer_to_row_char_bool_aggregate_fields.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn pointer_to_row_typedef_aggregate_fields_match_compiler_oracle_fixture() {
+    let program = include_str!("fixtures/compat/valid/pointer_to_row_typedef_aggregate_fields.c");
 
     assert_eq!(interpret(program).unwrap(), 0);
 }

@@ -2,6 +2,24 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Typedef-derived row-pointer struct fields
+
+- Ideation: compared union row-pointer fields, another bounded object-byte root,
+  and tracked output-slot work. Selected direct struct aliases because the C
+  reproducer was concrete and the existing pointer-slot/`Array2DRow` model avoids
+  a new storage representation.
+- Before-state: `typedef int (*Row)[2]; struct View { Row rows; };` failed with
+  `pointer-to-row aggregate fields are not supported`; native C11 returned 3.
+- Decision: lower `DeclType::Array2DPointer` to the existing scalar pointer field
+  plus `row_columns`, preserving alias pointee const and declaration slot const.
+  Keep unions and deeper derivatives excluded; reject row-pointer array suffixes
+  with the targeted pointer-array-field diagnostic.
+- Oracle: `tests/fixtures/compat/valid/pointer_to_row_typedef_aggregate_fields.c`
+  passes `cc -std=c11 -Wall -Wextra -Werror` and exits 0, matching Cust.
+- Verification: focused RED/GREEN, 38 row-pointer tests, full `c_compat`, and all
+  local/Docker canonical checks passed. The one-shot cron environment had no
+  `delegate_task` reviewer; diff/static self-review was completed instead.
+
 ## 2026-12-21 — Direct 2D `char`/`_Bool` row-pointer aggregate fields
 
 - Before-state: `struct View { char (*rows)[2]; };` and the `_Bool` equivalent

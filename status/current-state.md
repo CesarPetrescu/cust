@@ -4,6 +4,21 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-21
 
+## 2026-12-21 — Typedef-derived row-pointer struct fields
+
+`typedef T (*Row)[C];` aliases now work directly as `struct View { Row rows; };`
+for the existing scalar row element types. The parser lowers alias metadata to
+the established pointer-slot/`Array2DRow` representation with `row_columns`; no
+new runtime storage variant was added. Five focused interpreter tests cover
+direct and embedded access, copies/calls, const slot/pointee behavior, safety,
+lifetime, and non-evaluating `sizeof`, plus a warning-free native C11 fixture
+covering `int`, `double`, `char`, and `_Bool`. The focused 38-test row-pointer
+suite and full `c_compat` passed. The complete canonical gate passed formatting,
+warning-denied Clippy, all Cargo tests (2,623 interpreter tests), both Docker
+services, and runtime output `10`. Unions, row-pointer arrays, recursive
+derivatives, and row-field whole-object byte access remain excluded. See
+`references/cust-pointer-to-row-typedef-aggregate-fields.md`.
+
 ## 2026-12-21 — Direct 2D `char`/`_Bool` row-pointer aggregate fields
 
 Direct struct fields `char (*rows)[C]` and `_Bool (*rows)[C]` now reuse the

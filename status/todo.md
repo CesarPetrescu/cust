@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Typedef-derived row-pointer struct fields
+
+Added five focused interpreter tests and a registered warning-free native C11
+fixture for `typedef T (*Row)[C];` fields in structs. Alias metadata now reuses
+the existing pointer-slot/`Array2DRow` representation and `row_columns` width;
+direct/embedded access, copies/calls, const slot/pointee behavior, bounds,
+lifetime, and non-evaluating `sizeof` pass. The focused 38-test row-pointer
+suite, full `c_compat`, and complete local/Docker gate pass. Row-pointer arrays
+now retain a targeted pointer-array-field diagnostic. Next recommended task:
+stage-1 design for union row-pointer fields only after a shared-storage/layout
+decision, with explicit alias const, overlap, lifetime, and native-oracle
+acceptance tests; do not broaden unions or recursive derivatives implicitly.
+
 ### Completed (2026-12-21) — Direct 2D `char`/`_Bool` row-pointer aggregate fields
 
 Admitted `char` and `_Bool` row-pointer fields only for structs while preserving
