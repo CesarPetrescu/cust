@@ -25523,11 +25523,6 @@ impl Interpreter {
                         "function '{name}' does not yet support pointer fields in whole-struct object storage for argument {argument}"
                     )));
                 }
-                StructFieldType::Array2D(CType::Double, _, _) => {
-                    return Err(CustError::new(format!(
-                        "function '{name}' does not yet support double object storage for argument {argument}"
-                    )));
-                }
                 StructFieldType::Scalar(_)
                 | StructFieldType::Array(_, _)
                 | StructFieldType::Array2D(_, _, _) => {}

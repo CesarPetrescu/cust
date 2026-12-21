@@ -4,6 +4,18 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Whole-struct fixed 2D `double` object bytes
+
+Removed only the direct whole-struct admission guard for fixed-size 2D
+`double` fields. The existing flattened array byte traversal now supports all
+five bounded-memory intrinsics with direct whole-object pointers, including
+runtime/`sizeof` parity and const/bounds/overlap/pointer-field safety checks.
+Character pointer casts and general pointer-derived views stay rejected. Added
+five focused interpreter tests and a registered warning-free native C11
+fixture. Next recommended task: stage-1 inventory of whole supported structs
+with nested fixed-size 2D `double` fields, requiring explicit ownership and
+representation tests before broadening the admission guard.
+
 ### Completed (2026-12-21) — Direct `double` array parameters
 
 Removed the parser-only `double array parameters are not supported` guard.

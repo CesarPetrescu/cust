@@ -4,6 +4,20 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-21
 
+## 2026-12-21 — Whole-struct fixed 2D `double` object bytes
+
+Whole supported structs with fixed-size two-dimensional `double` fields now
+accept the bounded `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr`
+intrinsics through direct whole-object pointers. The existing flattened array
+byte traversal preserves binary64 cells, owner/lifetime, const, bounds, overlap,
+and non-evaluating behavior. Character pointer casts, pointer fields, unions,
+and general pointer-derived views remain excluded. Added focused runtime,
+safety, non-evaluation, and warning-free native C11 fixture coverage; see
+`references/cust-whole-struct-two-dimensional-double-object-bytes.md`.
+The complete canonical gate passed: formatting, strict Clippy, all Cargo tests
+(including 2,609 interpreter tests), Docker test, Docker runtime output `10`,
+and `git diff --check`.
+
 ## 2026-12-21 — Direct `double` array parameters
 
 Removed the parser-only rejection for direct one-dimensional `double` array

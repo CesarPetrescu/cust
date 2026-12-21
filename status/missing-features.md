@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Whole-struct fixed 2D `double` object bytes completed
+
+Direct whole-object bounded-memory operations now support fixed-size 2D
+`double` fields through the existing deterministic byte traversal. All five
+intrinsics, runtime/`sizeof` parity, const and bounds checks, overlap/pointer-
+field rejection, and non-evaluation are covered by focused tests and a native
+C11 fixture. Character casts and general pointer-derived views remain rejected.
+
 ## 2026-12-21 — Direct `double` array parameters completed
 
 Direct one-dimensional `double` array parameters now decay through the existing

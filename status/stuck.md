@@ -6,6 +6,14 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Whole-struct 2D `double` object-byte slice resolved
+
+The initial focused test reproduced `function 'memset' does not yet support
+double object storage for argument 1`. Removing only the direct whole-struct
+admission guard made the runtime, safety, non-evaluation, and native-oracle
+checks pass. Character pointer casts remain rejected by the separate layout
+validator; no active blocker remains.
+
 ### 2026-12-21 — Direct `double` array parameter slice resolved
 
 The initial focused test reproduced the parser's `double array parameters are not

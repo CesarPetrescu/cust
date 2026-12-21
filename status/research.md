@@ -2,6 +2,23 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Whole-struct fixed 2D `double` object bytes
+
+- Before-state: `struct Real { double values[2][2]; };` rejected direct
+  `memset(&value, 0, sizeof(value))` with `function 'memset' does not yet
+  support double object storage for argument 1`.
+- Decision: admit only the existing direct whole-struct memory-layout path;
+  reuse its flattened `StructFieldValue::Array` traversal and binary64 byte
+  readers/writers. Do not remove the separate character-pointer layout guard.
+- Boundaries: direct whole-object pointers and existing non-evaluating aliases
+  are supported; pointer fields, unions, character casts, and general
+  pointer-derived views remain excluded. Const, bounds, overlap, owner, and
+  lifetime checks stay in the existing memory machinery.
+- Oracle: the registered fixture compiles with strict native C11 flags and
+  matches Cust for all five intrinsics. Focused tests also cover non-evaluation,
+  const/bounds/overlap, pointer-field rejection, and character-cast exclusion.
+- Implementation note: `references/cust-whole-struct-two-dimensional-double-object-bytes.md`.
+
 ## 2026-12-21 — Direct `double` array parameter research
 
 - Before-state: `double second(double values[])` was rejected at the parameter's
