@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Direct 2D `_Bool` field object-byte research
+
+- Before-state: `memset`/`memcpy` on `struct Flags { _Bool values[2][2]; }` fields
+  was rejected by Cust; the strict C11 oracle compiled and returned 0.
+- Decision: reuse the existing flat array-byte representation and direct named-struct
+  field admission, adding `_Bool` to the same metadata paths as `char`/`int`/`double`.
+  Cust's `_Bool` size is one; no native padding or host layout is assumed. The native
+  fixture uses canonical zero/one representations and ABI-independent `sizeof` counts.
+- Non-evaluating admission and exclusion predicates were updated together so direct
+  fields remain non-evaluating while address-of, arrow, union, and other excluded
+  routes stay rejected. Standalone 2D `_Bool` whole-object access remains excluded.
+- Verification: focused 2D bounded-memory suite passed 26 tests and the actual
+  `c_compat` harness passed. See
+  `references/cust-bounded-memory-two-dimensional-bool-field-objects.md`.
+
 ## 2026-12-21 — Direct 2D char/double field object-byte research
 
 - Before-state: whole-field `memcpy`/`memmove`/`memset` on direct 2D `char` and

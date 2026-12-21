@@ -4,6 +4,22 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-21
 
+## 2026-12-21 — Direct 2D `_Bool` aggregate-field object bytes
+
+Implemented whole-object bounded-memory access for direct named `struct` fields
+containing fixed-size 2D `_Bool` arrays. The five intrinsics (`memcpy`, `memmove`,
+`memcmp`, `memset`, `memchr`) reuse deterministic one-byte `_Bool` cells, containing-
+struct ownership, field offsets, const/read-only checks, overlap/bounds diagnostics,
+and owner lifetimes. Non-evaluating `sizeof` accepts the same direct field shape
+without evaluating arguments. Standalone 2D `_Bool` objects, nested/arrow/union/
+aggregate-literal/address-of/saved-row/cast routes remain excluded. Added a native
+C11 fixture, focused runtime/safety/non-evaluation tests, and
+`references/cust-bounded-memory-two-dimensional-bool-field-objects.md`. The shared
+26-test 2D bounded-memory suite and actual `c_compat` harness pass. Final gates
+passed: `cargo fmt --check`, strict Clippy, `cargo test` (2,588 interpreter tests
+plus other suites), `docker compose run --rm test`, `docker compose run --rm cust`
+(output `10`), and `git diff --check`.
+
 ## 2026-12-21 — Direct 2D char/double aggregate-field object bytes
 
 Implemented whole-object bounded-memory access for direct named `struct` fields

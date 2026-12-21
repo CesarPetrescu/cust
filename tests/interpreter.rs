@@ -22105,6 +22105,69 @@ fn bounded_memory_whole_two_dimensional_scalar_field_objects_match_fixture() {
 }
 
 #[test]
+fn bounded_memory_whole_two_dimensional_bool_field_objects_match_fixture() {
+    let program = include_str!(
+        "fixtures/compat/valid/bounded_memory_whole_two_dimensional_bool_field_objects.c"
+    );
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_bool_field_objects_preserve_non_evaluating_boundaries() {
+    let valid = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        struct Flags { _Bool values[2][2]; };
+        int main(void) {
+            struct Flags flags = {{{0, 1}, {1, 0}}};
+            int marker = 0;
+            if (sizeof(memcpy(flags.values, flags.values, marker++)) != sizeof(void *)) return 1;
+            if (sizeof(memmove(flags.values, flags.values, marker++)) != sizeof(void *)) return 2;
+            if (sizeof(memset(flags.values, marker++, sizeof(flags.values))) != sizeof(void *)) return 3;
+            if (sizeof(memcmp(flags.values, flags.values, marker++)) != sizeof(int)) return 4;
+            if (sizeof(memchr(flags.values, marker++, sizeof(flags.values))) != sizeof(void *)) return 5;
+            return marker != 0 || flags.values[0][1] != 1;
+        }
+    "#;
+    assert_eq!(interpret(valid).unwrap(), 0);
+
+    let excluded = [
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Flags { _Bool values[2][2]; };
+            int main(void) {
+                struct Flags flags = {{{0}}};
+                return sizeof(memset(&flags.values, 0, sizeof(flags.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Flags { _Bool values[2][2]; };
+            int main(void) {
+                struct Flags flags = {{{0}}};
+                struct Flags *pointer = &flags;
+                return sizeof(memset(pointer->values, 0, sizeof(flags.values)));
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            union Flags { _Bool values[2][2]; };
+            int main(void) {
+                union Flags flags = {{{0}}};
+                return sizeof(memset(flags.values, 0, sizeof(flags.values)));
+            }
+        "#,
+    ];
+    for program in excluded {
+        assert!(interpret(program).is_err(), "{program}");
+    }
+}
+
+#[test]
 fn bounded_memory_whole_two_dimensional_scalar_field_objects_are_non_evaluating() {
     let program = r#"
         void *memcpy(void *, const void *, unsigned long int);
@@ -22135,6 +22198,106 @@ fn bounded_memory_whole_two_dimensional_scalar_field_objects_are_non_evaluating(
     "#;
 
     assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_bool_field_objects_preserve_safety() {
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); struct Flags { _Bool values[2][2]; }; int main(void) { struct Flags flags = {{{0}}}; memset(flags.values, 0, sizeof(flags.values) + 1); return 0; }",
+            "only 4 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); struct Flags { _Bool values[2][2]; }; int main(void) { struct Flags flags = {{{0}}}; memcpy(flags.values, flags.values, sizeof(flags.values)); return 0; }",
+            "overlapping source and destination ranges",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Flags { _Bool values[2][2]; }; int main(void) { const struct Flags flags = {{{0}}}; memset(flags.values, 0, sizeof(flags.values)); return 0; }",
+            "cannot discard const qualifier",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Flags { const _Bool values[2][2]; }; int main(void) { struct Flags flags = {{{0}}}; memset(flags.values, 0, sizeof(flags.values)); return 0; }",
+            "cannot discard const qualifier",
+        ),
+    ];
+    for (program, expected) in cases {
+        let error = interpret(program).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+
+    let excluded = [
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Flags { _Bool values[2][2]; };
+            int main(void) {
+                struct Flags flags = {{{0}}};
+                memset(&flags.values, 0, sizeof(flags.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Flags { _Bool values[2][2]; };
+            int main(void) {
+                struct Flags flags = {{{0}}};
+                struct Flags *pointer = &flags;
+                memset(pointer->values, 0, sizeof(flags.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            union Flags { _Bool values[2][2]; };
+            int main(void) {
+                union Flags flags = {{{0}}};
+                memset(flags.values, 0, sizeof(flags.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            int main(void) {
+                _Bool values[2][2] = {{0}};
+                memset(values, 0, sizeof(values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Flags { _Bool values[2][2]; };
+            int main(void) {
+                struct Flags flags = {{{0}}};
+                _Bool (*row)[2] = flags.values;
+                memset(row, 0, sizeof(flags.values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Flags { _Bool values[2][2]; };
+            struct Outer { struct Flags inner; };
+            int main(void) {
+                struct Outer outer = {{{{0}}}};
+                memset(outer.inner.values, 0, sizeof(outer.inner.values));
+                return 0;
+            }
+        "#,
+    ];
+    for program in excluded {
+        assert!(interpret(program).is_err(), "{program}");
+    }
+
+    let expired = r#"
+        void *memchr(const void *, int, unsigned long int);
+        struct Flags { _Bool values[2][2]; };
+        void *expired(void) {
+            struct Flags flags = {{{0}}};
+            return memchr(flags.values, 0, sizeof(flags.values));
+        }
+        int main(void) { return memchr(expired(), 0, 1) != 0; }
+    "#;
+    let error = interpret(expired).unwrap_err().to_string();
+    assert!(error.contains("out-of-scope"), "{error}");
 }
 
 #[test]

@@ -24929,7 +24929,11 @@ impl Interpreter {
                 .is_some_and(|(field_type, _, _)| {
                     matches!(
                         field_type,
-                        StructFieldType::Array2D(CType::Double | CType::Char | CType::Int, _, _)
+                        StructFieldType::Array2D(
+                            CType::Bool | CType::Double | CType::Char | CType::Int,
+                            _,
+                            _,
+                        )
                     )
                 })
     }
@@ -24969,7 +24973,7 @@ impl Interpreter {
             } = &pointer
             && matches!(
                 array.borrow().elem_type,
-                CType::Double | CType::Char | CType::Int
+                CType::Bool | CType::Double | CType::Char | CType::Int
             )
         {
             let owner = self.find_array_pointer_owner(array);
@@ -25922,9 +25926,11 @@ impl Interpreter {
                 self.ensure_array_pointer_owner_live(owner.as_ref())?;
                 let array = array.borrow();
                 if array.dimensions.is_some()
-                    && (!matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
-                        || (!self.is_direct_whole_flat_array_base(base)
-                            && !self.is_aggregate_field_whole_flat_array_base(base)))
+                    && (!matches!(
+                        array.elem_type,
+                        CType::Bool | CType::Double | CType::Char | CType::Int
+                    ) || (!self.is_direct_whole_flat_array_base(base)
+                        && !self.is_aggregate_field_whole_flat_array_base(base)))
                 {
                     return Err(CustError::new(
                         "pointer does not reference scalar object storage",
@@ -38557,7 +38563,11 @@ impl Interpreter {
             metadata.is_some_and(|(field_type, _, _)| {
                 matches!(
                     field_type,
-                    StructFieldType::Array2D(CType::Double | CType::Char | CType::Int, _, _)
+                    StructFieldType::Array2D(
+                        CType::Bool | CType::Double | CType::Char | CType::Int,
+                        _,
+                        _,
+                    )
                 )
             })
         };
@@ -47185,8 +47195,10 @@ impl Interpreter {
         };
         {
             let array = array.borrow();
-            if !matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
-                || array.dimensions.is_none()
+            if !matches!(
+                array.elem_type,
+                CType::Bool | CType::Double | CType::Char | CType::Int
+            ) || array.dimensions.is_none()
             {
                 return false;
             }

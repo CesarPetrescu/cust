@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Direct 2D `_Bool` aggregate-field object bytes completed
+
+Completed whole-object bounded-memory intrinsics for direct named `struct` fields
+with fixed-size 2D `_Bool` arrays: all five operations, const sources, separate
+fields, deterministic one-byte cells, metadata-only `sizeof`, bounds/overlap, and
+expired owners. Standalone 2D `_Bool` objects, nested paths, struct-array elements,
+arrow access, unions, aggregate literals/address-of, saved rows/pointer-derived
+views, casts, and general pointers remain excluded. Registered native C11 fixture
+and focused regressions; see
+`references/cust-bounded-memory-two-dimensional-bool-field-objects.md`.
+
 ## 2026-12-21 — Direct 2D char/double aggregate-field object bytes completed
 
 Completed whole-object bounded-memory intrinsics for direct named `struct` fields

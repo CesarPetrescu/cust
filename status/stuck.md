@@ -6,6 +6,13 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Direct 2D `_Bool` field slice resolved
+
+The initial direct-field decay and non-evaluating address-of exclusion regressions
+were reproduced with focused tests and closed by admitting `_Bool` only through the
+existing direct-field/array-byte metadata paths. Standalone 2D `_Bool` objects and
+excluded runtime/`sizeof` routes remain rejected. No active blocker remains.
+
 ### 2026-12-21 — Direct 2D char/double field slice resolved
 
 The excluded `sizeof(memset(&box.values, ...))` route initially became accepted after

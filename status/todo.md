@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Direct 2D `_Bool` aggregate-field object bytes
+
+Implemented and verified whole-object bounded-memory operations for direct named
+`struct` fields containing fixed-size 2D `_Bool` arrays. All five intrinsics preserve
+ownership, field offsets, const/read-only checks, overlap/bounds, and expired-owner
+diagnostics; non-evaluating `sizeof` accepts only the direct field shape. Standalone
+2D `_Bool` objects and nested/arrow/union/literal/address-of/saved-row/cast routes
+remain excluded. Added a native C11 fixture and focused runtime/safety/non-evaluation
+tests. Next recommended task: reproduce and close the documented row-pointer
+middle-row indexing gap (`p[-1][1]` versus `(p-1)[0][1]`), with signed bounds,
+const, lifetime, one-time index evaluation, and non-evaluating `sizeof` tests. See
+`references/cust-bounded-memory-two-dimensional-bool-field-objects.md`.
+
 ### Completed (2026-12-21) — Direct 2D char/double aggregate-field object bytes
 
 Implemented and verified whole-object bounded-memory operations for direct named
@@ -11,10 +24,7 @@ Implemented and verified whole-object bounded-memory operations for direct named
 intrinsics preserve ownership, field offsets, const/read-only checks, overlap/bounds,
 and expired-owner diagnostics; non-evaluating `sizeof` accepts only the direct field
 shape. Excluded routes remain rejected in runtime and metadata-only paths. Focused
-tests, the native C11 fixture, and the full local/Docker gate passed. Next recommended
-task: evaluate direct 2D `_Bool` aggregate-field objects, first proving Cust's
-deterministic byte representation with an ABI-independent oracle; do not assume host
-layout or broaden to unions/general pointers without a new design. See
+tests, the native C11 fixture, and the full local/Docker gate passed. See
 `references/cust-bounded-memory-two-dimensional-scalar-field-objects.md`.
 
 ### Completed (2026-12-20) — Direct integer aggregate-field object bytes
