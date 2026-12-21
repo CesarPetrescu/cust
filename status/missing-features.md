@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Whole-struct `double` object bytes completed
+
+Whole supported structs now accept all five bounded memory intrinsics over
+direct scalar and one-dimensional `double` fields. Runtime and non-evaluating
+paths preserve const, lifetime, bounds/overlap, pointer identity, and safety
+checks; casts and aliases reuse current-pointer admission. Pointer-containing,
+union-backed, and whole 2D `double` layouts remain rejected. Nested and general
+pointer-derived routes are not claimed by this slice. Added eight focused
+regressions and a registered warning-free native C11 fixture.
+
 ## 2026-12-21 — Whole standalone 2D `_Bool` object bytes completed
 
 Direct standalone fixed-size `_Bool values[R][C]` objects now support all five

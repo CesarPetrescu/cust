@@ -11816,24 +11816,12 @@ int main(void) {{
 }
 
 #[test]
-fn direct_double_aggregate_array_storage_rejects_whole_object_raw_memory_paths() {
-    for (body, expected) in [
-        (
-            "memset(&sample, 0, sizeof(sample)); return 0;",
-            "function 'memset' does not yet support double object storage for argument 1",
-        ),
-        (
-            "return sizeof(memset(&sample, 0, sizeof(sample)));",
-            "function 'memset' does not yet support double object storage for argument 1",
-        ),
-        (
-            "char *bytes = (char *)&sample; return bytes[0];",
-            "character pointer casts do not support double object storage",
-        ),
-        (
-            "char *bytes = (char *)&outer; return bytes[0];",
-            "character pointer casts do not support double object storage",
-        ),
+fn direct_double_aggregate_array_storage_supports_whole_object_raw_memory_paths() {
+    for body in [
+        "memset(&sample, 0, sizeof(sample)); return 0;",
+        "return sizeof(memset(&sample, 0, sizeof(sample))) == sizeof(void *) ? 0 : 1;",
+        "char *bytes = (char *)&sample; return bytes != (char *)&sample;",
+        "char *bytes = (char *)&outer; return bytes != (char *)&outer;",
     ] {
         let program = format!(
             r#"
@@ -11848,9 +11836,9 @@ int main(void) {{
 "#
         );
         assert_eq!(
-            interpret(&program).unwrap_err().to_string(),
-            expected,
-            "unexpected diagnostic for {body}"
+            interpret(&program).unwrap(),
+            0,
+            "unexpected result for {body}"
         );
     }
 }
@@ -11936,66 +11924,61 @@ fn direct_double_sizeof_rejects_aggregate_values_in_scalar_field_conversions() {
 }
 
 #[test]
-fn direct_double_sizeof_rejects_whole_aggregate_raw_memory_intrinsics() {
-    for (declaration, call, expected) in [
+fn direct_double_sizeof_supports_whole_aggregate_raw_memory_intrinsics() {
+    for (declaration, call) in [
         (
             "void *memcpy(void *, const void *, unsigned long int);",
             "memcpy(&destination, &source, sizeof(destination))",
-            "function 'memcpy' does not yet support double object storage for argument 1",
         ),
         (
             "void *memmove(void *, const void *, unsigned long int);",
             "memmove(&destination, &source, sizeof(destination))",
-            "function 'memmove' does not yet support double object storage for argument 1",
         ),
         (
             "int memcmp(const void *, const void *, unsigned long int);",
             "memcmp(&destination, &source, sizeof(destination))",
-            "function 'memcmp' does not yet support double object storage for argument 1",
         ),
         (
             "void *memset(void *, int, unsigned long int);",
             "memset(&destination, 0, sizeof(destination))",
-            "function 'memset' does not yet support double object storage for argument 1",
         ),
         (
             "void *memchr(const void *, int, unsigned long int);",
             "memchr(&destination, 0, sizeof(destination))",
-            "function 'memchr' does not yet support double object storage for argument 1",
         ),
         (
             "void *memcpy(void *, const void *, unsigned long int);",
             "memcpy((void *)&destination, &source, sizeof(destination))",
-            "function 'memcpy' does not yet support double object storage for argument 1",
         ),
         (
             "void *memmove(void *, const void *, unsigned long int);",
             "memmove((void *)&destination, &source, sizeof(destination))",
-            "function 'memmove' does not yet support double object storage for argument 1",
         ),
         (
             "int memcmp(const void *, const void *, unsigned long int);",
             "memcmp((const void *)&destination, &source, sizeof(destination))",
-            "function 'memcmp' does not yet support double object storage for argument 1",
         ),
         (
             "void *memset(void *, int, unsigned long int);",
             "memset((void *)&destination, 0, sizeof(destination))",
-            "function 'memset' does not yet support double object storage for argument 1",
         ),
         (
             "void *memchr(const void *, int, unsigned long int);",
             "memchr((const void *)&destination, 0, sizeof(destination))",
-            "function 'memchr' does not yet support double object storage for argument 1",
         ),
     ] {
+        let result_size = if call.starts_with("memcmp") {
+            "sizeof(int)"
+        } else {
+            "sizeof(void *)"
+        };
         let program = format!(
-            "{declaration} struct S {{ double d; }}; int main(void) {{ struct S destination = {{1.0}}; struct S source = {{2.0}}; return sizeof({call}); }}"
+            "{declaration} struct S {{ double d; }}; int main(void) {{ struct S destination = {{1.0}}; struct S source = {{2.0}}; return sizeof({call}) == {result_size} ? 0 : 1; }}"
         );
         assert_eq!(
-            interpret(&program).unwrap_err().to_string(),
-            expected,
-            "unexpected diagnostic for {call}"
+            interpret(&program).unwrap(),
+            0,
+            "unexpected result for {call}"
         );
     }
 }
@@ -12566,19 +12549,16 @@ fn direct_double_sizeof_rejects_integer_only_embedded_array_field_compounds() {
 }
 
 #[test]
-fn direct_double_sizeof_rejects_character_cast_of_aggregate_storage() {
+fn direct_double_sizeof_supports_character_cast_of_aggregate_storage() {
     let program = r#"
-struct Sample { double reading; };
-int main(void) {
-    struct Sample sample = {1.0};
-    return sizeof((char *)&sample);
-}
-"#;
+        struct Sample { double reading; };
+        int main(void) {
+            struct Sample sample = {1.25};
+            return sizeof((char *)&sample) == sizeof(void *) ? 0 : 1;
+        }
+    "#;
 
-    assert_eq!(
-        interpret(program).unwrap_err().to_string(),
-        "character pointer casts do not support double object storage"
-    );
+    assert_eq!(interpret(program).unwrap(), 0);
 }
 
 #[test]
@@ -12618,32 +12598,25 @@ fn direct_double_aggregate_field_address_fixture_is_supported() {
 }
 
 #[test]
-fn direct_double_aggregate_fields_preserve_raw_memory_boundaries() {
-    let programs = [
-        r#"
+fn direct_double_aggregate_fields_preserve_raw_memory_support() {
+    for body in [
+        "memset(&sample, 0, sizeof(sample)); return 0;",
+        "char *bytes = (char *)&sample; return bytes != (char *)&sample;",
+    ] {
+        let program = format!(
+            r#"
 void *memset(void *, int, unsigned long);
-struct Sample { double reading; };
-int main(void) {
-    struct Sample sample = {1.25};
-    memset(&sample, 0, sizeof(sample));
-    return 0;
-}
-"#,
-        r#"
-struct Sample { double reading; };
-int main(void) {
-    struct Sample sample = {1.25};
-    char *bytes = (char *)&sample;
-    return bytes[0];
-}
-"#,
-    ];
-
-    for program in programs {
-        let error = interpret(program).expect_err(program);
-        assert!(
-            error.to_string().contains("double object storage"),
-            "unexpected error: {error}"
+struct Sample {{ double reading; }};
+int main(void) {{
+    struct Sample sample = {{1.25}};
+    {body}
+}}
+"#
+        );
+        assert_eq!(
+            interpret(&program).unwrap(),
+            0,
+            "unexpected result for {body}"
         );
     }
 }
@@ -23537,7 +23510,7 @@ fn aggregate_double_object_bytes_preserve_binary64_identity_and_safety_boundarie
         ),
         (
             "void *memset(void *, int, unsigned long int); struct Link { double value; double *pointer; }; int main(void) { double target = 2.0; struct Link item = {1.0, &target}; memset(&item, 0, sizeof(item)); return 0; }",
-            "function 'memset' does not yet support double object storage for argument 1",
+            "function 'memset' does not yet support pointer fields in whole-struct object storage for argument 1",
         ),
     ] {
         let error = interpret(program).expect_err(program).to_string();
@@ -24353,6 +24326,184 @@ fn aggregate_scalar_object_byte_routes_match_compiler_oracle_fixture() {
 #[test]
 fn bounded_memory_intrinsics_support_whole_struct_object_bytes() {
     let program = include_str!("fixtures/compat/valid/bounded_memory_whole_struct_object_bytes.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn whole_struct_object_bytes_support_double_fields() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        struct Real { double value; double values[2]; };
+        int main(void) {
+            struct Real source = {1.5, {2.5, 3.5}};
+            struct Real destination = {0.0, {0.0, 0.0}};
+            struct Real moved = {0.0, {0.0, 0.0}};
+            if (memcpy(&destination, &source, sizeof(source)) != &destination) return 1;
+            if (destination.value != 1.5 || destination.values[1] != 3.5) return 2;
+            if (memcmp(&destination, &source, sizeof(source)) != 0) return 3;
+            if (memmove(&moved, &destination, sizeof(destination)) != &moved) return 4;
+            if (memcmp(&moved, &source, sizeof(source)) != 0) return 5;
+            if (memset(&destination, 0, sizeof(destination)) != &destination) return 6;
+            if (memchr(&destination, 0, sizeof(destination)) == 0) return 7;
+            return 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn whole_struct_double_object_bytes_match_compiler_oracle_fixture() {
+    let program =
+        include_str!("fixtures/compat/valid/bounded_memory_whole_struct_double_object_bytes.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn whole_struct_double_object_bytes_keep_two_dimensional_layout_excluded() {
+    let cases = [
+        (
+            r#"
+                void *memset(void *, int, unsigned long int);
+                struct Real { double values[2][2]; };
+                int main(void) {
+                    struct Real value = {{{1.0}}};
+                    memset(&value, 0, sizeof(value));
+                    return 0;
+                }
+            "#,
+            "function 'memset' does not yet support double object storage for argument 1",
+        ),
+        (
+            r#"
+                void *memset(void *, int, unsigned long int);
+                struct Real { double values[2][2]; };
+                int main(void) {
+                    struct Real value = {{{1.0}}};
+                    char *bytes = (char *)&value;
+                    memset(bytes, 0, sizeof(value));
+                    return 0;
+                }
+            "#,
+            "character pointer casts do not support double object storage",
+        ),
+        (
+            r#"
+                void *memset(void *, int, unsigned long int);
+                struct Real { double values[2][2]; };
+                int main(void) {
+                    struct Real value = {{{1.0}}};
+                    return sizeof(memset((void *)&value, 0, 1));
+                }
+            "#,
+            "function 'memset' does not yet support double object storage for argument 1",
+        ),
+    ];
+
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
+fn whole_struct_double_object_bytes_preserve_safety_boundaries() {
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); struct Real { double value; }; int main(void) { struct Real value = {1.0}; memset(&value, 0, sizeof(value) + 1); return 0; }",
+            "destination argument 1 to function 'memset' requires 9 bytes, but only 8 bytes are available",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Real { const double fixed; double value; }; int main(void) { struct Real value = {1.0, 2.0}; memset(&value, 0, sizeof(value)); return 0; }",
+            "cannot assign to const struct field 'fixed'",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Link { double value; double *next; }; int main(void) { int target; double *next = 0; struct Link value = {1.0, next}; memset(&value, 0, sizeof(value)); return 0; }",
+            "function 'memset' does not yet support pointer fields in whole-struct object storage for argument 1",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); struct Real { double value; }; int main(void) { struct Real value = {1.0}; memcpy(&value, &value, sizeof(value)); return 0; }",
+            "overlapping source and destination ranges passed to function 'memcpy'",
+        ),
+    ];
+
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
+fn whole_struct_double_object_bytes_preserve_character_views() {
+    let program = r#"
+        void *memchr(const void *, int, unsigned long int);
+        struct Real { double value; double values[2]; } value = {0.0, {0.0, 0.0}};
+        int main(void) {
+            char *bytes = memchr(&value, 0, sizeof(value));
+            if (bytes != (char *)&value) return 1;
+            if (sizeof((char *)&value) != sizeof(void *)) return 2;
+            return 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn whole_struct_double_object_bytes_non_evaluating_views_match_runtime() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Real { double value; };
+        int main(void) {
+            struct Real value = {1.0};
+            void *alias = &value;
+            if (sizeof(memset((void *)&value, 0, 1)) != sizeof(void *)) return 1;
+            if (sizeof(memset(alias, 0, 1)) != sizeof(void *)) return 2;
+            return 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn whole_struct_double_object_bytes_non_evaluating_alias_rejects_pointer_fields() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Inner { double value; int *pointer; };
+        struct Outer { struct Inner inner; };
+        int main(void) {
+            struct Outer value = {{1.0, 0}};
+            void *alias = &value.inner;
+            return sizeof(memset(alias, 0, 1));
+        }
+    "#;
+
+    assert_eq!(
+        interpret(program).unwrap_err().to_string(),
+        "function 'memset' does not yet support pointer fields in whole-struct object storage for argument 1"
+    );
+}
+
+#[test]
+fn whole_struct_double_object_bytes_are_non_evaluating() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        struct Real { double value; double values[2]; } value = {1.5, {2.5, 3.5}};
+        int marker = 0;
+        int mark(void) { marker += 1; return 0; }
+        int main(void) {
+            if (sizeof(memset(&value, mark(), 0)) != sizeof(void *)) return 1;
+            if (sizeof(memchr(&value, mark(), 0)) != sizeof(void *)) return 2;
+            if (marker != 0 || value.value != 1.5 || value.values[1] != 3.5) return 3;
+            return 0;
+        }
+    "#;
 
     assert_eq!(interpret(program).unwrap(), 0);
 }

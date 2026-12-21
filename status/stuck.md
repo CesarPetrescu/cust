@@ -6,6 +6,15 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Whole-struct `double` review closure
+
+Independent review found `void *`/character-cast and alias parity gaps under
+`sizeof`; focused regressions reproduced both before the current-pointer
+validation fix. A separate overreach admitting whole 2D `double` layouts was
+also reproduced and closed by restoring the roadmap exclusion. The corrected
+final diff received `AI_REVIEW:CLEAR`, and the full canonical Cargo/Docker gate
+passed. No active blocker remains.
+
 ### 2026-12-21 — Standalone 2D `_Bool` object-byte slice resolved
 
 The first shared bounded-memory run caught an old test that intentionally required

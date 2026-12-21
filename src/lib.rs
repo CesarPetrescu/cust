@@ -25530,9 +25530,7 @@ impl Interpreter {
                         "function '{name}' does not yet support pointer fields in whole-struct object storage for argument {argument}"
                     )));
                 }
-                StructFieldType::Scalar(CType::Double)
-                | StructFieldType::Array(CType::Double, _)
-                | StructFieldType::Array2D(CType::Double, _, _) => {
+                StructFieldType::Array2D(CType::Double, _, _) => {
                     return Err(CustError::new(format!(
                         "function '{name}' does not yet support double object storage for argument {argument}"
                     )));
@@ -25575,9 +25573,7 @@ impl Interpreter {
                         "character pointer casts do not support pointer fields in whole-struct object storage",
                     ));
                 }
-                StructFieldType::Scalar(CType::Double)
-                | StructFieldType::Array(CType::Double, _)
-                | StructFieldType::Array2D(CType::Double, _, _) => {
+                StructFieldType::Array2D(CType::Double, _, _) => {
                     return Err(CustError::new(
                         "character pointer casts do not support double object storage",
                     ));
@@ -38283,6 +38279,7 @@ impl Interpreter {
                 Some(Value::Pointer { pointer, .. }) => Some(pointer.clone()),
                 _ => None,
             },
+            Expr::AddressOf(name) => self.address_of_scalar(name).ok(),
             Expr::PointerCast { expr, .. } => self.non_evaluating_current_pointer_value(expr),
             Expr::StructGet { name, fields } => match self.find_variable(name) {
                 Some(Value::Struct {
@@ -38692,6 +38689,16 @@ impl Interpreter {
         expr: &Expr,
     ) -> CustResult<()> {
         self.validate_non_evaluating_memory_two_dimensional_field(expr)?;
+        if let Some(pointer) = self.non_evaluating_current_pointer_value(expr) {
+            self.validate_memory_object_pointer_argument(name, argument, &pointer)?;
+            return Ok(());
+        }
+        if let Ok(Some(PointeeType::Struct(type_name))) = self.pointer_expr_pointee_type(expr)
+            && !self.aggregate_pointer_expr_has_union_container(expr)
+        {
+            self.validate_whole_struct_memory_layout(name, argument, &type_name)?;
+            return Ok(());
+        }
         if self.non_evaluating_direct_scalar_field_memory_object(expr)
             || self.non_evaluating_expr_targets_supported_double_memory_object(expr)
         {

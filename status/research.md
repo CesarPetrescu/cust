@@ -2,6 +2,25 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Whole-struct `double` object-byte research
+
+- Before-state: whole structs with direct scalar or one-dimensional `double`
+  fields were rejected by the bounded memory intrinsics even though the existing
+  deterministic whole-struct byte traversal could represent their cells.
+- Decision: remove only the scalar/1D-double admission guards. Reuse the existing
+  reader/writer and retain pointer-field, union, const, lifetime, bounds, and
+  overlap checks. Do not admit whole 2D `double` objects; a focused regression
+  restored that roadmap boundary after an overbroad guard removal was caught.
+- Non-evaluating decision: validate a currently known pointer with the same
+  runtime admission routine before fallback metadata classifiers. This gives
+  `void *` and character casts/aliases runtime parity without evaluating the
+  call. Cust intentionally validates storage during `sizeof`; pointer-containing
+  aliases therefore remain rejected rather than being treated as executable C.
+- Verification: eight focused regressions, five updated obsolete expectations,
+  the registered native C11 fixture, full interpreter suite (2,600 passed), and
+  actual `c_compat` passed. Final independent review returned `AI_REVIEW:CLEAR`;
+  all canonical Cargo/Docker checks and `git diff --check` passed.
+
 ## 2026-12-21 — Standalone 2D `_Bool` object-byte research
 
 - Before-state: direct `_Bool values[2][2]` whole-object `memset` was rejected with

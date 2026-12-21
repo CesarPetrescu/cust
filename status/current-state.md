@@ -4,6 +4,22 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-21
 
+## 2026-12-21 — Whole-struct `double` object bytes
+
+Implemented bounded-memory `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr`
+for whole supported structs with direct scalar and one-dimensional `double`
+fields. Reused deterministic binary64/object-byte traversal while retaining
+const, owner/lifetime, bounds/overlap, pointer-field, union, and non-evaluating
+checks. Direct `double *` and `char *` views retain identity. Non-evaluating
+validation now reuses current-pointer admission for casts and aliases, so
+`void *`/character views match runtime while pointer-containing and 2D `double`
+layouts remain rejected. Added eight focused interpreter regressions, updated
+five obsolete expectations, and registered a warning-free native C11 fixture.
+Verification: full interpreter suite 2,600 passed, actual `c_compat` passed,
+independent final review returned `AI_REVIEW:CLEAR`, and the complete canonical
+Cargo/Docker/`git diff --check` gate passed (`docker compose run --rm cust`
+returned `10`).
+
 ## 2026-12-21 — Whole standalone 2D `_Bool` object bytes
 
 Implemented whole-object bounded-memory access for direct standalone fixed-size

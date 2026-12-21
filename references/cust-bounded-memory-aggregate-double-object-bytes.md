@@ -11,7 +11,9 @@ This extension does not expose host addresses, call host libc, flatten adjacent 
 - Runtime admission starts from the evaluated interpreter pointer and accepts scalar/array field targets only when `memory_pointer_targets_union_field()` proves that no containing aggregate is a union.
 - Array base/element pointers retain their existing `Rc<ArrayValue>` identity, dimensions, owner, path, and selected offset. Dimensioned rows remain rejected.
 - Direct scalar field pointers (`StructField` and `StructFieldElementField`) are admitted only outside union ancestry.
-- Whole aggregates containing `double` remain governed by the separate whole-object layout validator; this slice opens only selected field storage.
+- Whole aggregates remain governed by the separate whole-object layout validator.
+  The 2026-12-21 extension admits direct scalar and one-dimensional `double`
+  fields through that validator; whole 2D `double` layouts remain rejected.
 
 ## Non-evaluating validation
 
@@ -61,3 +63,24 @@ cargo test --test c_compat -- --nocapture
 ```
 
 Then run independent pre-commit review and the full canonical local and Docker gates.
+
+## Whole-struct `double` object bytes — 2026-12-21
+
+The whole-struct validator now admits direct scalar and one-dimensional `double`
+fields while retaining its recursive layout, pointer-field, union, const, and
+bounds checks. The character-pointer validator has the same 2D-double exclusion.
+The registered fixture exercises all five intrinsics and aligned typed/character
+`memchr` identity without assuming native struct padding or all-zero floating
+representations.
+
+Non-evaluating validation first consults `non_evaluating_current_pointer_value`
+and reuses `validate_memory_object_pointer_argument`. This covers direct addresses,
+`void *` and character casts, and current pointer aliases without evaluating the
+call. It also prevents a `void *` alias from laundering a pointer-containing
+nested struct past `sizeof` validation. Whole 2D `double` objects remain rejected
+in runtime, character-view, and non-evaluating routes.
+
+Eight focused interpreter regressions and five obsolete expectation updates were
+verified with the full interpreter suite (2,600 passed), actual `c_compat`, and a
+final independent `AI_REVIEW:CLEAR`. The complete canonical Cargo/Docker gate and
+`git diff --check` passed.

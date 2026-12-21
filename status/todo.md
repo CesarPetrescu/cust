@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Whole-struct `double` object bytes
+
+Implemented and verified whole-struct bounded-memory operations for direct
+scalar and one-dimensional `double` fields, including runtime/`sizeof` parity
+for casts and aliases. Eight focused regressions and a native C11 fixture cover
+the five intrinsics, identity, safety boundaries, non-evaluation, and the 2D
+exclusion. The complete canonical gate passed and final independent review
+returned `AI_REVIEW:CLEAR`.
+Next recommended task: reproduce one nested whole-struct `double` field route
+such as `memset(&outer.inner, ...)` and its `sizeof` cast/alias forms, then close
+only that route with const/bounds/lifetime tests. Keep whole 2D `double`
+objects, unions, and pointer-containing aggregates excluded.
+
 ### Completed (2026-12-21) — Whole standalone 2D `_Bool` object bytes
 
 Implemented and verified whole-object bounded-memory operations for direct
@@ -12,7 +25,7 @@ one-byte cells, direct-root ownership, const/range/overlap checks, flat-root
 byte arithmetic, and non-evaluating `sizeof`; matching row-pointer results are
 supported while explicit row pointers and other excluded roots remain rejected.
 Added a native C11 fixture, four focused interpreter tests, and a design note.
-Next recommended task: stage-1 inventory of direct named-struct fields containing
+Historical next recommendation (superseded): stage-1 inventory of direct named-struct fields containing
 fixed-size 1D scalar arrays for bounded memory intrinsics, with a concrete
 reproducer and explicit layout/ownership boundaries; do not broaden to unions or
 general multi-level pointers without a new design.
