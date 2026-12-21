@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Direct `double` array parameters completed
+
+Direct one-dimensional `double` array parameters now decay through the existing
+typed-pointer path instead of hitting `double array parameters are not supported`.
+Unsized/fixed-length declarations, named prototypes, typedef aliases, mutation,
+forwarding, const reads, and non-evaluating calls have focused coverage plus a
+registered warning-free native fixture. Const-source-to-mutable arguments remain
+rejected; two-dimensional and deeper pointer forms retain their existing boundaries.
+
 ## 2026-12-21 — Whole-struct `double` object bytes completed
 
 Whole supported structs now accept all five bounded memory intrinsics over

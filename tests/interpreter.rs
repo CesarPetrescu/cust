@@ -7536,6 +7536,71 @@ int main(void) {
 }
 
 #[test]
+fn direct_double_array_parameter_decays_to_a_typed_pointer() {
+    let program = r#"
+        double second(double values[]) {
+            return values[1];
+        }
+        int main(void) {
+            double values[2] = {1.5, 3.5};
+            return (int)second(values);
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 3);
+}
+
+#[test]
+fn direct_double_array_parameters_support_fixed_lengths_mutation_and_forwarding() {
+    let program = r#"
+        double read(const double values[2]) {
+            return values[1];
+        }
+        void write(double values[], double value) {
+            values[0] = value;
+        }
+        double forward(double values[]) {
+            values = values + 1;
+            return read(values - 1);
+        }
+        int main(void) {
+            double values[2] = {1.5, 3.5};
+            write(values, 4.5);
+            if (values[0] != 4.5 || read(values) != 3.5) return 1;
+            if (forward(values) != 3.5) return 2;
+            return 0;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn direct_double_array_parameters_match_compiler_oracle_fixture() {
+    let program = include_str!("fixtures/compat/valid/double_array_parameters.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn direct_double_array_parameters_preserve_const_argument_checks() {
+    let program = r#"
+        double read(double values[]) {
+            return values[1];
+        }
+        int main(void) {
+            const double values[2] = {1.5, 3.5};
+            return (int)read(values);
+        }
+    "#;
+
+    assert_eq!(
+        interpret(program).unwrap_err().to_string(),
+        "cannot discard const qualifier from pointer target"
+    );
+}
+
+#[test]
 fn direct_double_aggregate_field_fixture_exercises_direct_pointer_nested_and_union_routes() {
     let program = include_str!("fixtures/valid/direct_double_aggregate_fields.c");
 
@@ -19494,11 +19559,10 @@ int main(void) {
 
 #[test]
 fn double_function_declarations_keep_pointer_and_array_boundaries_source_located() {
+    let supported = "int sum(double values[2]);\nint main(void) { return 0; }";
+    assert_eq!(interpret(supported).unwrap(), 0);
+
     let cases = [
-        (
-            "int sum(double values[2]);\nint main(void) { return 0; }",
-            "double array parameters are not supported at line 1, column 22",
-        ),
         (
             "double main(void) { return 1.5; }",
             "main must have return type int at line 1, column 8",

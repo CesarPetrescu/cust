@@ -160,6 +160,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/integer_pointer_objects.c",
     "tests/fixtures/compat/valid/boolean_pointer_objects.c",
     "tests/fixtures/compat/valid/double_pointer_objects.c",
+    "tests/fixtures/compat/valid/double_array_parameters.c",
     "tests/fixtures/compat/valid/pointer_typedef_output_objects.c",
     "tests/fixtures/compat/valid/tracked_scalar_output_function_returns.c",
     "tests/fixtures/compat/valid/tracked_scalar_output_aggregate_fields.c",

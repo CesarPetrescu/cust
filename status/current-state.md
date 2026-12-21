@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-21
 
+## 2026-12-21 — Direct `double` array parameters
+
+Removed the parser-only rejection for direct one-dimensional `double` array
+parameters. They now reuse the existing typed-pointer adjustment and binary64
+storage for unsized/fixed-length declarators, prototypes, typedef aliases,
+mutation, forwarding, and non-evaluating calls. Four focused interpreter tests
+and a registered strict-C11 fixture cover the slice; the former rejection
+expectation was updated to assert the new prototype support, and the full
+interpreter suite passes 2,604 tests. Const-source rejection is preserved. The
+complete canonical gate passed: formatting, strict Clippy, all Cargo tests,
+Docker test/runtime commands, and `git diff --check`. See
+`references/cust-double-array-parameters.md`.
+
 ## 2026-12-21 — Whole-struct `double` object bytes
 
 Implemented bounded-memory `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr`

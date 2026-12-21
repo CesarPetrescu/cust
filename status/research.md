@@ -2,6 +2,20 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Direct `double` array parameter research
+
+- Before-state: `double second(double values[])` was rejected at the parameter's
+  opening bracket, while `cc -std=c11 -Wall -Wextra -Werror` accepted the same
+  program and returned 3.
+- Decision: use the existing scalar-pointer parameter representation for direct
+  one-dimensional `double` arrays. Fixed lengths and typedef aliases retain C's
+  array-to-pointer adjustment; 2D arrays stay on the row-pointer path.
+- Oracle/safety findings: the registered fixture also passes strict native C11
+  compilation and checks mutation, forwarding, a named prototype, typedef use,
+  and non-evaluating `sizeof`. A const source array passed to a mutable parameter
+  still fails with `cannot discard const qualifier from pointer target`.
+- Implementation note: `references/cust-double-array-parameters.md`.
+
 ## 2026-12-21 — Whole-struct `double` object-byte research
 
 - Before-state: whole structs with direct scalar or one-dimensional `double`

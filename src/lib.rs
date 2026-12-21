@@ -10099,7 +10099,6 @@ impl Parser {
                     ParamKind::Struct
                 }
             } else if self.matches(&Token::LBracket) {
-                let first_array_bracket = self.previous().clone();
                 (array_parameter_const, array_parameter_is_qualified) =
                     self.parse_array_parameter_length_and_qualifiers()?;
                 self.expect_closing_bracket_after("array parameter length")?;
@@ -10119,12 +10118,6 @@ impl Parser {
                     array_2d_param_type = Some((*ty, columns));
                     ParamKind::Array2D
                 } else {
-                    if matches!(decl_type, DeclType::Scalar(CType::Double)) {
-                        return Err(Self::error_at(
-                            "double array parameters are not supported".to_string(),
-                            &first_array_bracket,
-                        ));
-                    }
                     ParamKind::Pointer
                 }
             } else {

@@ -6,6 +6,15 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Direct `double` array parameter slice resolved
+
+The initial focused test reproduced the parser's `double array parameters are not
+supported` rejection. Removing only that direct one-dimensional guard made the
+focused tests and registered native fixture pass; const-source and existing
+boundary coverage remain green. The first full interpreter run also caught one
+obsolete rejection expectation for a `double` array prototype; it was updated to
+assert support and the focused boundary test now passes. No active blocker remains.
+
 ### 2026-12-21 — Whole-struct `double` review closure
 
 Independent review found `void *`/character-cast and alias parity gaps under

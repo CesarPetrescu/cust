@@ -4,6 +4,17 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Direct `double` array parameters
+
+Removed the parser-only `double array parameters are not supported` guard.
+Direct unsized/fixed-length `double` arrays now use the existing typed-pointer
+adjustment and binary64 storage, including prototypes, typedef aliases, mutation,
+forwarding, and non-evaluating calls. Four focused interpreter tests and a
+registered strict-C11 fixture pass; const-source rejection remains intact.
+Next recommended task: stage-1 design only for whole-struct aggregates containing
+fixed-size 2D `double` fields; require a safe representation and explicit
+rejection tests before implementation. Do not broaden unions or general pointers.
+
 ### Completed (2026-12-21) — Whole-struct `double` object bytes
 
 Implemented and verified whole-struct bounded-memory operations for direct
@@ -12,10 +23,9 @@ for casts and aliases. Eight focused regressions and a native C11 fixture cover
 the five intrinsics, identity, safety boundaries, non-evaluation, and the 2D
 exclusion. The complete canonical gate passed and final independent review
 returned `AI_REVIEW:CLEAR`.
-Next recommended task: reproduce one nested whole-struct `double` field route
-such as `memset(&outer.inner, ...)` and its `sizeof` cast/alias forms, then close
-only that route with const/bounds/lifetime tests. Keep whole 2D `double`
-objects, unions, and pointer-containing aggregates excluded.
+Historical next recommendation (superseded): the nested `memset(&outer.inner, ...)`
+and `sizeof` cast/alias probes were reproduced and already returned successfully,
+so no implementation gap remains for that route.
 
 ### Completed (2026-12-21) — Whole standalone 2D `_Bool` object bytes
 
