@@ -2,6 +2,23 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Standalone 2D `_Bool` object-byte research
+
+- Before-state: direct `_Bool values[2][2]` whole-object `memset` was rejected with
+  `two-dimensional array 'values' does not decay to a scalar pointer`; a strict
+  C11 compiler accepted the equivalent program and returned 0.
+- Decision: admit only direct standalone fixed-size `_Bool` 2D roots to the existing
+  flat scalar-object byte paths. Reuse deterministic one-byte cells and `ArrayBase`
+  conversion; do not introduce host addresses, native padding, or non-canonical
+  `_Bool` representations.
+- Safety contract: retain owner/lifetime, const, range/overlap, and non-evaluating
+  `sizeof` checks. Explicit row pointers, aggregate addresses, unions, casts, and
+  general pointer-derived views remain excluded; result row conversion requires
+  matching element type and column count.
+- Verification: the new warning-free native fixture and four focused interpreter
+  tests pass, along with the 68-test bounded-memory suite and actual `c_compat`
+  harness. See `references/cust-bounded-memory-two-dimensional-bool-object-bytes.md`.
+
 ## 2026-12-21 — Direct 2D `_Bool` field object-byte research
 
 - Before-state: `memset`/`memcpy` on `struct Flags { _Bool values[2][2]; }` fields

@@ -28,11 +28,12 @@ remain rejected in both evaluated and non-evaluating paths.
 
 ## Excluded contract
 
-Standalone 2D `_Bool` whole-object access, nested field paths, struct-array
-elements, arrow access, unions, aggregate literals and address-of forms, explicit
-row pointers and saved row views, casts, and general multi-level pointers remain
-outside this slice. `&flags.values` is not substituted for the supported direct
-field decay.
+Standalone 2D `_Bool` whole-object access is covered by the separate
+`cust-bounded-memory-two-dimensional-bool-object-bytes.md` slice. Nested field
+paths, struct-array elements, arrow access, unions, aggregate literals and
+address-of forms, explicit row pointers and saved row views, casts, and general
+multi-level pointers remain outside this slice. `&flags.values` is not substituted
+for the supported direct field decay.
 
 ## Verification
 

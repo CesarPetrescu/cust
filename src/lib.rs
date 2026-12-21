@@ -24946,8 +24946,11 @@ impl Interpreter {
                 Some(Value::Array(array))
                     if {
                         let array = array.borrow();
-                        matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
-                            && array.dimensions.is_some()
+                        matches!(
+                            array.elem_type,
+                            CType::Bool | CType::Double | CType::Char | CType::Int
+                        )
+                        && array.dimensions.is_some()
                     }
             )
             && let PointerValue::Array2DRow {
@@ -25778,8 +25781,10 @@ impl Interpreter {
         match pointer {
             PointerValue::ArrayBase { array, .. } => {
                 let array = array.borrow();
-                matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
-                    && array.dimensions.is_some()
+                matches!(
+                    array.elem_type,
+                    CType::Bool | CType::Double | CType::Char | CType::Int
+                ) && array.dimensions.is_some()
             }
             _ => false,
         }
@@ -25992,8 +25997,10 @@ impl Interpreter {
         {
             let whole_flat = {
                 let array = array.borrow();
-                matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
-                    && array.dimensions.is_some()
+                matches!(
+                    array.elem_type,
+                    CType::Bool | CType::Double | CType::Char | CType::Int
+                ) && array.dimensions.is_some()
             };
             if whole_flat {
                 let cell_offset = i64::try_from(cell_offset)
@@ -47163,8 +47170,10 @@ impl Interpreter {
         };
         {
             let array = array.borrow();
-            if !matches!(array.elem_type, CType::Double | CType::Char | CType::Int)
-                || array.dimensions.is_none()
+            if !matches!(
+                array.elem_type,
+                CType::Bool | CType::Double | CType::Char | CType::Int
+            ) || array.dimensions.is_none()
             {
                 return false;
             }
@@ -47514,7 +47523,10 @@ impl Interpreter {
                     .map(|(_, columns)| (array.elem_type, columns))
             };
             if let Some((actual_type, columns)) = metadata
-                && matches!(actual_type, CType::Double | CType::Char | CType::Int)
+                && matches!(
+                    actual_type,
+                    CType::Bool | CType::Double | CType::Char | CType::Int
+                )
                 && actual_type == expected_type
                 && columns == expected_columns
                 && self.is_direct_whole_flat_array_base(&pointer)

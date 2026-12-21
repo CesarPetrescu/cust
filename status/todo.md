@@ -4,18 +4,30 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Whole standalone 2D `_Bool` object bytes
+
+Implemented and verified whole-object bounded-memory operations for direct
+standalone fixed-size `_Bool` 2D arrays. All five intrinsics reuse deterministic
+one-byte cells, direct-root ownership, const/range/overlap checks, flat-root
+byte arithmetic, and non-evaluating `sizeof`; matching row-pointer results are
+supported while explicit row pointers and other excluded roots remain rejected.
+Added a native C11 fixture, four focused interpreter tests, and a design note.
+Next recommended task: stage-1 inventory of direct named-struct fields containing
+fixed-size 1D scalar arrays for bounded memory intrinsics, with a concrete
+reproducer and explicit layout/ownership boundaries; do not broaden to unions or
+general multi-level pointers without a new design.
+
 ### Completed (2026-12-21) — Direct 2D `_Bool` aggregate-field object bytes
 
 Implemented and verified whole-object bounded-memory operations for direct named
 `struct` fields containing fixed-size 2D `_Bool` arrays. All five intrinsics preserve
 ownership, field offsets, const/read-only checks, overlap/bounds, and expired-owner
 diagnostics; non-evaluating `sizeof` accepts only the direct field shape. Standalone
-2D `_Bool` objects and nested/arrow/union/literal/address-of/saved-row/cast routes
-remain excluded. Added a native C11 fixture and focused runtime/safety/non-evaluation
-tests. Next recommended task: reproduce and close the documented row-pointer
-middle-row indexing gap (`p[-1][1]` versus `(p-1)[0][1]`), with signed bounds,
-const, lifetime, one-time index evaluation, and non-evaluating `sizeof` tests. See
-`references/cust-bounded-memory-two-dimensional-bool-field-objects.md`.
+2D `_Bool` objects are covered by the preceding whole-object slice; nested/arrow/
+union/literal/address-of/saved-row/cast routes remain excluded. Added a native C11 fixture and focused runtime/safety/non-evaluation
+tests. The previously documented middle-row probe `(row - 1)[0][1]` was
+reproduced and already returns 2, so no row-pointer indexing implementation gap
+remains. See `references/cust-bounded-memory-two-dimensional-bool-field-objects.md`.
 
 ### Completed (2026-12-21) — Direct 2D char/double aggregate-field object bytes
 

@@ -2,16 +2,27 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Whole standalone 2D `_Bool` object bytes completed
+
+Direct standalone fixed-size `_Bool values[R][C]` objects now support all five
+bounded memory intrinsics over their flattened one-byte cells. The slice preserves
+owner lifetimes, const writes, bounds/overlap, non-evaluating calls, flat-root
+byte arithmetic, and matching row-pointer result conversion. Explicit row
+pointers, aggregate addresses, unions, literals, casts, and general
+pointer-derived views remain excluded; direct aggregate fields retain their
+separate existing support. Added a registered native C11 fixture, four focused
+interpreter tests, and `references/cust-bounded-memory-two-dimensional-bool-object-bytes.md`.
+
 ## 2026-12-21 — Direct 2D `_Bool` aggregate-field object bytes completed
 
 Completed whole-object bounded-memory intrinsics for direct named `struct` fields
 with fixed-size 2D `_Bool` arrays: all five operations, const sources, separate
 fields, deterministic one-byte cells, metadata-only `sizeof`, bounds/overlap, and
-expired owners. Standalone 2D `_Bool` objects, nested paths, struct-array elements,
-arrow access, unions, aggregate literals/address-of, saved rows/pointer-derived
-views, casts, and general pointers remain excluded. Registered native C11 fixture
-and focused regressions; see
-`references/cust-bounded-memory-two-dimensional-bool-field-objects.md`.
+expired owners. Nested paths, struct-array elements, arrow access, unions,
+aggregate literals/address-of, saved rows/pointer-derived views, casts, and
+general pointers remain excluded. Standalone 2D `_Bool` objects are covered by
+the preceding whole-object slice. Registered native C11 fixture and focused
+regressions; see `references/cust-bounded-memory-two-dimensional-bool-field-objects.md`.
 
 ## 2026-12-21 — Direct 2D char/double aggregate-field object bytes completed
 

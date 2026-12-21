@@ -22105,10 +22105,42 @@ fn bounded_memory_whole_two_dimensional_scalar_field_objects_match_fixture() {
 }
 
 #[test]
+fn bounded_memory_whole_two_dimensional_bool_objects_match_fixture() {
+    let program =
+        include_str!("fixtures/compat/valid/bounded_memory_whole_two_dimensional_bool_objects.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
 fn bounded_memory_whole_two_dimensional_bool_field_objects_match_fixture() {
     let program = include_str!(
         "fixtures/compat/valid/bounded_memory_whole_two_dimensional_bool_field_objects.c"
     );
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_bool_objects_are_non_evaluating() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        int main(void) {
+            _Bool source[2][2] = {{0, 1}, {1, 0}};
+            _Bool destination[2][2] = {{1}};
+            int marker = 0;
+            if (sizeof(memcpy(destination, source, marker++)) != sizeof(void *)) return 1;
+            if (sizeof(memmove(destination, source, marker++)) != sizeof(void *)) return 2;
+            if (sizeof(memset(destination, marker++, sizeof(destination))) != sizeof(void *)) return 3;
+            if (sizeof(memcmp(source, destination, marker++)) != sizeof(int)) return 4;
+            if (sizeof(memchr(source, marker++, sizeof(source))) != sizeof(void *)) return 5;
+            return marker != 0 || source[1][0] != 1 || destination[0][0] != 1;
+        }
+    "#;
 
     assert_eq!(interpret(program).unwrap(), 0);
 }
@@ -22201,6 +22233,97 @@ fn bounded_memory_whole_two_dimensional_scalar_field_objects_are_non_evaluating(
 }
 
 #[test]
+fn bounded_memory_whole_two_dimensional_bool_object_bytes_cross_rows() {
+    let program = r#"
+        void *memchr(const void *, int, unsigned long int);
+        int main(void) {
+            _Bool values[3][2] = {{0}};
+            char *found = memchr(values, 0, sizeof(values));
+            if (found == 0) return 1;
+            return ((found + 2) + 2) - found == 4 ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_bool_objects_preserve_safety() {
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); int main(void) { _Bool values[2][2] = {{0}}; memset(values, 0, sizeof(values) + 1); return 0; }",
+            "destination argument 1 to function 'memset' requires 5 bytes, but only 4 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { _Bool source[2][2] = {{1}}; _Bool destination[2][2] = {{0}}; memcpy(destination, source, sizeof(source) + 1); return 0; }",
+            "source argument 2 to function 'memcpy' requires 5 bytes, but only 4 bytes are available",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { _Bool values[2][2] = {{1}}; memcpy(values, values, sizeof(values)); return 0; }",
+            "overlapping source and destination ranges passed to function 'memcpy'",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); int main(void) { const _Bool values[2][2] = {{0}}; memset(values, 0, sizeof(values)); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+    ];
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+
+    let row_pointer = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            _Bool values[2][2] = {{0}};
+            _Bool (*row)[2] = values;
+            memset(row, 0, sizeof(values));
+            return 0;
+        }
+    "#;
+    let error = interpret(row_pointer).unwrap_err().to_string();
+    assert!(error.contains("two-dimensional"), "{error}");
+
+    let aggregate_address = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Flags { _Bool values[2][2]; };
+        int main(void) {
+            struct Flags flags = {{{0}}};
+            memset(&flags.values, 0, sizeof(flags.values));
+            return 0;
+        }
+    "#;
+    assert!(interpret(aggregate_address).is_err());
+
+    let expired = r#"
+        void *memchr(const void *, int, unsigned long int);
+        void *saved;
+        int main(void) {
+            {
+                _Bool local[2][2] = {{0}};
+                saved = memchr(local, 0, sizeof(local));
+            }
+            return memchr(saved, 0, 1) != 0;
+        }
+    "#;
+    let error = interpret(expired).unwrap_err().to_string();
+    assert!(
+        error.contains("pointer to out-of-scope variable"),
+        "{error}"
+    );
+
+    let wrong_result_row = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            _Bool values[2][2] = {{0}};
+            _Bool (*row)[3] = memset(values, 0, sizeof(values));
+            return 0;
+        }
+    "#;
+    let error = interpret(wrong_result_row).unwrap_err().to_string();
+    assert!(error.contains("two-dimensional"), "{error}");
+}
+
+#[test]
 fn bounded_memory_whole_two_dimensional_bool_field_objects_preserve_safety() {
     let cases = [
         (
@@ -22251,14 +22374,6 @@ fn bounded_memory_whole_two_dimensional_bool_field_objects_preserve_safety() {
             int main(void) {
                 union Flags flags = {{{0}}};
                 memset(flags.values, 0, sizeof(flags.values));
-                return 0;
-            }
-        "#,
-        r#"
-            void *memset(void *, int, unsigned long int);
-            int main(void) {
-                _Bool values[2][2] = {{0}};
-                memset(values, 0, sizeof(values));
                 return 0;
             }
         "#,

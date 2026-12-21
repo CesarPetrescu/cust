@@ -6,6 +6,14 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Standalone 2D `_Bool` object-byte slice resolved
+
+The first shared bounded-memory run caught an old test that intentionally required
+standalone `_Bool` 2D objects to remain rejected. That assertion was obsolete after
+the new direct-root support and was removed; the replacement positive, safety,
+non-evaluation, lifetime, and cross-row tests pass. Explicit row pointers and
+aggregate-address exclusions remain green. No active blocker remains.
+
 ### 2026-12-21 — Direct 2D `_Bool` field slice resolved
 
 The initial direct-field decay and non-evaluating address-of exclusion regressions
