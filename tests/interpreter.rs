@@ -21013,6 +21013,52 @@ fn direct_double_named_row_address_preserves_const_width_lifetime_and_bounds() {
 }
 
 #[test]
+fn pointer_to_row_bool_aggregate_fields_support_direct_and_embedded_access() {
+    let program = r#"
+        struct View { _Bool (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int read(struct View view) {
+            struct View copy = view;
+            copy.rows[1][0] = 0;
+            return copy.rows[1][0];
+        }
+        int main(void) {
+            _Bool values[2][2] = {{1, 1}, {1, 1}};
+            struct View view = {values};
+            if (read(view) != 0) return 1;
+            struct Outer views = {{{values}}};
+            views.items[0].rows[0][1] = 0;
+            return values[0][1] == 0 && values[1][0] == 0 ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn pointer_to_row_char_aggregate_fields_support_direct_and_embedded_access() {
+    let program = r#"
+        struct View { char (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int read(struct View view) {
+            struct View copy = view;
+            copy.rows[1][0] += 1;
+            return copy.rows[1][0];
+        }
+        int main(void) {
+            char values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            if (read(view) != 4) return 1;
+            struct Outer views = {{{values}}};
+            views.items[0].rows[0][1] = 9;
+            return values[0][1] == 9 && values[1][0] == 4 ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
 fn pointer_to_row_int_aggregate_fields_support_direct_and_embedded_access() {
     let program = r#"
         struct View { int (*rows)[2]; };
@@ -21036,6 +21082,82 @@ fn pointer_to_row_int_aggregate_fields_support_direct_and_embedded_access() {
 }
 
 #[test]
+fn pointer_to_row_char_bool_aggregate_fields_match_compiler_oracle_fixture() {
+    let program = include_str!("fixtures/compat/valid/pointer_to_row_char_bool_aggregate_fields.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn pointer_to_row_char_bool_aggregate_fields_preserve_non_evaluation() {
+    let program = r#"
+        struct CharView { char (*rows)[2]; };
+        struct BoolView { _Bool (*rows)[2]; };
+        int main(void) {
+            char chars[2][2] = {{1, 2}, {3, 4}};
+            _Bool bits[2][2] = {{1, 0}, {0, 1}};
+            struct CharView char_view = {chars};
+            struct BoolView bool_view = {bits};
+            int marker = 0;
+            if (sizeof(char_view.rows[marker++][marker++]) != sizeof(chars[0][0])) return 1;
+            if (sizeof(bool_view.rows[marker++][marker++]) != sizeof(bits[0][0])) return 2;
+            return marker;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn pointer_to_row_char_bool_aggregate_fields_preserve_safety_and_lifetime() {
+    for (source, expected) in [
+        (
+            "struct View { char (*rows)[2]; }; int main(void) { char values[2][3] = {{0}}; struct View view = {values}; return 0; }",
+            "row pointer expected a two-dimensional char array with 2 columns",
+        ),
+        (
+            "struct View { _Bool (*rows)[2]; }; int main(void) { _Bool values[2][3] = {{0}}; struct View view = {values}; return 0; }",
+            "row pointer expected a two-dimensional _Bool array with 2 columns",
+        ),
+        (
+            "struct View { const char (*rows)[2]; }; int main(void) { char values[2][2] = {{0}}; struct View view = {values}; view.rows[0][0] = 1; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { const _Bool (*rows)[2]; }; int main(void) { _Bool values[2][2] = {{0}}; struct View view = {values}; view.rows[0][0] = 1; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { char (* const rows)[2]; }; int main(void) { char values[2][2] = {{0}}; struct View view = {values}; view.rows = values + 1; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { _Bool (* const rows)[2]; }; int main(void) { _Bool values[2][2] = {{0}}; struct View view = {values}; view.rows = values + 1; return 0; }",
+            "const",
+        ),
+        (
+            "struct View { char (*rows)[2]; }; int main(void) { char values[2][2] = {{0}}; struct View view = {values}; return view.rows[2][0]; }",
+            "out of bounds",
+        ),
+        (
+            "struct View { _Bool (*rows)[2]; }; int main(void) { _Bool values[2][2] = {{0}}; struct View view = {values}; return view.rows[2][0]; }",
+            "out of bounds",
+        ),
+        (
+            "struct View { char (*rows)[2]; }; char (*escape(void))[2] { char values[2][2] = {{1, 2}}; struct View view = {values}; return view.rows; } int main(void) { return escape()[0][0]; }",
+            "out-of-scope",
+        ),
+        (
+            "struct View { _Bool (*rows)[2]; }; _Bool (*escape(void))[2] { _Bool values[2][2] = {{1, 0}}; struct View view = {values}; return view.rows; } int main(void) { return escape()[0][0]; }",
+            "out-of-scope",
+        ),
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(error.contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
 fn pointer_to_row_int_aggregate_fields_match_compiler_oracle_fixture() {
     let program = include_str!("fixtures/compat/valid/pointer_to_row_int_aggregate_fields.c");
 
@@ -21043,10 +21165,10 @@ fn pointer_to_row_int_aggregate_fields_match_compiler_oracle_fixture() {
 }
 
 #[test]
-fn pointer_to_row_int_aggregate_fields_keep_other_field_forms_excluded() {
+fn pointer_to_row_aggregate_fields_keep_unions_and_aliases_excluded() {
     for source in [
-        "struct View { char (*rows)[2]; }; int main(void) { return 0; }",
-        "struct View { _Bool (*rows)[2]; }; int main(void) { return 0; }",
+        "union View { char (*rows)[2]; }; int main(void) { return 0; }",
+        "union View { _Bool (*rows)[2]; }; int main(void) { return 0; }",
         "typedef int Row[2]; struct View { Row (*rows); }; int main(void) { return 0; }",
     ] {
         let error = interpret(source).expect_err(source).to_string();

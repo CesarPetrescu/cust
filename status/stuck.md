@@ -6,6 +6,17 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-21 — Direct `char`/`_Bool` row-pointer field slice resolved
+
+Each new element type first reproduced `parenthesized pointer aggregate fields are
+not supported`, then passed after the narrow struct-field parser admission. An
+initial unscoped guard also admitted union fields; a focused regression drove the
+struct-only condition for the new types while preserving the existing int/double
+path. Independent review then found an obsolete invalid fixture using a char struct
+field. Changing that fixture to a union restored its intended diagnostic coverage
+and the exact focused test passed. Re-review returned `AI_REVIEW:CLEAR`; no active
+blocker remains.
+
 ### 2026-12-21 — Direct `int` row-pointer field slice resolved
 
 The first focused test reproduced `parenthesized pointer aggregate fields are

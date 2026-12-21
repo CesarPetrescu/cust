@@ -13510,7 +13510,9 @@ impl Parser {
                     DeclType::Struct(type_name) => StructFieldType::Struct(type_name),
                 };
                 if !has_explicit_star
-                    && matches!(&ty, StructFieldType::Scalar(CType::Int | CType::Double))
+                    && (matches!(&ty, StructFieldType::Scalar(CType::Int | CType::Double))
+                        || (kind == AggregateKind::Struct
+                            && matches!(&ty, StructFieldType::Scalar(CType::Char | CType::Bool))))
                     && self.check(&Token::LParen)
                     && self.parenthesized_pointer_declarator_is_row_at(self.pos)
                 {

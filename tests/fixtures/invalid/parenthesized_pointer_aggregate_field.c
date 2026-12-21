@@ -1,4 +1,4 @@
-struct Matrix {
+union Matrix {
     char (*row)[3];
 };
 int main(void) {

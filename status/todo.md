@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-21) — Direct 2D `char`/`_Bool` row-pointer aggregate fields
+
+Admitted `char` and `_Bool` row-pointer fields only for structs while preserving
+the existing `int`/`double` parser path and reusing pointer-slot/`Array2DRow`
+metadata. Six focused interpreter tests cover direct/embedded access, copies/
+calls, const slot/pointee behavior, width/bounds/lifetime safety, and non-evaluation;
+a registered warning-free native C11 fixture passes. The focused 34-test row-pointer
+suite, full `c_compat` test, and complete local/Docker gate pass. Independent
+re-review returned `AI_REVIEW:CLEAR`. Next recommended task: stage-1 design for
+typedef-derived row-pointer aggregate fields, with explicit alias element-type,
+width, const, ownership, and oracle tests; do not broaden unions or recursive
+derivatives.
+
 ### Completed (2026-12-21) — Direct 2D `int` row-pointer aggregate fields
 
 Extended only the existing aggregate-field row declarator branch to admit `int`
@@ -15,9 +28,10 @@ C11 fixture passes. The focused `pointer_to_row` suite and full `c_compat` test
 pass. The complete canonical gate, including both Docker services and
 `git diff --check`, passes. Unions, pointer arrays, typedef-derived row fields,
 char/_Bool row-pointer fields, recursive derivatives, and row-field whole-object
-byte access stay excluded. Next recommended task: stage-1 inventory of char/_Bool row-pointer
-aggregate fields, with explicit element-type, const, ownership, and oracle tests;
-do not broaden unions or recursive derivatives.
+byte access stay excluded. Historical next recommendation (superseded by the
+char/_Bool slice): stage-1 inventory of char/_Bool row-pointer aggregate fields,
+with explicit element-type, const, ownership, and oracle tests; do not broaden
+unions or recursive derivatives.
 
 ### Completed (2026-12-21) — Whole-struct fixed 2D `double` object bytes
 

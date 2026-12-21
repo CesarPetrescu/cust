@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-21
 
+## 2026-12-21 — Direct 2D `char`/`_Bool` row-pointer aggregate fields
+
+Direct struct fields `char (*rows)[C]` and `_Bool (*rows)[C]` now reuse the
+existing pointer-slot/`Array2DRow` representation with their parsed element type.
+Initialization, copies/calls, direct and embedded access, slot assignment, const
+slot/pointee separation, width/bounds/lifetime checks, and non-evaluating `sizeof`
+have focused coverage and a registered warning-free native C11 fixture. The new
+element types are struct-only; typedef-derived rows and recursive derivatives stay
+excluded. Independent re-review returned `AI_REVIEW:CLEAR`, and the complete
+canonical gate passed: formatting, warning-denied Clippy, all Cargo tests, both
+Docker services, and `git diff --check`. See
+`references/cust-pointer-to-row-char-bool-aggregate-fields.md`.
+
 ## 2026-12-21 — Direct 2D `int` row-pointer aggregate fields
 
 Direct `struct View { int (*rows)[C]; };` fields now reuse the existing

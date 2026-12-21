@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-21 — Direct 2D `char`/`_Bool` row-pointer aggregate fields completed
+
+Direct struct fields now support `char (*rows)[C]` and `_Bool (*rows)[C]` through
+the existing typed row-pointer representation. Direct/embedded access, copies/
+calls, const slot/pointee behavior, width/bounds/lifetime safety, and non-evaluating
+`sizeof` have focused coverage and a native C11 fixture. The new element types are
+struct-only; unions are outside this slice, and pointer arrays, typedef-derived
+row fields, recursive derivatives, and row-field whole-object byte access remain
+excluded.
+
 ## 2026-12-21 — Direct 2D `int` row-pointer aggregate fields completed
 
 Direct `int (*rows)[C]` aggregate fields now use the existing typed row-pointer

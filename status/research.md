@@ -2,6 +2,26 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-21 — Direct 2D `char`/`_Bool` row-pointer aggregate fields
+
+- Before-state: `struct View { char (*rows)[2]; };` and the `_Bool` equivalent
+  were rejected as generic parenthesized pointer fields despite existing direct
+  scalar row-pointer support.
+- Decision: admit only `char`/`_Bool` struct fields through the existing row-field
+  branch, preserve the parsed element type, and reuse pointer-slot/`Array2DRow`
+  metadata. Keep the pre-existing int/double parser path unchanged and apply the
+  new struct-only condition only to the new element types.
+- Boundaries: direct/embedded access, copies/calls, slot assignment, const,
+  width/bounds/lifetime, and non-evaluating `sizeof` are covered. Unions are outside
+  this slice; pointer arrays, typedef-derived rows, recursive derivatives, and
+  row-field whole-object byte access remain excluded.
+- Oracle: `tests/fixtures/compat/valid/pointer_to_row_char_bool_aggregate_fields.c`
+  passes `cc -std=c11 -Wall -Wextra -Werror` with exit 0 and matches Cust. The old
+  invalid parenthesized-pointer fixture now uses a union to retain rejection coverage.
+- Verification: focused RED/GREEN, 34 row-pointer tests, full `c_compat`, independent
+  `AI_REVIEW:CLEAR`, and all local/Docker canonical checks passed. See
+  `references/cust-pointer-to-row-char-bool-aggregate-fields.md`.
+
 ## 2026-12-21 — Direct 2D `int` row-pointer aggregate fields
 
 - Before-state: `struct View { int (*rows)[2]; };` was rejected with

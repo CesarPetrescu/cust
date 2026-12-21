@@ -25,6 +25,18 @@ Cust previously reported `double pointer-to-row typedef aliases are not supporte
 
 The direct `double` row-pointer **function** declarator slice is also complete: `int read(double (*rows)[2])` and `double (*advance(double (*rows)[2]))[2]` reuse the same row-width/const/lifetime metadata and interpreter-owned storage without any host pointer path. Focused RED/GREEN tests prove direct parameters and returns, named/unnamed prototypes, binary64 writes, unevaluated `sizeof`, width/qualification/bounds/expired-owner rejection; a strict C11 compiler-oracle fixture matches Cust. Named 2D-double row addresses `&values[i]` now reuse the same row-pointer identity as `values+i`, including const, width, owner, bounds, and non-evaluating `sizeof` checks. Direct aggregate-field 2D-double row addresses `&table.rows[i]` preserve row width and owner/path through the existing field-backed array pointer, including evaluated indexing and non-evaluating `sizeof`; arrow-backed `&owner->rows[i]` also offsets that typed field base instead of a scalar element pointer. Indexed aggregate-array `&tables[j].rows[i]` now retains the selected element's typed row base, index-once behavior, copy isolation, owner/const/width/bounds/lifetime checks and non-evaluating `sizeof`. For a compound literal, `&((struct Table){...}).rows[i]` now keeps the hidden aggregate alive for the row pointer’s block lifetime. Whole-array addresses and recursive pointer derivatives remain outside this support. The previously suspected middle-row indexing gap was checked: `(row - 1)[0][1]` and `row[-1][1]` both address the same live row and return the expected value, so no implementation gap remains there. Direct `struct View { double (*rows)[2]; };` fields now reuse the existing pointer-slot/`Array2DRow` representation with field-only row-width metadata rather than new storage enum variants. Initialization, by-value copy/call, direct reads/writes, slot assignment, const/width/bounds handling, and non-evaluating `sizeof` have focused coverage; the registered warning-free C11 fixture matches native execution. Embedded aggregate-element subscripts such as `views.items[0].rows[-1][1]` now reuse the existing pointer-slot/`Array2DRow` representation, including direct, arrow, root-element, and nested embedded-array routes; unions, pointer arrays, recursive derivatives, and whole-object byte access remain excluded. See [`references/cust-pointer-to-row-aggregate-fields-design.md`](../references/cust-pointer-to-row-aggregate-fields-design.md) for the representation and remaining acceptance phases; do not extend the guard without classifier/evaluator parity and explicit boundaries.
 
+## Completed semantic slice: 2D `char`/`_Bool` row-pointer aggregate fields
+
+Direct struct fields `char (*rows)[C]` and `_Bool (*rows)[C]` now reuse the
+existing pointer-slot/`Array2DRow` representation and preserve the parsed element
+type. Initialization, copies/calls, direct and embedded-element access, slot
+assignment, const slot/pointee separation, width/bounds/lifetime checks, and
+non-evaluating `sizeof` have focused coverage plus a warning-free native C11
+fixture. The new element types are struct-only; pointer arrays, typedef-derived
+row fields, recursive derivatives, and whole-object byte access through row-pointer
+fields remain excluded. See
+[`references/cust-pointer-to-row-char-bool-aggregate-fields.md`](../references/cust-pointer-to-row-char-bool-aggregate-fields.md).
+
 ## Completed semantic slice: 2D `int` row-pointer aggregate fields
 
 Direct `struct View { int (*rows)[C]; };` fields now reuse the existing
@@ -33,8 +45,8 @@ slice. Initialization, by-value copies/calls, direct and embedded-element
 reads/writes, slot assignment, separate const slot/pointee behavior, row-width
 and bounds checks, owner lifetime, and non-evaluating `sizeof` have focused
 coverage plus a warning-free native C11 fixture. Unions, pointer arrays,
-typedef-derived row fields, char/_Bool row-pointer fields, recursive derivatives,
-and whole-object byte access through row-pointer fields remain excluded. See
+typedef-derived row fields, recursive derivatives, and whole-object byte access
+through row-pointer fields remain excluded. See
 [`references/cust-pointer-to-row-int-aggregate-fields.md`](../references/cust-pointer-to-row-int-aggregate-fields.md).
 
 ## Completed semantic slice: standalone 2D `_Bool` object bytes
