@@ -2,7 +2,11 @@
 
 The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. Complete a meaningful C-interpreter semantic/conformance slice with focused tests when feasible; fix failing gates and active correctness/safety blockers first. Unchecked items below are candidates, not a mandatory sequential queue. Preserve historical records, but do not prolong diagnostic-token audits just because they have the next number.
 
-## Next recommended tasks
+## Completed work and next recommendation
+
+### Completed (2026-12-22) — Explicit row-pointer bounded-memory objects
+
+Added explicit `T (*row)[C]` support for bounded-memory intrinsics across the existing `int`, `char`, `_Bool`, and `double` row types. The selected row retains backing-array owner identity and row-local bounds; direct/arrow fields, derived rows, reverse subscript, pointer arithmetic, non-evaluating `sizeof`, const/overlap/lifetime checks, and a native C11 fixture are covered. Direct 2D array-field decay, whole-object access through one row, union-backed storage, and recursive/deeper derivatives remain excluded. Focused and full Cargo suites pass, including all 2,706 interpreter tests; strict Clippy and both Docker services also pass. Independent Codex review was performed and its findings were investigated with regressions. Next recommended task: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.
 
 ### Completed (2026-12-22) — Typedef-derived row-pointer union fields
 
@@ -16,9 +20,7 @@ review returned `AI_REVIEW:CLEAR`. The recursive analysis host-stack overflow
 was also fixed by boxing large `DoubleStorageAnalysis` collections (368 to 88
 bytes), preserving the explicit depth limits; focused scaling/depth tests and
 the complete local/Docker gate pass with 2,699 interpreter tests. Actual
-union-backed `double *` conversions remain rejected. Next recommended task: bounded arrays of row-pointer fields,
-with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance
-tests; do not implicitly admit recursive derivatives or whole-object byte access.
+union-backed `double *` conversions remain rejected. The explicit-row-pointer bounded-memory slice above was completed in this run.
 
 ### Completed (2026-12-21) — Typedef-derived row-pointer struct fields
 

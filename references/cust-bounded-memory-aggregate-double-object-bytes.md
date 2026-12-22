@@ -4,12 +4,12 @@
 
 Exactly prototyped `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` accept interpreter-owned scalar and fixed one-dimensional `double` array fields in supported non-union structs. Direct, nested, struct-array-element, and `->` routes reuse Cust's deterministic eight-byte little-endian IEEE-754 binary64 representation.
 
-This extension does not expose host addresses, call host libc, flatten adjacent fields, invent aggregate padding, or enable union-backed or two-dimensional double storage.
+This extension does not expose host addresses, call host libc, flatten adjacent fields, invent aggregate padding, or enable union-backed or whole two-dimensional double storage. Explicit `T (*row)[C]` pointers for supported scalar row types are a separate, bounded extension documented in `cust-bounded-memory-explicit-row-pointers.md`.
 
 ## Admission model
 
 - Runtime admission starts from the evaluated interpreter pointer and accepts scalar/array field targets only when `memory_pointer_targets_union_field()` proves that no containing aggregate is a union.
-- Array base/element pointers retain their existing `Rc<ArrayValue>` identity, dimensions, owner, path, and selected offset. Dimensioned rows remain rejected.
+- Array base/element pointers retain their existing `Rc<ArrayValue>` identity, dimensions, owner, path, and selected offset. Whole dimensioned-row object access remains bounded to the selected row when an explicit row pointer is used; see `cust-bounded-memory-explicit-row-pointers.md`.
 - Direct scalar field pointers (`StructField` and `StructFieldElementField`) are admitted only outside union ancestry.
 - Whole aggregates remain governed by the separate whole-object layout validator.
   The 2026-12-21 extension admits direct scalar and one-dimensional `double`

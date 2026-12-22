@@ -2,6 +2,10 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-22 — Explicit row-pointer bounded-memory objects completed
+
+Bounded-memory intrinsics now support explicit row pointers for `int`, `char`, `_Bool`, and `double`, including direct/arrow fields, derived rows, reverse subscript, pointer arithmetic, non-evaluating `sizeof`, const/overlap/bounds/lifetime safety, and a registered native fixture. Whole 2D objects through one row, direct 2D array-field decay, union-backed storage, and recursive/deeper derivatives remain excluded. Focused tests, all 2,706 interpreter tests, compatibility tests, formatting, strict Clippy, and both Docker services pass. Independent Codex review was performed and its findings were investigated with regressions. Next candidate: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.
+
 ## 2026-12-22 — Typedef-derived row-pointer union fields completed
 
 Single-field unions now support `Row` fields for all four existing scalar row

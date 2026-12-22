@@ -23812,7 +23812,10 @@ fn bounded_memory_whole_two_dimensional_bool_objects_preserve_safety() {
         }
     "#;
     let error = interpret(row_pointer).unwrap_err().to_string();
-    assert!(error.contains("two-dimensional"), "{error}");
+    assert_eq!(
+        error,
+        "destination argument 1 to function 'memset' requires 4 bytes, but only 2 bytes are available"
+    );
 
     let aggregate_address = r#"
         void *memset(void *, int, unsigned long int);
@@ -24082,19 +24085,21 @@ fn bounded_memory_whole_two_dimensional_scalar_field_objects_reject_excluded_siz
                 return sizeof(memset(box.values, 0, sizeof(box.values)));
             }
         "#,
-        r#"
-            void *memset(void *, int, unsigned long int);
-            struct Box { double values[2][2]; };
-            int main(void) {
-                struct Box box = {{{0.0}}};
-                double (*row)[2] = box.values;
-                return sizeof(memset(row, 0, sizeof(box.values)));
-            }
-        "#,
     ];
     for program in programs {
         assert!(interpret(program).is_err(), "{program}");
     }
+
+    let supported = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Box { double values[2][2]; };
+        int main(void) {
+            struct Box box = {{{0.0}}};
+            double (*row)[2] = box.values;
+            return sizeof(memset(row, 0, sizeof(box.values)));
+        }
+    "#;
+    assert_eq!(interpret(supported).unwrap(), 8);
 }
 
 #[test]
@@ -24255,15 +24260,6 @@ fn bounded_memory_whole_two_dimensional_integer_field_objects_reject_excluded_si
             struct Box { int values[2][2]; };
             int main(void) {
                 struct Box box = {{{0}}};
-                int (*row)[2] = box.values;
-                return sizeof(memset(row, 0, sizeof(box.values)));
-            }
-        "#,
-        r#"
-            void *memset(void *, int, unsigned long int);
-            struct Box { int values[2][2]; };
-            int main(void) {
-                struct Box box = {{{0}}};
                 struct Box other = {{{0}}};
                 int flag = 1;
                 return sizeof(memset(flag ? box.values : other.values, 0, sizeof(box.values)));
@@ -24282,6 +24278,17 @@ fn bounded_memory_whole_two_dimensional_integer_field_objects_reject_excluded_si
     for program in programs {
         assert!(interpret(program).is_err(), "{program}");
     }
+
+    let supported = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Box { int values[2][2]; };
+        int main(void) {
+            struct Box box = {{{0}}};
+            int (*row)[2] = box.values;
+            return sizeof(memset(row, 0, sizeof(box.values)));
+        }
+    "#;
+    assert_eq!(interpret(supported).unwrap(), 8);
 }
 
 #[test]
@@ -24436,7 +24443,10 @@ fn bounded_memory_whole_two_dimensional_character_objects_preserve_safety() {
         "#];
     for program in excluded_roots {
         let error = interpret(program).unwrap_err().to_string();
-        assert!(error.contains("two-dimensional"), "{error}");
+        assert_eq!(
+            error,
+            "destination argument 1 to function 'memset' requires 6 bytes, but only 3 bytes are available"
+        );
     }
 
     let aggregate_address = r#"
@@ -24573,9 +24583,9 @@ fn bounded_memory_whole_two_dimensional_scalar_row_pointers_remain_row_local() {
         }
     "#;
     let error = interpret(program).unwrap_err().to_string();
-    assert!(
-        error.contains("does not decay to a scalar pointer"),
-        "{error}"
+    assert_eq!(
+        error,
+        "destination argument 1 to function 'memset' requires 32 bytes, but only 16 bytes are available"
     );
 }
 
@@ -24693,7 +24703,329 @@ fn bounded_memory_whole_two_dimensional_double_objects_preserve_safety() {
         }
     "#;
     let error = interpret(row_pointer).unwrap_err().to_string();
-    assert!(error.contains("two-dimensional"), "{error}");
+    assert_eq!(
+        error,
+        "destination argument 1 to function 'memset' requires 32 bytes, but only 16 bytes are available"
+    );
+}
+
+#[test]
+fn bounded_memory_explicit_row_pointers_match_compiler_oracle_fixture() {
+    let program = include_str!(
+        "fixtures/compat/valid/bounded_memory_two_dimensional_explicit_row_pointers.c"
+    );
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn bounded_memory_row_pointer_fields_and_derived_rows_are_supported() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        struct View { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.0}};
+            struct View view = {values};
+            struct View *slot = &view;
+            if (memset(view.rows, 0, sizeof(values[0])) != view.rows) return 1;
+            if (values[0][0] != 0.0 || values[0][1] != 0.0) return 2;
+            view.rows = values + 1;
+            if (memset(slot->rows, 0, sizeof(values[0])) != slot->rows) return 3;
+            return values[1][0] != 0.0 || values[1][1] != 0.0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn bounded_memory_row_pointers_preserve_derived_non_evaluation_and_safety() {
+    let non_evaluating = r#"
+        void *memset(void *, int, unsigned long int);
+        int marker;
+        int mark(void) { marker += 1; return 0; }
+        int main(void) {
+            double values[2][2] = {{1.0}};
+            double (*row)[2] = values;
+            marker = 0;
+            if (sizeof(memset(row + marker++, mark(), 0)) != sizeof(void *)) return 1;
+            if (marker != 0 || values[0][0] != 1.0) return 2;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(non_evaluating), Ok(0));
+
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); int main(void) { double values[2][2] = {{1.0}}; const double (*row)[2] = values; memset(row, 0, sizeof(values[0])); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { double values[2][2] = {{1.0}}; double (*row)[2] = values; memcpy(row, row, sizeof(values[0])); return 0; }",
+            "overlapping source and destination ranges passed to function 'memcpy'",
+        ),
+        (
+            "void *memchr(const void *, int, unsigned long int); void *saved; int main(void) { { double values[2][2] = {{1.0}}; double (*row)[2] = values; saved = memchr(row, 0, 1); } return memchr(saved, 0, 1) != 0; }",
+            "pointer to out-of-scope variable 'values'",
+        ),
+    ];
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
+fn bounded_memory_whole_two_dimensional_double_row_pointers_match_indexed_rows() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        int main(void) {
+            double source[3][2] = {{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}};
+            double destination[3][2] = {{0.0}};
+            double (*row)[2] = source + 1;
+            double (*output)[2] = destination + 1;
+            int marker = 0;
+            if (sizeof(memcpy(output, row, marker++)) != sizeof(void *)) return 1;
+            if (marker != 0 || destination[1][0] != 0.0) return 2;
+            if (memcpy(output, row, sizeof(source[0])) != output) return 3;
+            if (destination[1][0] != 3.0 || destination[1][1] != 4.0) return 4;
+            if (memcmp(output, row, sizeof(source[0])) != 0) return 5;
+            if (memmove(output, row, sizeof(source[0])) != output) return 6;
+            if (memset(output, 0, sizeof(source[0])) != output) return 7;
+            if (destination[1][0] != 0.0 || destination[1][1] != 0.0) return 8;
+            if (memchr(row, 4.0, 0) != 0) return 9;
+            if (memchr(row, 0, sizeof(source[0])) != row) return 10;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn bounded_memory_row_pointer_results_preserve_row_type() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            char source[2][2] = {{1, 2}, {3, 4}};
+            char destination[2][2] = {{5, 6}};
+            char (*row)[2] = source;
+            char (*output)[2] = destination;
+            char (*filled)[2] = memset(row, 0, sizeof(source[0]));
+            if (filled != row || source[0][0] != 0 || source[0][1] != 0) return 1;
+            char (*copied)[2] = memcpy(output, row, sizeof(destination[0]));
+            if (copied != output || destination[0][0] != 0 || destination[0][1] != 0) return 2;
+            char (*moved)[2] = memmove(output, source, sizeof(destination[0]));
+            if (moved != output || source[0][0] != 0 || source[0][1] != 0) return 3;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn bounded_memory_explicit_row_pointer_accepts_reversed_addition() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int (*row)[2] = values;
+            if (memset(1 + row, 0, sizeof(values[1])) != values + 1) return 1;
+            if (sizeof(memset(1 + row, 0, sizeof(values[1]))) != sizeof(void *)) return 2;
+            return values[1][0] != 0 || values[1][1] != 0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn bounded_memory_row_pointer_offset_does_not_inherit_union_operand_provenance() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        union Offset { int offset; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int (*row)[2] = values;
+            union Offset u = {1};
+            if (memset(row + u.offset, 0, sizeof(values[1])) != row + 1) return 1;
+            if (sizeof(memset(row + u.offset, 0, sizeof(values[1]))) != sizeof(void *)) return 2;
+            return values[1][0] != 0 || values[1][1] != 0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+
+    let union_backed = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            return sizeof(memset(view.rows, 0, sizeof(values[0])));
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed).unwrap_err().to_string(),
+        "union-backed row pointer object storage is not supported"
+    );
+
+    let union_backed_runtime = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            memset(view.rows, 0, sizeof(values[0]));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_runtime).unwrap_err().to_string(),
+        "union-backed row pointer object storage is not supported"
+    );
+
+    let union_backed_arrow = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            union View *slot = &view;
+            memset(slot->rows, 0, sizeof(values[0]));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_arrow).unwrap_err().to_string(),
+        "union-backed row pointer object storage is not supported"
+    );
+
+    let union_backed_derived = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            return sizeof(memset(view.rows + 1, 0, sizeof(values[1])));
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_derived).unwrap_err().to_string(),
+        "function 'memset' does not yet support union-backed row pointer object storage for argument 1"
+    );
+
+    let union_backed_difference_operand = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            Row row = values;
+            memset((row - row) + view.rows, 0, sizeof(values[0]));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_difference_operand)
+            .unwrap_err()
+            .to_string(),
+        "union-backed row pointer object storage is not supported"
+    );
+
+    let union_backed_scalar_offset = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int other[2][2] = {{1, 2}, {3, 4}};
+            union View view = {other};
+            Row row = values;
+            memset(view.rows[0][0] + row, 0, sizeof(values[1]));
+            return values[1][0] != 0 || values[1][1] != 0;
+        }
+    "#;
+    assert_eq!(interpret(union_backed_scalar_offset), Ok(0));
+
+    let union_backed_scalar_index_difference = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{0, 0}, {0, 0}};
+            union View view = {values};
+            Row row = values;
+            memset(view.rows - row[0][0], 0, sizeof(values[0]));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_scalar_index_difference)
+            .unwrap_err()
+            .to_string(),
+        "union-backed row pointer object storage is not supported"
+    );
+
+    let union_backed_array_decay_difference = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            Row row = values;
+            memset(view.rows - (row - values), 0, sizeof(values[0]));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_array_decay_difference)
+            .unwrap_err()
+            .to_string(),
+        "two-dimensional array 'values' does not decay to a scalar pointer"
+    );
+
+    let union_backed_pointer_difference_offset = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            memset((view.rows - 0) + 0, 0, sizeof(values[0]));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_pointer_difference_offset)
+            .unwrap_err()
+            .to_string(),
+        "union-backed row pointer object storage is not supported"
+    );
+
+    let union_backed_reverse_subscript = r#"
+        void *memset(void *, int, unsigned long int);
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            memset(0[view.rows], 0, sizeof(values[0]));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(union_backed_reverse_subscript)
+            .unwrap_err()
+            .to_string(),
+        "union-backed row pointer object storage is not supported"
+    );
 }
 
 #[test]

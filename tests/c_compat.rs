@@ -182,6 +182,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/bounded_memory_two_dimensional_character_rows.c",
     "tests/fixtures/compat/valid/bounded_memory_two_dimensional_scalar_object_rows.c",
     "tests/fixtures/compat/valid/bounded_memory_two_dimensional_double_rows.c",
+    "tests/fixtures/compat/valid/bounded_memory_two_dimensional_explicit_row_pointers.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_double_objects.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_character_objects.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_integer_objects.c",

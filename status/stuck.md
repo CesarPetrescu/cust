@@ -6,6 +6,10 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-22 — Explicit row-pointer bounded-memory review continuation resolved
+
+The preserved continuation's pointer-difference and reverse-subscript regressions were fixed by tracking the actual row-pointer operand and checking union ancestry before storage conversion. Additional scalar-offset and array-decay probes confirmed supported behavior and preserved existing diagnostics. Focused tests, all required local/Docker gates, and independent Codex review passed; no active blocker remains.
+
 ### 2026-12-22 — Recursive analysis host-stack overflow resolved
 
 `non_evaluating_memory_return_storage_analysis_scales_linearly` reproduced

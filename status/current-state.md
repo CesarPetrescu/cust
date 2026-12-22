@@ -4,6 +4,10 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-22
 
+## 2026-12-22 — Explicit row-pointer bounded-memory objects
+
+Exactly prototyped bounded-memory intrinsics now accept explicit `T (*row)[C]` pointers for the existing `int`, `char`, `_Bool`, and `double` element types. The implementation selects the addressed row with checked `row * columns` arithmetic and reuses existing array ownership, const, bounds, overlap, and lifetime checks. Direct and arrow row-pointer fields, derived rows, reverse subscript, pointer arithmetic, and non-evaluating calls are covered; union-backed row storage remains rejected across those routes, including pointer-difference operands. Direct 2D array-field decay and whole-object access through one row remain rejected. The registered native C11 fixture passes, as do 75 bounded-memory tests, 113 row-pointer tests, all 2,706 interpreter tests, the full compatibility suite, formatting, strict Clippy, both Docker services, and `git diff --check`. Independent Codex review was performed; review findings were investigated with regressions, and no supported-program blocking issue remained.
+
 ## 2026-12-22 — Typedef-derived row-pointer union fields
 
 Single-field unions now support typedef-derived `Row` fields for `int`,

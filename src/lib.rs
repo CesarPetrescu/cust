@@ -25125,6 +25125,164 @@ impl Interpreter {
                 })
     }
 
+    fn memory_expr_is_explicit_row_pointer(&self, expr: &Expr) -> CustResult<bool> {
+        Ok(match expr {
+            Expr::Var(name) => {
+                self.array2d_pointer_variable_type(name).is_some()
+                    || matches!(
+                        self.find_variable(name),
+                        Some(Value::Pointer {
+                            pointer: PointerValue::Array2DRow { .. },
+                            ..
+                        })
+                    )
+            }
+            Expr::StructGet { .. } | Expr::StructPtrGet { .. } => matches!(
+                self.non_evaluating_row_pointer_assignment_target(expr, &[]),
+                Ok(Some(DeclType::Array2DPointer { .. }))
+            ),
+            Expr::Deref(pointer) => self.array2d_row_pointer_element_type(pointer).is_some(),
+            Expr::Binary(left, BinaryOp::Add, right) => {
+                self.memory_expr_is_explicit_row_pointer(left)?
+                    || self.memory_expr_is_explicit_row_pointer(right)?
+            }
+            Expr::Binary(left, BinaryOp::Subscript, right) => {
+                self.memory_expr_is_explicit_row_pointer(left)?
+                    || self.memory_expr_is_explicit_row_pointer(right)?
+            }
+            Expr::Binary(left, BinaryOp::Sub, right) => {
+                self.memory_expr_is_explicit_row_pointer(left)?
+                    && !self.memory_expr_is_explicit_row_pointer(right)?
+            }
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.memory_expr_is_explicit_row_pointer(then_expr)?
+                    && self.memory_expr_is_explicit_row_pointer(else_expr)?
+            }
+            Expr::Comma(_, right) => self.memory_expr_is_explicit_row_pointer(right)?,
+            Expr::GenericSelection { .. } => {
+                let selected = self.selected_generic_association(expr)?;
+                self.memory_expr_is_explicit_row_pointer(selected)?
+            }
+            _ => false,
+        })
+    }
+
+    fn memory_explicit_row_pointer_has_union_container(&self, expr: &Expr) -> CustResult<bool> {
+        Ok(match expr {
+            Expr::Deref(pointer) => {
+                self.memory_explicit_row_pointer_has_union_container(pointer)?
+            }
+            Expr::StructGet { name, fields } => {
+                let type_name = match self.find_variable(name) {
+                    Some(Value::Struct { type_name, .. }) => Some(type_name),
+                    _ => None,
+                };
+                type_name.is_some_and(|type_name| {
+                    self.aggregate_type_field_path_has_union_container(type_name, fields)
+                }) || self.aggregate_pointer_expr_has_union_container(expr)
+            }
+            Expr::StructPtrGet { pointer, fields } => {
+                let union_container = self.pointer_expr_pointee_type(pointer).is_ok_and(|ty| {
+                    matches!(ty, Some(PointeeType::Struct(type_name)) if self
+                        .aggregate_type_field_path_has_union_container(&type_name, fields))
+                });
+                union_container || self.aggregate_pointer_expr_has_union_container(expr)
+            }
+            Expr::Binary(left, BinaryOp::Add, right) => {
+                if self.memory_expr_is_explicit_row_pointer(left)? {
+                    self.memory_explicit_row_pointer_has_union_container(left)?
+                } else {
+                    self.memory_explicit_row_pointer_has_union_container(right)?
+                }
+            }
+            Expr::Binary(left, BinaryOp::Subscript, right) => {
+                if self.memory_expr_is_explicit_row_pointer(left)? {
+                    self.memory_explicit_row_pointer_has_union_container(left)?
+                } else {
+                    self.memory_explicit_row_pointer_has_union_container(right)?
+                }
+            }
+            Expr::Binary(left, BinaryOp::Sub, right) => {
+                if self.memory_expr_is_explicit_row_pointer(left)?
+                    && !self.memory_expr_is_explicit_row_pointer(right)?
+                {
+                    self.memory_explicit_row_pointer_has_union_container(left)?
+                } else {
+                    false
+                }
+            }
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.memory_explicit_row_pointer_has_union_container(then_expr)?
+                    || self.memory_explicit_row_pointer_has_union_container(else_expr)?
+            }
+            Expr::Comma(_, right) => self.memory_explicit_row_pointer_has_union_container(right)?,
+            Expr::GenericSelection { .. } => {
+                let selected = self.selected_generic_association(expr)?;
+                self.memory_explicit_row_pointer_has_union_container(selected)?
+            }
+            _ => self.aggregate_pointer_expr_has_union_container(expr),
+        })
+    }
+
+    fn memory_explicit_row_pointer_storage(
+        &self,
+        expr: &Expr,
+        pointer: &PointerValue,
+    ) -> CustResult<Option<PointerValue>> {
+        if !self.memory_expr_is_explicit_row_pointer(expr)? {
+            return Ok(None);
+        }
+        if self.memory_explicit_row_pointer_has_union_container(expr)?
+            || self.memory_pointer_targets_union_field(pointer)?
+        {
+            return Err(CustError::new(
+                "union-backed row pointer object storage is not supported",
+            ));
+        }
+        let PointerValue::Array2DRow {
+            array,
+            source_name,
+            row,
+            owner,
+        } = pointer
+        else {
+            return Ok(None);
+        };
+        self.ensure_array_pointer_owner_live(owner.as_ref())?;
+        let (elem_type, columns) = {
+            let array = array.borrow();
+            let Some((_, columns)) = array.dimensions else {
+                return Err(CustError::new(
+                    "row pointer does not reference a two-dimensional array",
+                ));
+            };
+            (array.elem_type, columns)
+        };
+        if !matches!(
+            elem_type,
+            CType::Bool | CType::Double | CType::Char | CType::Int
+        ) {
+            return Ok(None);
+        }
+        let index = row
+            .checked_mul(columns)
+            .ok_or_else(|| CustError::new("two-dimensional array row index overflow"))?;
+        Ok(Some(PointerValue::ArrayElement {
+            array: Rc::clone(array),
+            source_name: source_name.clone(),
+            index,
+            owner: owner.clone(),
+        }))
+    }
+
     fn eval_memory_object_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
         let pointer = self.eval_pointer(expr)?;
         if let Expr::Var(name) = expr
@@ -25177,6 +25335,9 @@ impl Interpreter {
             return Err(CustError::new(
                 "two-dimensional array field pointer does not decay to a scalar pointer",
             ));
+        }
+        if let Some(storage) = self.memory_explicit_row_pointer_storage(expr, &pointer)? {
+            return Ok(storage);
         }
         Ok(pointer)
     }
@@ -39078,6 +39239,21 @@ impl Interpreter {
         argument: usize,
         expr: &Expr,
     ) -> CustResult<()> {
+        let current_pointer = self.non_evaluating_current_pointer_value(expr);
+        if let Some(pointer) = &current_pointer
+            && let Some(storage) = self.memory_explicit_row_pointer_storage(expr, pointer)?
+        {
+            self.validate_memory_object_pointer_argument(name, argument, &storage)?;
+            return Ok(());
+        }
+        if current_pointer.is_none() && self.memory_expr_is_explicit_row_pointer(expr)? {
+            if self.memory_explicit_row_pointer_has_union_container(expr)? {
+                return Err(CustError::new(format!(
+                    "function '{name}' does not yet support union-backed row pointer object storage for argument {argument}"
+                )));
+            }
+            return Ok(());
+        }
         self.validate_non_evaluating_memory_two_dimensional_field(expr)?;
         if let Some(pointer) = self.non_evaluating_current_pointer_value(expr) {
             self.validate_memory_object_pointer_argument(name, argument, &pointer)?;
@@ -48022,6 +48198,19 @@ impl Interpreter {
         expected_columns: usize,
         pointer: PointerValue,
     ) -> CustResult<PointerValue> {
+        if matches!(pointer, PointerValue::ArrayElement { .. }) {
+            let original_pointer = pointer.clone();
+            let pointer = PointerValue::ObjectByte {
+                base: Box::new(pointer),
+                offset: 0,
+            };
+            let converted =
+                self.coerce_object_byte_row_pointer(expected_type, expected_columns, pointer)?;
+            return Ok(match converted {
+                PointerValue::ObjectByte { .. } => original_pointer,
+                pointer => pointer,
+            });
+        }
         if let PointerValue::ArrayBase {
             array,
             source_name,

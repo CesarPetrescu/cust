@@ -2,6 +2,14 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-22 — Explicit row-pointer bounded-memory validation
+
+- Reused `PointerValue::Array2DRow` metadata and converted only the selected row to `ArrayElement` at checked `row * columns`; no host pointers or recursive pointer model were introduced.
+- Field classification must use actual row-pointer field metadata, not merely `DeclType::Array2DPointer`, because direct 2D array-field decay has the same resulting type shape but must remain rejected.
+- Non-evaluating calls use metadata-only classification so count/index side effects remain untouched; whole-object runtime requests through one row still fail the existing byte-capacity check.
+- Row-pointer provenance follows the actual pointer operand, not an integer difference or scalar index; union ancestry is checked before row-to-scalar storage conversion so runtime and non-evaluating routes reject unsupported union-backed objects.
+- Independent Codex review was executed in focused passes. Review-driven regressions cover pointer-minus-pointer versus subtraction by zero, array-decay rejection, reverse subscript, and scalar offsets; final supported-program probes and all required gates pass.
+
 ## 2026-12-22 — Recursive analysis stack bounding
 
 - Root cause: the doubly branching non-evaluating return-storage regression
