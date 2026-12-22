@@ -6,6 +6,10 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-23 — Nested/arrow review continuation resolved
+
+The preserved review found an expired-union bypass in non-evaluating validation. Propagating provenance errors after supported `Array2D` classification fixed the regression; an over-broad propagation path was narrowed before the metadata guard. A later patch-only lifetime concern was reviewed against existing project policy, which intentionally rejects expired owners during bounded-memory validation. The final patch-only independent review returned `AI_REVIEW:CLEAR`, and the complete canonical gate passed. No active blocker remains.
+
 ### 2026-12-22 — Explicit row-pointer bounded-memory review continuation resolved
 
 The preserved continuation's pointer-difference and reverse-subscript regressions were fixed by tracking the actual row-pointer operand and checking union ancestry before storage conversion. Additional scalar-offset and array-decay probes confirmed supported behavior and preserved existing diagnostics. Focused tests, all required local/Docker gates, and independent Codex review passed; no active blocker remains.

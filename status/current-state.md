@@ -2,7 +2,11 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
+
+## 2026-12-23 — Nested/arrow fixed 2D field objects
+
+Whole fixed-size `Array2D` scalar objects now support bounded-memory intrinsics when selected through nested struct fields or a simple pointer-variable `->` route. Classification is metadata-only for non-evaluating calls and preserves owner identity, const, bounds, overlap, and lifetime checks. Union paths, struct-array owners, complex arrow expressions, and unsupported element/rank shapes remain excluded. Added an expired-union regression ensuring provenance errors are not suppressed, plus a registered native fixture covering `memcpy`, `memcmp`, `memmove`, `memset`, and `memchr`. The full canonical gate passed: formatting, strict Clippy, all Cargo tests (2,715 interpreter tests), both Docker services, runtime output `10`, and independent final review returned `AI_REVIEW:CLEAR`.
 
 ## 2026-12-22 — Explicit row-pointer bounded-memory objects
 

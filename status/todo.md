@@ -4,6 +4,10 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-23) — Nested/arrow fixed 2D field objects
+
+Added whole-object bounded-memory support for fixed-size 2D scalar fields selected through nested struct fields and simple pointer-variable arrow expressions. Runtime and non-evaluating routes preserve owner identity and safety checks; unions, struct-array owners, complex arrows, and unsupported shapes remain excluded. Added expired-union and native-fixture coverage. Full Cargo tests (2,715 interpreter tests), formatting, strict Clippy, both Docker services, runtime output `10`, and final independent review passed. Next recommended task: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.
+
 ### Completed (2026-12-22) — Explicit row-pointer bounded-memory objects
 
 Added explicit `T (*row)[C]` support for bounded-memory intrinsics across the existing `int`, `char`, `_Bool`, and `double` row types. The selected row retains backing-array owner identity and row-local bounds; direct/arrow fields, derived rows, reverse subscript, pointer arithmetic, non-evaluating `sizeof`, const/overlap/lifetime checks, and a native C11 fixture are covered. Direct 2D array-field decay, whole-object access through one row, union-backed storage, and recursive/deeper derivatives remain excluded. Focused and full Cargo suites pass, including all 2,706 interpreter tests; strict Clippy and both Docker services also pass. Independent Codex review was performed and its findings were investigated with regressions. Next recommended task: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.

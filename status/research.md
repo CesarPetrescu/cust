@@ -2,6 +2,13 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-23 — Nested/arrow fixed 2D field classification
+
+- Admit only supported fixed-size `Array2D(bool|double|char|int)` metadata through nested struct fields and simple pointer-variable arrow expressions; complex routes and struct-array owners remain excluded.
+- Run union-provenance/lifetime validation only after supported field classification, and propagate `CustResult` errors rather than converting them to `false`; this closes the expired-union `sizeof` bypass without changing unrelated field behavior.
+- Keep non-evaluating calls metadata-only. Existing project policy intentionally rejects expired owners during bounded-memory validation, including unevaluated calls; the final independent patch review returned `AI_REVIEW:CLEAR`.
+- Verification: focused bounded-memory tests, the registered native fixture, full Cargo tests, strict Clippy, both Docker services, runtime output `10`, and diff checks passed.
+
 ## 2026-12-22 — Explicit row-pointer bounded-memory validation
 
 - Reused `PointerValue::Array2DRow` metadata and converted only the selected row to `ArrayElement` at checked `row * columns`; no host pointers or recursive pointer model were introduced.

@@ -2,6 +2,10 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-23 — Nested/arrow fixed 2D field objects completed
+
+Bounded-memory intrinsics now accept whole fixed-size `Array2D(bool|double|char|int)` field objects through nested `StructGet` paths and simple pointer-variable `StructPtrGet` routes. The classifier preserves owner/path metadata for runtime and non-evaluating validation, rejects unions and struct-array owners, and keeps complex arrow expressions and unsupported shapes excluded. An expired-union regression verifies that lifetime/provenance errors propagate instead of being treated as non-union storage. The registered native fixture and full local/Docker gate pass; see `references/cust-bounded-memory-nested-arrow-field-objects.md`. Next candidate: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.
+
 ## 2026-12-22 — Explicit row-pointer bounded-memory objects completed
 
 Bounded-memory intrinsics now support explicit row pointers for `int`, `char`, `_Bool`, and `double`, including direct/arrow fields, derived rows, reverse subscript, pointer arithmetic, non-evaluating `sizeof`, const/overlap/bounds/lifetime safety, and a registered native fixture. Whole 2D objects through one row, direct 2D array-field decay, union-backed storage, and recursive/deeper derivatives remain excluded. Focused tests, all 2,706 interpreter tests, compatibility tests, formatting, strict Clippy, and both Docker services pass. Independent Codex review was performed and its findings were investigated with regressions. Next candidate: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.

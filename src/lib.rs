@@ -25096,33 +25096,85 @@ impl Interpreter {
         }))
     }
 
-    fn direct_scalar_field_memory_object(&self, expr: &Expr) -> bool {
-        let Expr::StructGet { name, fields } = expr else {
-            return false;
-        };
-        if fields.len() != 1 {
-            return false;
+    fn memory_pointer_has_struct_array_owner(pointer: &PointerValue) -> bool {
+        match pointer {
+            PointerValue::StructElement { .. }
+            | PointerValue::StructFieldElement { .. }
+            | PointerValue::NestedStructArrayElement { .. } => true,
+            PointerValue::StructField {
+                element_index: Some(_),
+                ..
+            } => true,
+            PointerValue::StructFieldElementField { pointer, .. }
+            | PointerValue::ObjectByte { base: pointer, .. } => {
+                Self::memory_pointer_has_struct_array_owner(pointer)
+            }
+            _ => false,
         }
-        let Some(Value::Struct { type_name, .. }) = self.find_variable(name) else {
-            return false;
+    }
+
+    fn direct_scalar_field_memory_object(&self, expr: &Expr) -> CustResult<bool> {
+        let (metadata, declared_union_path, target_union_provenance) = match expr {
+            Expr::StructGet { name, fields } => {
+                let Some(Value::Struct { type_name, .. }) = self.find_variable(name) else {
+                    return Ok(false);
+                };
+                let union_path =
+                    self.aggregate_type_field_path_has_union_container(type_name, fields);
+                let metadata = self.aggregate_type_field_metadata(type_name, fields);
+                (metadata, union_path, None)
+            }
+            Expr::StructPtrGet { pointer, fields } => {
+                // Keep this slice to actual pointer variables. Complex arrow
+                // addresses and arithmetic retain their existing exclusions.
+                let Expr::Var(pointer_name) = pointer.as_ref() else {
+                    return Ok(false);
+                };
+                let Some(Value::Pointer {
+                    pointer: target, ..
+                }) = self.find_variable(pointer_name)
+                else {
+                    return Ok(false);
+                };
+                if Self::memory_pointer_has_struct_array_owner(target) {
+                    return Ok(false);
+                }
+                let metadata = self.struct_pointer_expr_field_metadata(pointer, fields);
+                let union_path =
+                    self.pointer_expr_pointee_type(pointer)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|ty| match ty {
+                            PointeeType::Struct(type_name) => self
+                                .aggregate_type_field_path_has_union_container(&type_name, fields),
+                            _ => false,
+                        });
+                let target_union_provenance = self.memory_pointer_targets_union_field(target);
+                (metadata, union_path, Some(target_union_provenance))
+            }
+            _ => return Ok(false),
         };
-        self.struct_types
-            .get(type_name)
-            .is_some_and(|definition| definition.kind == AggregateKind::Struct)
-            && self
-                .aggregate_type_field_metadata(type_name, fields)
-                .ok()
-                .flatten()
-                .is_some_and(|(field_type, _, _)| {
-                    matches!(
-                        field_type,
-                        StructFieldType::Array2D(
-                            CType::Bool | CType::Double | CType::Char | CType::Int,
-                            _,
-                            _,
-                        )
+        if !metadata.as_ref().is_ok_and(|metadata| {
+            metadata.as_ref().is_some_and(|(field_type, _, _)| {
+                matches!(
+                    field_type,
+                    StructFieldType::Array2D(
+                        CType::Bool | CType::Double | CType::Char | CType::Int,
+                        _,
+                        _,
                     )
-                })
+                )
+            })
+        }) || declared_union_path
+        {
+            return Ok(false);
+        }
+        if let Some(target_union_provenance) = target_union_provenance
+            && target_union_provenance?
+        {
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     fn memory_expr_is_explicit_row_pointer(&self, expr: &Expr) -> CustResult<bool> {
@@ -25311,20 +25363,21 @@ impl Interpreter {
                 owner,
             });
         }
-        if let Expr::StructGet { .. } = expr
-            && self.direct_scalar_field_memory_object(expr)
+        if self.direct_scalar_field_memory_object(expr)?
             && let PointerValue::Array2DRow {
                 array,
                 source_name,
                 row: 0,
-                ..
+                owner,
             } = &pointer
             && matches!(
                 array.borrow().elem_type,
                 CType::Bool | CType::Double | CType::Char | CType::Int
             )
         {
-            let owner = self.find_array_pointer_owner(array);
+            let owner = owner
+                .clone()
+                .or_else(|| self.find_array_pointer_owner(array));
             return Ok(PointerValue::ArrayBase {
                 array: Rc::clone(array),
                 source_name: source_name.clone(),
@@ -39079,7 +39132,7 @@ impl Interpreter {
         }
     }
 
-    fn non_evaluating_direct_scalar_field_memory_object(&self, expr: &Expr) -> bool {
+    fn non_evaluating_direct_scalar_field_memory_object(&self, expr: &Expr) -> CustResult<bool> {
         self.direct_scalar_field_memory_object(expr)
     }
 
@@ -39222,7 +39275,7 @@ impl Interpreter {
     }
 
     fn validate_non_evaluating_memory_two_dimensional_field(&self, expr: &Expr) -> CustResult<()> {
-        if self.non_evaluating_direct_scalar_field_memory_object(expr) {
+        if self.non_evaluating_direct_scalar_field_memory_object(expr)? {
             return Ok(());
         }
         if self.non_evaluating_aggregate_scalar_field_memory_object(expr) {
@@ -39265,7 +39318,7 @@ impl Interpreter {
             self.validate_whole_struct_memory_layout(name, argument, &type_name)?;
             return Ok(());
         }
-        if self.non_evaluating_direct_scalar_field_memory_object(expr)
+        if self.non_evaluating_direct_scalar_field_memory_object(expr)?
             || self.non_evaluating_expr_targets_supported_double_memory_object(expr)
         {
             return Ok(());
