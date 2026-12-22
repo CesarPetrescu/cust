@@ -6,6 +6,23 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-22 — Recursive analysis host-stack overflow resolved
+
+`non_evaluating_memory_return_storage_analysis_scales_linearly` reproduced
+SIGABRT/stack overflow through large recursive analysis frames. Boxing the
+large `DoubleStorageAnalysis` collections reduced the value from 368 to 88
+bytes without changing the explicit recursion limits. The focused scaling and
+depth-limit regressions, independent review, and complete local/Docker gate
+pass. No active blocker remains.
+
+### 2026-12-22 — Union row-field continuation resolved
+
+The preserved continuation's only failing regression was a false
+`double pointers are not supported` error in `sizeof(dst.rows = src[0].rows)`.
+The specialized row-pointer assignment path now returns after successful
+validation. The focused test, all 63 `pointer_to_row` tests, and `c_compat`
+passed; independent review returned `AI_REVIEW:CLEAR`. No active blocker remains.
+
 ### 2026-12-21 — Typedef-derived row-pointer field slice resolved
 
 The initial alias-field test reproduced `pointer-to-row aggregate fields are not

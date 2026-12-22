@@ -4,6 +4,22 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Next recommended tasks
 
+### Completed (2026-12-22) — Typedef-derived row-pointer union fields
+
+Added focused union coverage and a registered native fixture for `int`,
+`double`, `char`, and `_Bool` row aliases. Direct/indexed/arrow/embedded
+routes, shared-storage writes, copies, const/width/bounds/lifetime checks, and
+non-evaluating assignment `sizeof` pass. The final double-row regression was
+fixed by returning after successful metadata-based `Array2DPointer` assignment
+validation instead of falling through to scalar `double *` checks; independent
+review returned `AI_REVIEW:CLEAR`. The recursive analysis host-stack overflow
+was also fixed by boxing large `DoubleStorageAnalysis` collections (368 to 88
+bytes), preserving the explicit depth limits; focused scaling/depth tests and
+the complete local/Docker gate pass with 2,699 interpreter tests. Actual
+union-backed `double *` conversions remain rejected. Next recommended task: bounded arrays of row-pointer fields,
+with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance
+tests; do not implicitly admit recursive derivatives or whole-object byte access.
+
 ### Completed (2026-12-21) — Typedef-derived row-pointer struct fields
 
 Added five focused interpreter tests and a registered warning-free native C11

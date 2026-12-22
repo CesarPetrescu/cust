@@ -21074,6 +21074,83 @@ fn pointer_to_row_typedef_aggregate_fields_support_direct_access() {
 }
 
 #[test]
+fn pointer_to_row_typedef_union_fields_support_single_field_access() {
+    let program = r#"
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            view.rows[1][0] = 7;
+            return view.rows[1][0] == 7 && values[1][0] == 7 ? 0 : 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_typedef_union_fields_preserve_aggregate_routes_and_safety() {
+    let valid = r#"
+        typedef int (*Row)[2];
+        typedef const int (*ConstRow)[2];
+        typedef int (* const FixedRow)[2];
+        union View { Row rows; };
+        union ConstView { ConstRow rows; };
+        union FixedView { FixedRow rows; };
+        struct Outer { union View items[1]; };
+        int read(union View view) {
+            union View copy = view;
+            copy.rows[1][0] += 1;
+            return copy.rows[1][0];
+        }
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            union View view = {values};
+            if (read(view) != 4) return 1;
+            struct Outer views = {{{values + 1}}};
+            views.items[0].rows[-1][1] += 1;
+            union ConstView const_view = {values};
+            union FixedView fixed_view = {values};
+            if (const_view.rows[1][0] != 4) return 2;
+            fixed_view.rows[0][0] = 7;
+            int marker = 0;
+            if (sizeof(view.rows[marker++][marker++]) != sizeof(int)) return 3;
+            if (marker != 0) return 4;
+            view.rows = values + 1;
+            return values[0][0] == 7 && values[0][1] == 3 && view.rows[0][1] == 4 ? 0 : 5;
+        }
+    "#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    for (source, expected) in [
+        (
+            "typedef int (*Row)[2]; union View { Row rows; }; int main(void) { int values[2][3]; union View view = {values}; return 0; }",
+            "2 columns",
+        ),
+        (
+            "typedef int (*Row)[2]; union View { Row rows; }; int main(void) { int values[2][2]; union View view = {values}; return view.rows[2][0]; }",
+            "out of bounds",
+        ),
+        (
+            "typedef int (*Row)[2]; union View { Row rows; }; Row escape(void) { int values[1][2]; union View view = {values}; return view.rows; } int main(void) { return escape()[0][0]; }",
+            "out-of-scope",
+        ),
+        (
+            "typedef const int (*ConstRow)[2]; union View { ConstRow rows; }; int main(void) { int values[1][2]; union View view = {values}; view.rows[0][0] = 1; return 0; }",
+            "const",
+        ),
+        (
+            "typedef int (* const FixedRow)[2]; union View { FixedRow rows; }; int main(void) { int values[2][2]; union View view = {values}; view.rows = values + 1; return 0; }",
+            "const",
+        ),
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(error.contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
 fn pointer_to_row_typedef_aggregate_fields_support_copies_calls_and_embedded_access() {
     let program = r#"
         typedef int (*Row)[2];
@@ -21165,8 +21242,8 @@ fn pointer_to_row_typedef_aggregate_fields_preserve_safety_and_non_evaluation() 
             "out-of-scope",
         ),
         (
-            "typedef int (*Row)[2]; union View { Row rows; }; int main(void) { return 0; }",
-            "pointer-to-row aggregate fields are not supported",
+            "typedef int (*Row)[2]; union View { Row rows; int marker; }; int main(void) { return 0; }",
+            "multi-field unions with row pointer fields are not supported",
         ),
         (
             "typedef int (*Row)[2]; struct View { Row rows[2]; }; int main(void) { return 0; }",
@@ -21215,6 +21292,13 @@ fn pointer_to_row_char_bool_aggregate_fields_match_compiler_oracle_fixture() {
 #[test]
 fn pointer_to_row_typedef_aggregate_fields_match_compiler_oracle_fixture() {
     let program = include_str!("fixtures/compat/valid/pointer_to_row_typedef_aggregate_fields.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn pointer_to_row_typedef_union_fields_match_compiler_oracle_fixture() {
+    let program = include_str!("fixtures/compat/valid/pointer_to_row_typedef_union_fields.c");
 
     assert_eq!(interpret(program).unwrap(), 0);
 }
@@ -21308,6 +21392,1075 @@ fn pointer_to_row_aggregate_fields_keep_unions_and_aliases_excluded() {
             "{source}: {error}"
         );
     }
+}
+
+#[test]
+fn pointer_to_row_multi_field_unions_are_rejected() {
+    for source in [
+        "union View { int (*rows)[2]; int marker; }; int main(void) { return 0; }",
+        "union View { double (*rows)[2]; int marker; }; int main(void) { return 0; }",
+        "typedef int (*Row)[2]; union View { Row rows; int marker; }; int main(void) { return 0; }",
+    ] {
+        let error = interpret(source).expect_err(source).to_string();
+        assert!(
+            error.contains("multi-field unions with row pointer fields are not supported"),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_nested_const_slot_assignment() {
+    let source = "typedef char (*Row)[2]; union U { Row rows; }; struct Outer { const union U u; }; int main(void) { char a[2][2] = {{0}}; char b[2][2] = {{0}}; struct Outer o = {.u = {a}}; o.u.rows = b; return 0; }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("const"), "{source}: {error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_const_pointer_slot_assignment() {
+    let source = "typedef char (*Row)[2]; union U { Row rows; }; int main(void) { char a[2][2] = {{0}}; char b[2][2] = {{0}}; union U u = {a}; const union U *p = &u; p->rows = b + 1; return 0; }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("const"), "{source}: {error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_wrapped_const_nested_member_assignment() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; struct S { const union U view; }; int main(void) { char a[2][3] = {{1}, {7}}; struct S s = {.view = {a}}; _Generic(0, int: s).view.rows = a + 1; return 0; }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("const"), "{source}: {error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_store_wrapped_generic_lvalue_assignment() {
+    let source = "typedef int (*Row)[2]; union U { Row rows; }; int main(void) { int a[2][2] = {{1, 2}, {3, 4}}; int b[2][2] = {{5, 6}, {7, 8}}; union U u = {a}; _Generic(0, int: u).rows = b + 1; return u.rows[0][0] == 7 ? 0 : 1; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_wrapped_const_pointer_slot_assignment() {
+    for expression in [
+        "_Generic(0, int: *p).rows = b",
+        "sizeof(_Generic(0, int: *p).rows = b)",
+    ] {
+        let source = format!(
+            "typedef char (*Row)[3]; union U {{ Row rows; }}; int main(void) {{ char a[2][3] = {{{{1, 0, 0}}, {{0, 0, 0}}}}; char b[2][3] = {{{{7, 0, 0}}, {{0, 0, 0}}}}; union U u = {{a}}; const union U *p = &u; {expression}; return 0; }}"
+        );
+        let error = interpret(&source).expect_err(&expression).to_string();
+        assert!(error.contains("const"), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_store_wrapped_generic_compound_and_increment() {
+    for (statement, expected) in [
+        ("_Generic(0, int: u).rows += 1;", 4),
+        ("_Generic(0, int: u).rows++;", 4),
+        ("++_Generic(0, int: u).rows;", 4),
+    ] {
+        let source = format!(
+            "typedef char (*Row)[3]; union U {{ Row rows; }}; int main(void) {{ char a[2][3] = {{{{1}}, {{4}}}}; union U u = {{a}}; {statement} return u.rows[0][0] == {expected} ? 0 : 1; }}"
+        );
+        assert_eq!(interpret(&source), Ok(0), "{statement}: {source}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_conditional_double_row_preserves_union_rejection() {
+    let source = "typedef double (*Row)[2]; struct R { Row rows; }; union M { double data[1][2]; }; int main(void) { double a[1][2] = {{0}}; struct R r = {a}; union M m = {{{7, 8}}}; return sizeof((0 ? r.rows : m.data)[0][0]); }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("double pointers are not supported"),
+        "{error}"
+    );
+}
+
+#[test]
+fn pointer_to_row_union_fields_conditional_double_row_with_ordinary_array_sizeof() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{1.0, 2.0}};
+            union U u = {a};
+            return sizeof((1 ? u.rows : a)[0][0]) == sizeof(double) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_conditional_double_row_with_indexed_union_element_sizeof() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{1.0, 2.0}};
+            union U u[1] = {{a}};
+            return sizeof((1 ? u[0].rows : a)[0][0]) == sizeof(double) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_union_backed_row_element_double_pointer_conversion_in_sizeof()
+{
+    let source = r#"
+        typedef double (*Row)[2];
+        union M { double data[1][2]; };
+        union U { Row rows; };
+        int main(void) {
+            union M m = {{{7.0, 8.0}}};
+            union U u = {m.data};
+            double *p = 0;
+            return sizeof(p = u.rows[0]);
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("double pointers are not supported"),
+        "{error}"
+    );
+}
+
+#[test]
+fn pointer_to_row_union_fields_conditional_double_row_with_variable_indexed_union_element_sizeof() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{1.0, 2.0}};
+            union U u[1] = {{a}};
+            int i = 0;
+            return sizeof((1 ? u[i].rows : a)[0][0]) == sizeof(double) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_union_array_arithmetic_with_row_difference_offset() {
+    let source = r#"
+        typedef double (*Row)[2];
+        struct R { Row rows; };
+        union M { double data[1][2]; };
+        int main(void) {
+            double a[1][2] = {{1.0, 2.0}};
+            struct R r = {a};
+            union M m = {{{3.0, 4.0}}};
+            return sizeof(m.data + (r.rows - r.rows)) == sizeof(double) ? 0 : 1;
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("double pointers are not supported"),
+        "{error}"
+    );
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_union_array_subtraction_with_row_difference_offset() {
+    let source = r#"
+        typedef double (*Row)[2];
+        struct R { Row rows; };
+        union M { double data[1][2]; };
+        int main(void) {
+            double a[1][2] = {{1.0, 2.0}};
+            struct R r = {a};
+            union M m = {{{3.0, 4.0}}};
+            return sizeof(m.data - (r.rows - r.rows)) == sizeof(double) ? 0 : 1;
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("double pointers are not supported"),
+        "{error}"
+    );
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_whole_row_assignment_in_sizeof() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { char a[1][3] = {{1, 0, 0}}; union U u[1] = {{a}}; return sizeof(u[0].rows[0] = 42); }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("two-dimensional"), "{error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_whole_row_assignment_through_pointer_in_sizeof() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { char a[1][3] = {{0}}; union U u = {a}; union U *p = &u; return sizeof(p->rows[0] = 42); }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("two-dimensional"), "{source}: {error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_address_of_row_element_preserves_row_type() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { union U u = {0}; return sizeof(u.rows = &u.rows[0]) != sizeof(Row); }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_whole_row_dereference_and_increment_in_sizeof() {
+    for expression in ["*u.rows = 42", "u.rows[0]++", "++u.rows[0]"] {
+        let source = format!(
+            "typedef char (*Row)[3]; union U {{ Row rows; }}; int main(void) {{ char a[1][3] = {{{{0}}}}; union U u = {{a}}; return sizeof({expression}); }}"
+        );
+        let error = interpret(&source).expect_err(&expression).to_string();
+        assert!(error.contains("two-dimensional"), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_pointer_slot_increment_preserves_row_type() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { char a[1][3] = {{0}}; union U u = {a}; return sizeof(u.rows++) == sizeof(Row) ? 0 : 1; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_embedded_pointer_slot_increment() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        struct S { union U v[1]; };
+        int main(void) {
+            char a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            struct S s = {{{a}}};
+            return sizeof(s.v[0].rows++) == sizeof(Row) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_const_container_address_of_row_preserves_pointee_mutability() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { char a[1][3] = {{0}}; const union U source = {a}; union U destination = {0}; return sizeof(destination.rows = &source.rows[0]) == sizeof(Row) ? 0 : 1; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_scalar_through_indexed_row_remains_valid() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { char a[1][3] = {{0}}; union U u = {a}; return sizeof(*u.rows[0] = 1) == sizeof(char) ? 0 : 1; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_address_of_row_element_assigns_row_pointer() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { char a[2][3] = {{1}, {2}}; union U u = {a}; u.rows = &u.rows[1]; return u.rows[0][0] != 2; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_dereferenced_address_of_row_element() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { union U u = {0}; return sizeof(*(&u.rows[0])) != 3; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_scalar_through_nested_row_dereference_remains_valid() {
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { union U u = {0}; return sizeof(**u.rows = 1) == sizeof(char) ? 0 : 1; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_typed_null_row_assignment() {
+    for expression in [
+        "((union U){a}).rows = (char *)0",
+        "sizeof(((union U){a}).rows = (char *)0)",
+    ] {
+        let source = format!(
+            "typedef char (*Row)[3]; union U {{ Row rows; }}; int main(void) {{ char a[2][3] = {{{{1, 0, 0}}, {{0, 0, 0}}}}; union U u = {{a}}; {expression}; return 0; }}"
+        );
+        let error = interpret(&source).expect_err(&expression).to_string();
+        assert!(
+            error.contains("incompatible") || error.contains("pointer"),
+            "{expression}: {error}"
+        );
+    }
+
+    let source = "typedef char (*Row)[3]; union U { Row rows; }; int main(void) { union U u = {0}; u.rows = 0; return 0; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_const_compound_literal_slot_assignment() {
+    let source = "typedef int (*Row)[2]; union U { Row rows; }; int main(void) { int a[2][2] = {{0}}; ((const union U){a}).rows = a + 1; return 0; }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("const"), "{source}: {error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_double_row_assignment_arithmetic() {
+    let source = "typedef double (*Row)[2]; union U { Row rows; }; int main(void) { double a[2][2] = {{1.0, 2.0}, {3.0, 4.0}}; union U dst = {a}; union U src = {a}; return sizeof(dst.rows = src.rows + 1) == 8 ? 0 : 1; }";
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_unevaluated_width_mismatch() {
+    let source = "typedef char (*Row)[2]; union U { Row rows; }; int main(void) { union U u = {0}; char b[1][3] = {{0}}; return sizeof(u.rows = b); }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("2 columns"), "{source}: {error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_recursive_by_value_storage() {
+    let source = "typedef int (*Row)[2]; struct Parent { union Inner { struct Parent p; } u; Row rows; }; int main(void) { return sizeof(struct Parent); }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("recursive aggregate storage is not supported"),
+        "{source}: {error}"
+    );
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_cross_recursive_by_value_storage() {
+    let source = "union Parent { struct Inner { union Parent p; } q; }; int main(void) { return sizeof(union Parent); }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("recursive aggregate storage is not supported"),
+        "{source}: {error}"
+    );
+}
+
+#[test]
+fn pointer_to_row_union_fields_unevaluated_indexed_assignment_checks_row_width() {
+    for expression in [
+        "u.rows = values",
+        "views[0].rows = values",
+        "pointer->rows = values",
+    ] {
+        let source = format!(
+            "typedef char (*Row)[2]; union U {{ Row rows; }}; int main(void) {{ union U u = {{0}}; union U views[1] = {{{{0}}}}; union U *pointer = &u; char values[1][3] = {{{{0}}}}; return sizeof({expression}); }}"
+        );
+        let error = interpret(&source).expect_err(&expression).to_string();
+        assert!(error.contains("2 columns"), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_unevaluated_compound_updates_allow_integer_offsets() {
+    let source = r#"
+        typedef char (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            char values[2][2] = {{0}};
+            union U u = {values};
+            union U *pointer = &u;
+            if (sizeof(u.rows += 1) != sizeof(Row)) return 1;
+            if (sizeof(pointer->rows -= 1) != sizeof(Row)) return 2;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_const_aggregate_read_preserves_pointee_mutability() {
+    let source = r#"
+        typedef char (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            char values[2][2] = {{0}};
+            const union U source = {values};
+            union U destination = {0};
+            return sizeof(destination.rows = source.rows) == sizeof(Row) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_indirect_slot_updates_reject_const_members() {
+    for expression in ["p->rows += 1", "p->rows++", "p->view.rows = next"] {
+        let source = format!(
+            "typedef char (*Row)[2]; union U {{ Row rows; }}; struct Outer {{ const union U view; }}; int main(void) {{ char a[2][2] = {{{{0}}}}; char next[2][2] = {{{{0}}}}; union U u = {{a}}; const union U *p = &u; struct Outer outer = {{.view = {{a}}}}; struct Outer *outer_pointer = &outer; {expression}; return 0; }}"
+        );
+        let source = if expression == "p->view.rows = next" {
+            source.replace("p->view.rows", "outer_pointer->view.rows")
+        } else {
+            source
+        };
+        let error = interpret(&source).expect_err(&expression).to_string();
+        assert!(error.contains("const"), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_indexed_row_sizeof_uses_row_width() {
+    let source = r#"
+        typedef char (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            union U views[1] = {{0}};
+            return sizeof(views[0].rows[0]) == 2 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_recursive_object_creation() {
+    let source = "typedef int (*Row)[2]; struct P { union I { struct P p; } i; Row rows; }; int main(void) { struct P x; return 0; }";
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("recursive aggregate storage is not supported"),
+        "{source}: {error}"
+    );
+}
+
+#[test]
+fn pointer_to_row_union_fields_allow_const_pointer_slot_for_indexed_updates() {
+    let source = r#"
+        typedef int (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            int a[2][2] = {{0}};
+            union U u = {a};
+            union U *const p = &u;
+            p[0].rows += 1;
+            p[0].rows -= 1;
+            p[0].rows++;
+            p[0].rows--;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_preserve_indexed_rhs_row_width() {
+    let source = r#"
+        typedef int (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            int a[2][2] = {{0}};
+            union U dst = {a};
+            union U src[1] = {{a}};
+            return sizeof(dst.rows = src[0].rows) == sizeof(Row) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_validate_row_pointer_initializers() {
+    let source = r#"
+        typedef int (*Row)[2];
+        union U { Row rows; };
+        int a[1][2] = {{0}};
+        union U u = {a};
+        int main(void) { return sizeof((union U){a}) == sizeof(union U) ? 0 : 1; }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_const_member_pointer_updates_remain_mutable() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        struct S { union U *p; };
+        int main(void) {
+            char a[2][3] = {{0}};
+            union U v[1] = {{a}};
+            const struct S s = {v};
+            s.p[0].rows += 1;
+            s.p[0].rows -= 1;
+            s.p[0].rows++;
+            s.p[0].rows--;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_const_reverse_index_does_not_constify_union() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[2][3] = {{0}};
+            union U v[1] = {{a}};
+            const int i = 0;
+            i[v].rows += 1;
+            i[v].rows -= 1;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_zero_index_supports_aggregate_subobjects() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        struct S { union U u; };
+        int main(void) {
+            char a[2][3] = {{0}};
+            struct S s = {{a}};
+            union U *const p = &s.u;
+            p[0].rows++;
+            p[0].rows--;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_embedded_array_routes_preserve_row_metadata() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        struct S { union U v[1]; };
+        int main(void) {
+            char a[1][3] = {{0}};
+            union U u = {a};
+            struct S s = {{{a}}};
+            return sizeof(u.rows = s.v[0].rows) != sizeof(Row)
+                || sizeof((union U){s.v[0].rows}) != sizeof(union U)
+                || sizeof(*(s.v[0].rows = u.rows)) != 3;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_reverse_const_source_does_not_constify_rhs() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{0}};
+            union U dst = {0};
+            const union U v[1] = {{a}};
+            const union U *p = v;
+            int i = 0;
+            return sizeof(dst.rows = i[p].rows) != sizeof(Row);
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_double_row_sizeof_assignment_is_valid() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{0}};
+            union U dst = {0};
+            union U src[1] = {{a}};
+            return sizeof(dst.rows = src[0].rows) != sizeof(Row);
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_chained_sizeof_assignment_preserves_row_type() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{0}};
+            union U dst = {0};
+            union U src[1] = {{a}};
+            return sizeof(dst.rows = (src[0].rows = a)) != sizeof(Row);
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_dereferenced_chain_preserves_row_width() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{0}};
+            union U dst = {0};
+            union U src[1] = {{a}};
+            return sizeof(*(dst.rows = (src[0].rows = a))) != 2 * sizeof(double);
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_multichain_sizeof_assignment_preserves_row_type() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{0}};
+            union U dst = {0};
+            union U mid = {0};
+            union U src[1] = {{a}};
+            return sizeof(dst.rows = (mid.rows = (src[0].rows = a))) != sizeof(Row);
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_indexed_assignment_results_preserve_row_type() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            union U views[1] = {{a}};
+            if (sizeof(*(views[0].rows = 0)) != 3) return 1;
+            if (sizeof(*(views[0].rows += 1)) != 3) return 2;
+            return (views[0].rows += 1)[0][0] == 4 ? 0 : 3;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_reverse_zero_index_matches_forward_index() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            union U u = {a};
+            union U *p = &u;
+            int i = 0;
+            if (0[p].rows[0][0] != 1) return 3;
+            p[i].rows++;
+            if (u.rows != a + 1) return 1;
+            i[p].rows--;
+            return u.rows == a ? 0 : 2;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_literal_reverse_row_preserves_double_boundary() {
+    let prefix = r#"
+        typedef double (*DRow)[2];
+        union M { double data[1][2]; } m = {{{0}}};
+        union V { DRow rows; } v = {m.data};
+        double *q = 0;
+    "#;
+    let outside = format!("{prefix} int main(void) {{ q = 0[v.rows]; return 0; }}");
+    let inside = format!(
+        "{prefix} int main(void) {{ return sizeof(q = 0[v.rows]) == sizeof(double) ? 0 : 1; }}"
+    );
+    let outside_error = interpret(&outside).expect_err(&outside).to_string();
+    let inside_result = interpret(&inside);
+    assert!(
+        inside_result.is_err(),
+        "sizeof accepted a conversion rejected outside sizeof: {inside_result:?}"
+    );
+    assert_eq!(inside_result.unwrap_err().to_string(), outside_error);
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_reverse_indexed_row_element() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            union U u = {a};
+            union U *p = &u;
+            const int i = 0;
+            if (i[p].rows[0][0] != 1) return 1;
+            return sizeof(i[p].rows[0][0]) == sizeof(char) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_indexed_decay_uses_stored_pointer_provenance() {
+    let source = r#"
+        typedef double (*Row)[2];
+        union U { Row rows; };
+        int main(void) {
+            double a[1][2] = {{1.0, 2.0}};
+            union U views[1] = {{a}};
+            double *p = 0;
+            return sizeof(p = views[0].rows[0]) == sizeof(double) ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_field_reverse_indexed_row_uses_row_width() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        struct Index { int value; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            union U u = {a};
+            struct Index index = {0};
+            return sizeof(index.value[u.rows]) == 3 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_indexes_named_scalar_field_reverse_row() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        struct Index { int value; };
+        int main(void) {
+            char a[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            union U u = {a};
+            struct Index index = {1};
+            if (sizeof(index.value[u.rows]) != 3) return 1;
+            if (sizeof(index.value[u.rows][0]) != sizeof(char)) return 2;
+            return index.value[u.rows][0] == 4 ? 0 : 3;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_reverse_scalar_compound_and_increment() {
+    for expression in [
+        "index.value[u.rows][0] += 1",
+        "index.value[u.rows][0]++",
+        "++index.value[u.rows][0]",
+    ] {
+        let source = format!(
+            r#"
+        typedef char (*Row)[3];
+        union U {{ Row rows; }};
+        struct Index {{ int value; }};
+        int main(void) {{
+            char a[2][3] = {{{{1, 2, 3}}, {{4, 5, 6}}}};
+            union U u = {{a}};
+            struct Index index = {{1}};
+            return sizeof({expression}) == sizeof(char) ? 0 : 1;
+        }}
+    "#
+        );
+        assert_eq!(interpret(&source), Ok(0), "{expression}: {source}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_scalar_pointer_casts_are_not_whole_row_writes() {
+    for source in [
+        r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            union U u = {a};
+            *(char *)u.rows = 9;
+            return a[0][0] == 9 ? 0 : 1;
+        }
+    "#
+        .to_string(),
+        r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            union U u = {a};
+            return sizeof(*(char *)u.rows = 9) == sizeof(char) ? 0 : 1;
+        }
+    "#
+        .to_string(),
+    ] {
+        assert_eq!(interpret(&source), Ok(0), "{source}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_const_row_reverse_scalar_writes() {
+    for expression in [
+        "index.value[u.rows][0] = 9",
+        "index.value[u.rows][0] += 1",
+        "index.value[u.rows][0]++",
+    ] {
+        for source in [
+            format!(
+                r#"
+            typedef const char (*ConstRow)[3];
+            union U {{ ConstRow rows; }};
+            struct Index {{ int value; }};
+            int main(void) {{
+                char a[2][3] = {{{{1, 2, 3}}, {{4, 5, 6}}}};
+                union U u = {{a}};
+                struct Index index = {{1}};
+                {expression};
+                return 0;
+            }}
+        "#
+            ),
+            format!(
+                r#"
+            typedef const char (*ConstRow)[3];
+            union U {{ ConstRow rows; }};
+            struct Index {{ int value; }};
+            int main(void) {{
+                char a[2][3] = {{{{1, 2, 3}}, {{4, 5, 6}}}};
+                union U u = {{a}};
+                struct Index index = {{1}};
+                return sizeof({expression});
+            }}
+        "#
+            ),
+        ] {
+            let error = interpret(&source).expect_err(&source).to_string();
+            assert!(error.contains("const"), "{expression}: {error}");
+        }
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_field_reverse_indexed_row_writes() {
+    for expression in [
+        "index.value[u.rows] = 42",
+        "index.value[u.rows] += 1",
+        "index.value[u.rows]++",
+        "++index.value[u.rows]",
+    ] {
+        let source = format!(
+            r#"
+        typedef char (*Row)[3];
+        union U {{ Row rows; }};
+        struct Index {{ int value; }};
+        int main(void) {{
+            char a[1][3] = {{{{1, 2, 3}}}};
+            union U u = {{a}};
+            struct Index index = {{0}};
+            return sizeof({expression});
+        }}
+    "#
+        );
+        let error = interpret(&source).expect_err(&expression).to_string();
+        assert!(error.contains("two-dimensional"), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_scalar_reverse_indexed_row_increment() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            union U u = {a};
+            int i = 0;
+            return sizeof(i[u.rows]++);
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("two-dimensional"), "{error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_conditional_read_allows_const_source() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            const union U u = {a};
+            union U v = {0};
+            v.rows = 1 ? u.rows : u.rows;
+            return v.rows[0][0] == 1 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_array_reverse_subscript_with_row_pointer() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char rows[1][3] = {{1, 2, 3}};
+            char a[3] = {1, 2, 3};
+            union U u = {rows};
+            return sizeof(a[u.rows]);
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(!error.is_empty(), "{error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_reverse_indexed_whole_row_compound_assignment() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            union U u = {a};
+            int i = 0;
+            return sizeof(i[u.rows] += 1);
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("two-dimensional"), "{error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_const_slot_assignment_in_conditional_generic_sizeof() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            const union U u = {a};
+            return sizeof(_Generic(0, int: 0, default: 1 ? (u.rows = 0) : u.rows));
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("const"), "{error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_incompatible_null_cast_initializer() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            union U u = {(char *)0};
+            return 0;
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(!error.is_empty(), "{error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_cast_preserves_const_slot_assignment_check() {
+    for expression in ["sizeof(u.rows = a)", "sizeof((void *)(u.rows = a))"] {
+        let source = format!(
+            "typedef char (*Row)[3]; union U {{ Row rows; }}; int main(void) {{ char a[1][3] = {{{{1, 2, 3}}}}; const union U u = {{a}}; return {expression}; }}"
+        );
+        let error = interpret(&source).expect_err(&expression).to_string();
+        assert!(error.contains("const"), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_sizeof_reverse_indexed_whole_row() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            union U u = {a};
+            int i = 0;
+            return sizeof(i[u.rows]) == 3 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0), "{source}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reject_reverse_indexed_whole_row_assignment_in_sizeof() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            union U u = {a};
+            int i = 0;
+            return sizeof(i[u.rows] = 42);
+        }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(error.contains("two-dimensional"), "{error}");
+}
+
+#[test]
+fn pointer_to_row_union_fields_reverse_embedded_array_preserves_const() {
+    for expression in ["p[0].data", "i[p].data"] {
+        let source = r#"
+            typedef char (*Row)[3];
+            struct S { char data[1][3]; };
+            int main(void) {
+                const struct S s = {{{0}}};
+                const struct S *p = &s;
+                int i = 0;
+                Row r = 0;
+                return sizeof(r = EXPR);
+            }
+        "#
+        .replace("EXPR", expression);
+        let error = interpret(&source).expect_err(&source).to_string();
+        assert!(error.contains("const"), "{expression}: {error}");
+    }
+}
+
+#[test]
+fn pointer_to_row_union_fields_compound_literal_assignment_supports_row_decay() {
+    let source = r#"
+        typedef char (*Row)[3];
+        union U { Row rows; };
+        int main(void) {
+            char a[1][3] = {{1, 2, 3}};
+            return (((union U){0}).rows = a)[0][0] == 1 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn aggregate_sizeof_nesting_root_accounting_is_consistent() {
+    for types in [128, 129] {
+        let mut chain = String::from("struct T0 { int value; };\n");
+        for depth in 1..types {
+            chain.push_str(&format!(
+                "struct T{depth} {{ struct T{} nested; }};\n",
+                depth - 1
+            ));
+        }
+        let last = types - 1;
+        let named = format!("{chain}int main(void) {{ return sizeof(struct T{last}); }}");
+        let object =
+            format!("{chain}int main(void) {{ struct T{last} object; return sizeof(object); }}");
+        for source in [named, object] {
+            assert_eq!(interpret(&source), Ok(8), "{source}");
+        }
+    }
+}
+
+#[test]
+fn pointer_to_row_nested_multi_field_unions_are_rejected() {
+    let source = r#"
+        typedef int (*Row)[2];
+        union View { Row rows; };
+        struct A { union View view; };
+        struct B { union View view; int tag; };
+        union Outer { struct A a; struct B b; };
+        int main(void) { return 0; }
+    "#;
+    let error = interpret(source).expect_err(source).to_string();
+    assert!(
+        error.contains("multi-field unions with row pointer fields are not supported"),
+        "{source}: {error}"
+    );
+
+    let incomplete = r#"
+        typedef int (*Row)[2];
+        struct Parent { union Inner { struct Parent p; int other; } *unused; Row rows; };
+        int main(void) { return 0; }
+    "#;
+    let error = interpret(incomplete).expect_err(incomplete).to_string();
+    assert!(
+        error.contains("undefined struct type 'Parent'"),
+        "{incomplete}: {error}"
+    );
 }
 
 #[test]

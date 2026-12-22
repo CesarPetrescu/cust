@@ -2,6 +2,34 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-22 — Recursive analysis stack bounding
+
+- Root cause: the doubly branching non-evaluating return-storage regression
+  exhausted the small Rust test-worker stack through large recursive analysis
+  frames, before the existing explicit depth guards could help.
+- Decision: box the large `DoubleStorageAnalysis` collections rather than
+  lowering `MAX_CALL_DEPTH` or weakening analysis coverage. GDB measured the
+  analysis value at 368 bytes before and 88 bytes after; focused linear
+  scaling and exact depth-limit tests pass.
+- Review/verification: independent Codex review returned `AI_REVIEW:CLEAR`;
+  formatting, strict Clippy, all local tests (2,699 interpreter tests), both
+  Docker services, runtime output `10`, and diff checks passed.
+
+## 2026-12-22 — Typedef-derived row-pointer union fields
+
+- Ideation: completed the roadmap's bounded union stage using the existing
+  pointer-slot/`Array2DRow` representation instead of a new shared-storage type.
+- Boundary: single-field unions of `int`/`double`/`char`/`_Bool` row aliases;
+  union writes intentionally alias the original 2D array. Row-pointer arrays,
+  explicit/recursive deeper derivatives, and whole-object byte access stay out.
+- Correctness: non-evaluating row-pointer assignment validation now returns
+  after its specialized `Array2DPointer` checks, preventing a false union-backed
+  `double *` rejection. Existing negative tests still prove actual union-backed
+  `double *` conversions are rejected.
+- Oracle/review: the registered fixture passes strict native C11 and Cust;
+  focused row-pointer and `c_compat` suites passed. Codex independently returned
+  `AI_REVIEW:CLEAR` after reviewing the final validator change and regressions.
+
 ## 2026-12-21 — Typedef-derived row-pointer struct fields
 
 - Ideation: compared union row-pointer fields, another bounded object-byte root,

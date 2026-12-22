@@ -2,6 +2,21 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-22 — Typedef-derived row-pointer union fields completed
+
+Single-field unions now support `Row` fields for all four existing scalar row
+element types, including shared-storage writes, direct/indexed/arrow/embedded
+routes, const and width checks, and non-evaluating assignment `sizeof`. The
+native fixture passes. The host-stack overflow in the recursive non-evaluating
+analysis regression is resolved by boxing large analysis collections while
+retaining the explicit call/aggregate depth limits; focused scaling and depth
+regressions pass, and the final canonical gate passes with 2,699 interpreter
+tests plus both Docker services. Actual union-backed `double *` conversions
+remain rejected. Next candidate: bounded arrays of row-pointer fields, with explicit
+acceptance tests for per-element width/owner/const metadata, bounds and
+lifetime diagnostics, slot assignment, and non-evaluating `sizeof`; keep
+explicit/recursive deeper derivatives excluded unless separately designed.
+
 ## 2026-12-21 — Typedef-derived row-pointer struct fields completed
 
 Direct `struct` fields can now use `typedef T (*Row)[C];` aliases through the

@@ -2,7 +2,25 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
+
+## 2026-12-22 — Typedef-derived row-pointer union fields
+
+Single-field unions now support typedef-derived `Row` fields for `int`,
+`double`, `char`, and `_Bool`, reusing pointer-slot/`Array2DRow` metadata and
+union shared storage. Focused tests cover direct, indexed, arrow, embedded
+array, copy, assignment, const, width/bounds/lifetime, recursive-storage
+rejection, and non-evaluating `sizeof`. The registered warning-free native C11
+fixture passes. The recursive non-evaluating analysis regression initially
+aborted with a host stack overflow; boxing the large `DoubleStorageAnalysis`
+collections reduced the analysis value from 368 to 88 bytes without weakening
+the existing depth limits. Focused linear-scaling and depth-limit tests pass.
+Independent review returned `AI_REVIEW:CLEAR`; actual union-backed `double *`
+conversions remain rejected. Row-pointer arrays, explicit/recursive deeper
+derivatives, and whole-object byte access remain excluded. The final canonical
+gate passed formatting,
+warning-denied Clippy, all Cargo tests (2,699 interpreter tests), both Docker
+services, runtime output `10`, and `git diff --check`.
 
 ## 2026-12-21 — Typedef-derived row-pointer struct fields
 

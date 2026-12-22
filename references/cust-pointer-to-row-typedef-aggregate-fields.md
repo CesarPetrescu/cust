@@ -1,6 +1,7 @@
 # Typedef-derived pointer-to-row aggregate fields
 
-Status: implemented and verified on 2026-12-21 for direct struct fields.
+Status: implemented and verified on 2026-12-21 for direct struct fields and on
+2026-12-22 for single-field unions.
 
 ## Before-state
 
@@ -24,9 +25,9 @@ or pointer enum variant.
 The alias's pointee constness comes from its `Array2DPointer` metadata. The
 existing declaration const path preserves pointer-slot constness, including
 `typedef int (* const Row)[2]` and `const Row` fields. Explicit `Row *` fields
-remain pointer-to-pointer errors. Union fields remain rejected in this slice;
-row-pointer array suffixes now receive the targeted pointer-array-field
-diagnostic instead of falling through to a missing-semicolon error.
+remain pointer-to-pointer errors. Single-field unions reuse the same metadata
+with union shared-storage semantics; row-pointer array suffixes receive the
+targeted pointer-array-field diagnostic instead of a missing-semicolon error.
 
 ## Supported and excluded shapes
 
@@ -35,16 +36,34 @@ copies/calls, slot assignment, row arithmetic through the existing field routes,
 const slot/pointee separation, width/bounds/lifetime checks, and non-evaluating
 `sizeof`. The native fixture covers `int`, `double`, `char`, and `_Bool` aliases.
 
-Excluded: unions, arrays of row pointers, explicit deeper derivatives, recursive
-derivatives, and whole-object byte access through row-pointer fields.
+Excluded: arrays of row pointers, explicit deeper derivatives, recursive
+derivatives, multi-field union layout transformation, and whole-object byte
+access through row-pointer fields.
+
+## Union fields
+
+`union View { Row rows; };` supports the same scalar row element types as struct
+fields. The pointer slot refers to interpreter-owned 2D array storage, so writes
+through the union field intentionally update the original array. Direct,
+indexed, arrow, embedded-array, copy, slot-assignment, const, bounds/lifetime,
+and non-evaluating `sizeof` routes have focused coverage. Non-evaluating
+assignment validation returns after specialized `Array2DPointer` checks; it must
+not fall through to scalar `double *` rejection. Actual union-backed `double *`
+conversions remain rejected.
+
+## Host stack regression
+
+The doubly branching non-evaluating return-storage analysis initially overflowed
+the host test-worker stack. Large `DoubleStorageAnalysis` collections are now
+boxed, reducing the analysis value from 368 to 88 bytes while preserving the
+explicit call and aggregate-inspection depth limits. Focused linear-scaling and
+depth-limit regressions pass; independent review returned `AI_REVIEW:CLEAR`.
 
 ## Tests and verification
 
-Five focused interpreter tests cover direct access, copies/calls/embedded
-access, const aliases, safety/non-evaluation, and the registered native fixture.
-`tests/fixtures/compat/valid/pointer_to_row_typedef_aggregate_fields.c` passes
-`cc -std=c11 -Wall -Wextra -Werror` and exits 0, matching Cust. The focused
-`pointer_to_row` suite passed 38 tests and `c_compat` passed. The canonical gate
-passed `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test` (2,623
-interpreter tests plus the other suites), `docker compose run --rm test`, and
-`docker compose run --rm cust` (runtime output `10`).
+Focused interpreter tests cover the row-pointer union routes and the recursive
+analysis stack regression, and the registered native fixture passes strict C11
+compilation. The final canonical gate passed `cargo fmt --check`,
+`cargo clippy -- -D warnings`, all Cargo tests (2,699 interpreter tests plus the
+other suites), `docker compose run --rm test`, `docker compose run --rm cust`
+(runtime output `10`), and `git diff --check`.

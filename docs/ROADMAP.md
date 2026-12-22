@@ -39,6 +39,20 @@ explicit deeper derivatives, recursive derivatives, and whole-object byte access
 through row-pointer fields remain excluded. See
 `references/cust-pointer-to-row-typedef-aggregate-fields.md`.
 
+## Completed semantic slice: typedef-derived row-pointer union fields
+
+Single-field unions such as `union View { Row rows; };` now preserve the same
+typedef-derived `Array2DPointer` metadata as struct fields while retaining the
+union's shared-storage behavior. All four existing scalar row element types
+(`int`, `double`, `char`, and `_Bool`) support initialization, direct, indexed,
+arrow, embedded-array, copy, slot-assignment, const, bounds/lifetime, and
+non-evaluating `sizeof` routes. A warning-free native C11 fixture matches Cust.
+Actual union-backed `double *` conversions remain rejected; recognizing a
+metadata-proven row pointer must not bypass that safety boundary. Row-pointer
+arrays, explicit and recursive deeper derivatives, multi-field layout
+transformation, and whole-object byte access through row-pointer fields remain
+excluded. See `references/cust-pointer-to-row-typedef-aggregate-fields.md`.
+
 ## Completed semantic slice: 2D `char`/`_Bool` row-pointer aggregate fields
 
 Direct struct fields `char (*rows)[C]` and `_Bool (*rows)[C]` now reuse the
