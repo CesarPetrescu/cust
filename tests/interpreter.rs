@@ -12958,6 +12958,314 @@ fn direct_double_arrays_support_fixed_initialization_and_indexed_reads() {
 }
 
 #[test]
+fn fixed_two_dimensional_scalar_array_compound_literals_support_indexing_and_addresses() {
+    let program = r#"
+int main(void) {
+    int *element = &((int[2][2]){{1, 2}, {3, 4}})[1][0];
+    *element = 7;
+    int (*row)[2] = (int[2][2]){{1, 2}, {3, 4}};
+    row[1][1] = 8;
+    return *element == 7 && row[1][1] == 8 ? 0 : 1;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_sizeof_is_non_evaluating() {
+    let program = r#"
+int calls = 0;
+int main(void) {
+    int size = sizeof((int[2][3]){{calls++, 2, 3}, {4, 5, 6}});
+    return size == 6 * sizeof(int) && calls == 0 ? 0 : 1;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_row_sizeof() {
+    let program = r#"
+int main(void) {
+    int row_size = sizeof(((int[1][2]){{3, 4}})[0]);
+    return row_size == 2 * sizeof(int) ? 0 : 1;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_element_sizeof() {
+    let program = r#"
+int main(void) {
+    int element_size = sizeof(((int[1][2]){{3, 4}})[0][0]);
+    return element_size == sizeof(int) ? 0 : 1;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_sizeof_static_assert() {
+    let program = r#"
+_Static_assert(sizeof((int[1][2]){{1, 2}}) == 2 * sizeof(int), "size");
+int main(void) { return 0; }
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_integer_constant_sizeof() {
+    let program = r#"
+enum {
+    ROW_SIZE = sizeof(((int[1][2]){{3, 4}})[0]),
+    ELEMENT_SIZE = sizeof(((int[1][2]){{3, 4}})[0][0])
+};
+int main(void) {
+    int row[ROW_SIZE];
+    return ROW_SIZE == 2 * sizeof(int)
+        && ELEMENT_SIZE == sizeof(int)
+        && sizeof(row) == ROW_SIZE * sizeof(int)
+        ? 0
+        : 1;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_comma_sizeof_decays_to_pointer() {
+    let program = r#"
+_Static_assert(sizeof((0, (int[2][3]){{1}})) == sizeof(int *), "comma");
+int main(void) {
+    int n = 0;
+    int size = sizeof((n, (int[2][3]){{1}}));
+    return size == sizeof(int *) ? 0 : 1;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_row_pointer_to_bool_sizeof() {
+    let program = r#"
+_Static_assert(
+    sizeof((_Bool[1][1]){{(int[1][1]){{1}}}}) == sizeof(_Bool),
+    "row pointer converts to bool"
+);
+int main(void) { return 0; }
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_initializer_depth_is_bounded() {
+    let mut value = "0".to_string();
+    for _ in 0..256 {
+        value = format!("{value} + 0");
+    }
+    let program =
+        "int main(void) { return sizeof((int[1][1]){{VALUE}}); }".replace("VALUE", &value);
+
+    assert_eq!(
+        interpret(&program).unwrap_err().to_string(),
+        "sizeof expression nesting limit of 128 exceeded"
+    );
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_selection_statement_lifetime() {
+    for (program, expected) in [
+        (
+            r#"
+int main(void) {
+    int (*pointer)[2] = 0;
+    if ((pointer = (int[1][2]){{1, 2}}) != 0) {
+    }
+    return pointer[0][1] == 2 ? 0 : 1;
+}
+"#,
+            0,
+        ),
+        (
+            r#"
+int main(void) {
+    int (*pointer)[2] = 0;
+    switch ((pointer = (int[1][2]){{3, 4}}) != 0) {
+    case 1:
+        break;
+    }
+    return pointer[0][0] == 3 ? 0 : 1;
+}
+"#,
+            0,
+        ),
+    ] {
+        assert_eq!(interpret(program), Ok(expected), "{program}");
+    }
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_iteration_statement_lifetime() {
+    for program in [
+        r#"
+int main(void) {
+    int (*pointer)[2] = 0;
+    int i = 0;
+    while (i++ == 0 && (pointer = (int[1][2]){{1, 2}}) != 0) {
+    }
+    return pointer[0][0];
+}
+"#,
+        r#"
+int main(void) {
+    int (*pointer)[2] = 0;
+    do {
+        pointer = (int[1][2]){{1, 2}};
+    } while (pointer != 0);
+    return pointer[0][0];
+}
+"#,
+        r#"
+int main(void) {
+    int (*pointer)[2] = 0;
+    int i = 0;
+    for (pointer = (int[1][2]){{1, 2}}; i < 1; i++) {
+    }
+    return pointer[0][0];
+}
+"#,
+    ] {
+        let error = interpret(program).expect_err(program).to_string();
+        assert!(
+            error.contains("out-of-scope"),
+            "expected expired compound-literal pointer, got: {error}"
+        );
+    }
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literal_reevaluation_preserves_identity() {
+    let program = r#"
+int main(void) {
+    int (*previous)[2] = 0;
+    int (*current)[2] = 0;
+    int i = 0;
+    while (i < 2 && ((current = (int[1][2]){{3, 4}}), 1)) {
+        if (i == 0) {
+            previous = current;
+        } else {
+            if (previous != current) return 1;
+            current[0][0] = 9;
+            if (previous[0][0] != 9) return 2;
+        }
+        i++;
+    }
+    return 0;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literals_reject_invalid_initializers() {
+    for (program, expected) in [
+        (
+            "int main(void) { return ((int[1][2]){1, 2})[0][0]; }",
+            "expected nested row initializer",
+        ),
+        (
+            "int main(void) { return ((int[1][2]){{1, 2, 3}})[0][0]; }",
+            "too many initializers",
+        ),
+        (
+            "int main(void) { return ((int[1][2]){{1}, {2}})[0][0]; }",
+            "too many row initializers",
+        ),
+    ] {
+        let error = interpret(program).expect_err(program).to_string();
+        assert!(
+            error.contains(expected),
+            "expected {expected:?} for {program}, got {error:?}"
+        );
+    }
+}
+
+#[test]
+fn fixed_two_dimensional_scalar_array_compound_literals_support_typedef_suffix() {
+    let program = "typedef int Scores[2]; int main(void) { return (Scores[3]){{1, 2}, {3, 4}, {5, 6}}[2][1] == 6 ? 0 : 1; }";
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_scalar_array_compound_literals_reject_const_discard() {
+    let program = "int main(void) { int *pointer = (const int[1][2]){{1, 2}}; return 0; }";
+    assert_eq!(
+        interpret(program).unwrap_err().to_string(),
+        "cannot discard const qualifier from pointer target"
+    );
+}
+
+#[test]
+fn fixed_two_dimensional_array_compound_literals_preserve_row_pointer_constness() {
+    let valid = r#"
+int main(void) {
+    const int (*row)[2] = (const int[1][2]){{1, 2}};
+    return row[0][1] == 2 ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    let invalid = r#"
+int main(void) {
+    int (*row)[2] = (const int[1][2]){{1, 2}};
+    return 0;
+}
+"#;
+    assert_eq!(
+        interpret(invalid).unwrap_err().to_string(),
+        "cannot discard const qualifier from pointer target"
+    );
+}
+
+#[test]
+fn fixed_two_dimensional_scalar_array_compound_literals_reject_expired_storage() {
+    let program = r#"
+int (*escape(void))[2] {
+    return (int[1][2]){{3, 4}};
+}
+int main(void) {
+    int (*row)[2] = escape();
+    return row[0][0];
+}
+"#;
+    let error = interpret(program).unwrap_err().to_string();
+    assert!(
+        error.starts_with("pointer to out-of-scope variable '__cust_compound_array#"),
+        "unexpected diagnostic: {error}"
+    );
+}
+
+#[test]
+fn fixed_two_dimensional_scalar_array_compound_literals_check_row_bounds() {
+    let program = "int main(void) { return ((int[1][2]){{3, 4}})[1][0]; }";
+    let error = interpret(program).unwrap_err().to_string();
+    assert!(
+        error.contains("two-dimensional array row pointer index 1 out of bounds for length 1"),
+        "unexpected diagnostic: {error}"
+    );
+}
+
+#[test]
 fn direct_fixed_two_dimensional_double_arrays_match_compiler_oracle_fixture() {
     let program =
         include_str!("fixtures/compat/valid/direct_fixed_two_dimensional_double_arrays.c",);
@@ -20173,7 +20481,7 @@ fn rejects_multidimensional_array_cast_type_names_with_context() {
     let cases = [
         (
             "int main(void) { return (int[2][3]){1}; }\n",
-            "multidimensional array casts are not supported at line 1, column 32",
+            "expected nested row initializer for array 'two-dimensional array compound literal' at line 1, column 37",
         ),
         (
             "struct Point { int x; };\nint main(void) { return (struct Point[2][3]){{{1}}}[0][0].x; }\n",
@@ -20182,10 +20490,6 @@ fn rejects_multidimensional_array_cast_type_names_with_context() {
         (
             "int main(void) { return (struct { int x; }[2][3]){{{1}}}[0][0].x; }\n",
             "multidimensional array casts are not supported at line 1, column 46",
-        ),
-        (
-            "typedef int Scores[2];\nint main(void) { return (Scores[3]){{1, 2}}[0][0]; }\n",
-            "multidimensional array casts are not supported at line 2, column 32",
         ),
     ];
 

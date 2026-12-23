@@ -4,7 +4,18 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
-- None. Final verification for the fixed 2D scalar element address slice passed all local and Docker checks; no active blocker remains.
+- None. The continuation's compound-literal control-scope conflict is resolved;
+  the complete Cargo and Docker gate passes.
+
+### 2026-12-23 — Compound-literal control scope resolved
+
+The preserved per-condition temporary scopes incorrectly expired literals before
+loop bodies and after selection expressions. C11 N1570 associates block-scope
+compound literals with the enclosing block and gives iteration statements one
+block scope. Selection evaluation now stays in the current scope; complete
+`while`/`do` statements and the existing `for` scope cover all iterations. The
+incorrect lifetime expectation was replaced with selection/iteration regressions,
+and same-scope reevaluation identity passes again. No active blocker remains.
 
 ### 2026-12-23 — Struct-array continuation review resolved
 

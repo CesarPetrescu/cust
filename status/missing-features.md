@@ -2,6 +2,19 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-23 — Fixed 2D scalar-array compound literals completed
+
+Added fixed 2D compound literals for `int`, `char`, and `_Bool`, including
+direct and typedef-backed shapes, nested initializer validation, row/element
+access and addresses, const and bounds/lifetime checks, non-evaluating
+`sizeof`, and integer-constant folding. Same-scope reevaluation reuses hidden
+storage identity. C11 control-scope behavior is covered: selection expressions
+use the enclosing block, while complete iteration statements own one scope
+across iterations. General multidimensional casts, inferred outer dimensions,
+struct/union array literals, and `double` compound literals remain excluded.
+Focused interpreter tests and the registered native C11 fixture pass, along
+with the complete Cargo and Docker gate.
+
 ## 2026-12-23 — Fixed 2D scalar element addresses completed
 
 Fixed 2D scalar element address-of now supports `int`, `double`, `char`, and

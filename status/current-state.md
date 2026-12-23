@@ -4,6 +4,21 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-23
 
+## 2026-12-23 — Fixed 2D scalar-array compound literals
+
+Added fixed two-dimensional compound literals for `int`, `char`, and `_Bool`,
+including direct type names and fixed array typedef routes. The implementation
+uses interpreter-owned row-major hidden storage and existing row-pointer
+metadata for element/row access, addresses, const propagation, bounds and
+lifetime checks, non-evaluating `sizeof`, and integer-constant expressions.
+Reevaluation preserves allocation identity within the applicable scope.
+Selection expressions retain enclosing-block lifetime; `while`, `do`, and `for`
+use one scope for the complete iteration statement, fixing the continuation's
+per-condition expiry conflict. Added focused valid/invalid regressions and a
+registered native C11 fixture. Focused 2D tests (30), `c_compat`, formatting,
+strict Clippy, all Cargo tests (2,779 interpreter tests), both Docker services,
+and Docker runtime output `10` pass.
+
 ## 2026-12-23 — Fixed 2D scalar element addresses
 
 Added address-of support for individual elements in fixed two-dimensional `int`, `double`, `char`, and `_Bool` objects, including direct 2D fields and direct, embedded-element, and pointer-field row views. The parser lowers selected addresses to the existing checked row base plus column addition, with no new pointer storage or host-address path. Focused TDD regressions cover writes, all scalar types, one-time evaluation, non-evaluating `sizeof`, const, row/column bounds, expired owners, reversed row subscripts, and invalid-rank rejection; the registered native C11 fixture matches Cust and the compiler. Existing union-backed fixed 2D scalar fields remain supported. Final verification passed `cargo fmt --check`, strict Clippy, the complete Cargo test suite, both Docker services, and the Docker runtime output `10`; the one-shot pre-commit static/diff review found no blocking issue.

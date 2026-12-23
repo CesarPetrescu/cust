@@ -691,6 +691,14 @@ enum Expr {
         init: Vec<ArrayInitializer>,
         read_only: bool,
     },
+    Array2DLiteral {
+        elem_type: CType,
+        rows: usize,
+        columns: usize,
+        init: Array2DInitializer,
+        literal_id: usize,
+        read_only: bool,
+    },
     AggregateArrayLiteral {
         type_name: String,
         len: Option<usize>,
@@ -15653,6 +15661,75 @@ impl Parser {
         result
     }
 
+    fn array2d_literal_integer_constant_subscript_size(
+        &self,
+        expr: &Expr,
+        local_constants: &HashMap<String, i64>,
+    ) -> CustResult<Option<i64>> {
+        let Expr::Deref(pointer) = expr else {
+            return Ok(None);
+        };
+        let Expr::Binary(base, BinaryOp::Subscript, outer_index) = pointer.as_ref() else {
+            return Ok(None);
+        };
+        let (literal, rows, columns, row, column, element_size, is_element) = match base.as_ref() {
+            Expr::Array2DLiteral {
+                elem_type,
+                rows,
+                columns,
+                ..
+            } => (
+                base,
+                *rows,
+                *columns,
+                outer_index,
+                None,
+                elem_type.size(),
+                false,
+            ),
+            Expr::Deref(row_pointer) => {
+                let Expr::Binary(literal, BinaryOp::Subscript, row) = row_pointer.as_ref() else {
+                    return Ok(None);
+                };
+                let Expr::Array2DLiteral {
+                    elem_type,
+                    rows,
+                    columns,
+                    ..
+                } = literal.as_ref()
+                else {
+                    return Ok(None);
+                };
+                (
+                    literal,
+                    *rows,
+                    *columns,
+                    row,
+                    Some(outer_index),
+                    elem_type.size(),
+                    true,
+                )
+            }
+            _ => return Ok(None),
+        };
+        let row_index = self.eval_integer_constant_expr_ast(row, local_constants)?;
+        if row_index < 0 || row_index >= rows as i64 {
+            return Err(CustError::new("array index out of bounds"));
+        }
+        let _ = literal;
+        if is_element {
+            let column = column.expect("element subscript has a column index");
+            let column_index = self.eval_integer_constant_expr_ast(column, local_constants)?;
+            if column_index < 0 || column_index >= columns as i64 {
+                return Err(CustError::new("array index out of bounds"));
+            }
+            return Ok(Some(element_size));
+        }
+        checked_array_size(element_size, columns)
+            .map(Some)
+            .map_err(|_| CustError::new("two-dimensional array row size overflow"))
+    }
+
     fn sizeof_integer_constant_expr_at_depth(
         &self,
         expr: &Expr,
@@ -15665,6 +15742,11 @@ impl Parser {
                 DeclType::Scalar(ty) => Ok(ty.size()),
                 _ => Ok(POINTER_SIZE),
             };
+        }
+        if let Some(size) =
+            self.array2d_literal_integer_constant_subscript_size(expr, local_constants)?
+        {
+            return Ok(size);
         }
         match expr {
             Expr::GenericSelection { .. } => self.sizeof_integer_constant_expr(
@@ -15804,7 +15886,12 @@ impl Parser {
             }
             Expr::Comma(left, right) => {
                 self.sizeof_integer_constant_expr(left, local_constants)?;
-                self.sizeof_integer_constant_expr(right, local_constants)
+                let size = self.sizeof_integer_constant_expr(right, local_constants)?;
+                if matches!(right.as_ref(), Expr::Array2DLiteral { .. }) {
+                    Ok(POINTER_SIZE)
+                } else {
+                    Ok(size)
+                }
             }
             Expr::Conditional {
                 cond,
@@ -15858,6 +15945,19 @@ impl Parser {
                 self.validate_integer_constant_array_initializers(init, local_constants)?;
                 let len = len.unwrap_or_else(|| Self::infer_array_initializer_len(init));
                 checked_array_size(elem_type.size(), len)
+            }
+            Expr::Array2DLiteral {
+                elem_type,
+                rows,
+                columns,
+                init,
+                ..
+            } => {
+                for row in init {
+                    self.validate_integer_constant_array_initializers(row, local_constants)?;
+                }
+                let row_size = checked_array_size(elem_type.size(), *columns)?;
+                checked_array_size(row_size, *rows)
             }
             Expr::AggregateLiteral {
                 type_name, init, ..
@@ -17122,6 +17222,18 @@ impl Parser {
             } => {
                 return Ok(DeclType::Pointer {
                     pointee: PointeeType::Scalar(*elem_type),
+                    points_to_const: *read_only,
+                });
+            }
+            Expr::Array2DLiteral {
+                elem_type,
+                columns,
+                read_only,
+                ..
+            } => {
+                return Ok(DeclType::Array2DPointer {
+                    elem_type: *elem_type,
+                    columns: *columns,
                     points_to_const: *read_only,
                 });
             }
@@ -19325,6 +19437,12 @@ impl Parser {
         }
     }
 
+    fn allocate_compound_literal_id(&mut self) -> usize {
+        let id = self.next_scalar_compound_literal_id;
+        self.next_scalar_compound_literal_id += 1;
+        id
+    }
+
     fn parse_cast(&mut self) -> CustResult<Expr> {
         self.expect(Token::LParen)?;
         self.reject_leading_restrict_qualifier()?;
@@ -19564,7 +19682,15 @@ impl Parser {
                 ));
             }
             DeclType::Array(pointee, len) => {
-                self.reject_multidimensional_array_cast_suffix()?;
+                let columns = if self.check(&Token::LBracket) {
+                    self.advance();
+                    let columns = self.expect_array_len()?;
+                    self.expect_closing_bracket_after("second array cast dimension")?;
+                    self.reject_multidimensional_array_cast_suffix()?;
+                    Some(columns)
+                } else {
+                    None
+                };
                 self.reject_pointer_to_array_cast_suffix()?;
                 self.reject_function_type_suffix("function casts")?;
                 self.expect_closing_paren_after("cast type")?;
@@ -19574,28 +19700,77 @@ impl Parser {
                         &type_token,
                     ));
                 }
-                return match pointee {
-                    PointeeType::Void => unreachable!("void arrays are rejected while parsing"),
-                    PointeeType::Scalar(elem_type) => Ok(Expr::ArrayLiteral {
+                return match (pointee, columns) {
+                    (PointeeType::Void, _) => {
+                        unreachable!("void arrays are rejected while parsing")
+                    }
+                    (PointeeType::Scalar(elem_type), Some(columns)) => {
+                        if elem_type == CType::Double {
+                            return Err(Self::error_at(
+                                "multidimensional array casts are not supported".to_string(),
+                                &type_token,
+                            ));
+                        }
+                        Ok(Expr::Array2DLiteral {
+                            literal_id: self.allocate_compound_literal_id(),
+                            elem_type,
+                            rows: columns,
+                            columns: len,
+                            init: self.parse_two_dimensional_array_initializer(
+                                "two-dimensional array compound literal",
+                                columns,
+                                len,
+                            )?,
+                            read_only: compound_literal_read_only,
+                        })
+                    }
+                    (PointeeType::Scalar(elem_type), None) => Ok(Expr::ArrayLiteral {
                         elem_type,
                         len: Some(len),
                         init: self.parse_array_compound_initializer(Some(len), elem_type)?,
                         read_only: compound_literal_read_only,
                     }),
-                    PointeeType::Struct(type_name) => Ok(Expr::AggregateArrayLiteral {
+                    (PointeeType::Struct(type_name), None) => Ok(Expr::AggregateArrayLiteral {
                         init: self
                             .parse_aggregate_array_compound_initializer(&type_name, Some(len))?,
                         len: Some(len),
                         type_name,
                         read_only: compound_literal_read_only,
                     }),
+                    (PointeeType::Struct(_), Some(_)) => Err(Self::error_at(
+                        "multidimensional array casts are not supported".to_string(),
+                        &type_token,
+                    )),
                 };
             }
-            DeclType::Array2D(_, _, _) => {
-                return Err(Self::error_at(
-                    "multidimensional array casts are not supported".to_string(),
-                    &type_token,
-                ));
+            DeclType::Array2D(elem_type, rows, columns) => {
+                if elem_type == CType::Double {
+                    return Err(Self::error_at(
+                        "multidimensional array casts are not supported".to_string(),
+                        &type_token,
+                    ));
+                }
+                self.reject_pointer_to_array_cast_suffix()?;
+                self.reject_function_type_suffix("function casts")?;
+                self.expect_closing_paren_after("cast type")?;
+                if !self.check(&Token::LBrace) {
+                    return Err(Self::error_at(
+                        "pointer casts are not supported".to_string(),
+                        &type_token,
+                    ));
+                }
+                return Ok(Expr::Array2DLiteral {
+                    literal_id: self.allocate_compound_literal_id(),
+                    elem_type,
+                    rows,
+                    columns,
+                    init: self.parse_two_dimensional_array_initializer(
+                        "two-dimensional array compound literal",
+                        rows,
+                        columns,
+                    )?,
+                    read_only: compound_literal_read_only,
+                });
             }
             DeclType::Array2DPointer { .. } => {
                 return Err(Self::error_at(
@@ -19611,10 +19786,46 @@ impl Parser {
                 Some(self.expect_array_len()?)
             };
             self.expect_closing_bracket_after("array compound literal type")?;
-            self.reject_multidimensional_array_cast_suffix()?;
+            let columns = if self.check(&Token::LBracket) {
+                if len.is_none() {
+                    return Err(Self::error_at(
+                        "inferred two-dimensional array compound literals are not supported"
+                            .to_string(),
+                        self.peek_located(),
+                    ));
+                }
+                self.advance();
+                let columns = self.expect_array_len()?;
+                self.expect_closing_bracket_after("second array compound literal dimension")?;
+                self.reject_multidimensional_array_cast_suffix()?;
+                Some(columns)
+            } else {
+                None
+            };
             self.reject_pointer_to_array_cast_suffix()?;
             self.reject_function_type_suffix("function casts")?;
             self.expect_closing_paren_after("cast type")?;
+            if let Some(columns) = columns {
+                if ty == CType::Double {
+                    return Err(Self::error_at(
+                        "multidimensional array casts are not supported".to_string(),
+                        &type_token,
+                    ));
+                }
+                let rows = len.expect("fixed row count was checked above");
+                return Ok(Expr::Array2DLiteral {
+                    literal_id: self.allocate_compound_literal_id(),
+                    elem_type: ty,
+                    rows,
+                    columns,
+                    init: self.parse_two_dimensional_array_initializer(
+                        "two-dimensional array compound literal",
+                        rows,
+                        columns,
+                    )?,
+                    read_only: compound_literal_read_only,
+                });
+            }
             return Ok(Expr::ArrayLiteral {
                 elem_type: ty,
                 len,
@@ -22980,6 +23191,7 @@ impl Interpreter {
             | Expr::AddressOfAggregateLiteral { .. }
             | Expr::AddressOfAggregateField { .. }
             | Expr::ArrayLiteral { .. }
+            | Expr::Array2DLiteral { .. }
             | Expr::AggregateArrayLiteral { .. }
             | Expr::PointerCast { .. }
             | Expr::StringGet { .. }
@@ -31481,6 +31693,18 @@ impl Interpreter {
                     *op,
                 )?;
                 return Ok(DeclType::Scalar(*ty));
+            }
+            Expr::Array2DLiteral {
+                elem_type,
+                columns,
+                read_only,
+                ..
+            } => {
+                return Ok(DeclType::Array2DPointer {
+                    elem_type: *elem_type,
+                    columns: *columns,
+                    points_to_const: *read_only,
+                });
             }
             Expr::AggregateLiteral {
                 type_name, init, ..
@@ -40785,6 +41009,11 @@ impl Interpreter {
             Expr::ArrayLiteral { init, .. } => {
                 self.validate_string_span_array_initializers(init)?;
             }
+            Expr::Array2DLiteral { init, .. } => {
+                for row in init {
+                    self.validate_string_span_array_initializers(row)?;
+                }
+            }
             Expr::AggregateArrayLiteral { init, .. } => {
                 self.validate_string_span_struct_array_initializers(init)?;
             }
@@ -44043,6 +44272,16 @@ impl Interpreter {
         }
     }
 
+    fn with_temporary_scope<T>(
+        &mut self,
+        evaluate: impl FnOnce(&mut Self) -> CustResult<T>,
+    ) -> CustResult<T> {
+        self.push_scope();
+        let result = evaluate(self);
+        self.pop_scope();
+        result
+    }
+
     fn push_scope(&mut self) {
         self.push_scope_with_values(HashMap::new());
     }
@@ -44896,6 +45135,7 @@ impl Interpreter {
             return Some(elem_type);
         }
         match expr {
+            Expr::Array2DLiteral { elem_type, .. } => Some(*elem_type),
             Expr::Var(name) => {
                 if self.enum_constant_shadows_variable(name) {
                     None
@@ -48459,6 +48699,7 @@ impl Interpreter {
                 _ => false,
             },
             Expr::ArrayLiteral { read_only, .. }
+            | Expr::Array2DLiteral { read_only, .. }
             | Expr::AggregateArrayLiteral { read_only, .. } => *read_only,
             Expr::Comma(_, right) => self.pointer_expr_points_to_const(right),
             Expr::PointerCast {
@@ -50305,6 +50546,44 @@ impl Interpreter {
         Ok(PointerValue::ArrayBase {
             array,
             source_name: None,
+            owner,
+        })
+    }
+
+    fn make_two_dimensional_array_compound_literal(
+        &mut self,
+        literal_id: usize,
+        rows: usize,
+        columns: usize,
+        elem_type: CType,
+        init: &Array2DInitializer,
+        read_only: bool,
+    ) -> CustResult<PointerValue> {
+        let scope_id = self
+            .scopes
+            .last()
+            .expect("compound literal evaluation requires a current scope")
+            .id;
+        let name = format!("__cust_compound_array#2d{literal_id}");
+        let existing = self.current_scope_mut().get(&name).cloned();
+        let Value::Array(array) =
+            self.make_two_dimensional_array_value(rows, columns, elem_type, init, read_only)?
+        else {
+            unreachable!("make_two_dimensional_array_value always returns Value::Array")
+        };
+        let array = if let Some(Value::Array(existing)) = existing {
+            *existing.borrow_mut() = array.borrow().clone();
+            existing
+        } else {
+            self.current_scope_mut()
+                .insert(name.clone(), Value::Array(array.clone()));
+            array
+        };
+        let owner = Some(ArrayPointerOwner::root(scope_id, name));
+        Ok(PointerValue::Array2DRow {
+            array,
+            source_name: None,
+            row: 0,
             owner,
         })
     }
@@ -54754,6 +55033,21 @@ impl Interpreter {
                 init,
                 read_only,
             } => self.make_array_compound_literal(*len, *elem_type, init, *read_only),
+            Expr::Array2DLiteral {
+                elem_type,
+                rows,
+                columns,
+                init,
+                literal_id,
+                read_only,
+            } => self.make_two_dimensional_array_compound_literal(
+                *literal_id,
+                *rows,
+                *columns,
+                *elem_type,
+                init,
+                *read_only,
+            ),
             Expr::AggregateArrayLiteral {
                 type_name,
                 len,
@@ -57538,6 +57832,7 @@ impl Interpreter {
             | Expr::AddressOfAggregateField { .. }
             | Expr::StringLiteral(_)
             | Expr::ArrayLiteral { .. }
+            | Expr::Array2DLiteral { .. }
             | Expr::AggregateArrayLiteral { .. }
             | Expr::PointerCast { .. } => true,
             Expr::Var(name) => matches!(
@@ -58948,6 +59243,12 @@ impl Interpreter {
                 PointeeType::Scalar(*elem_type),
                 len.unwrap_or_else(|| Self::infer_array_initializer_len(init)),
             )),
+            Expr::Array2DLiteral {
+                elem_type,
+                rows,
+                columns,
+                ..
+            } => Some(SizeOfType::Array2D(*elem_type, *rows, *columns)),
             Expr::AggregateArrayLiteral {
                 type_name,
                 len,
@@ -59572,6 +59873,7 @@ impl Interpreter {
             | Expr::AddressOfAggregateField { .. }
             | Expr::StringLiteral(_)
             | Expr::ArrayLiteral { .. }
+            | Expr::Array2DLiteral { .. }
             | Expr::AggregateArrayLiteral { .. }
             | Expr::PointerCast { .. } => Ok(Self::pointer_truthy(&self.eval_pointer(expr)?)),
             Expr::Assign { name, .. } => match self.find_variable(name).cloned() {
@@ -60475,6 +60777,14 @@ impl Interpreter {
         if !self.expr_is_pointer_value(value) {
             return Ok(());
         }
+        let value_type = self.non_evaluating_generic_selection_type(value, &[])?;
+        if matches!(value_type, DeclType::Array2DPointer { .. }) {
+            return self.validate_non_evaluating_assignment_type(
+                &DeclType::Scalar(target),
+                &value_type,
+                value,
+            );
+        }
         let pointee = self
             .pointer_expr_pointee_type(value)?
             .ok_or_else(|| CustError::new("expected pointer expression"))?;
@@ -61267,6 +61577,18 @@ impl Interpreter {
                     pending.push((index, depth + 1));
                     pending.push((array_index, depth + 1));
                 }
+                Expr::Array2DLiteral { init, .. } => {
+                    for row in init {
+                        for initializer in row {
+                            let value = match initializer {
+                                ArrayInitializer::Expr(value)
+                                | ArrayInitializer::Designated { value, .. } => value,
+                                ArrayInitializer::StringLiteral(_) => continue,
+                            };
+                            pending.push((value, depth + 1));
+                        }
+                    }
+                }
                 Expr::ScalarLiteral { init, .. } | Expr::AddressOfScalarLiteral { init, .. } => {
                     pending.push((init, depth + 1));
                 }
@@ -61496,6 +61818,28 @@ impl Interpreter {
                     }
                     let len = len.unwrap_or_else(|| Self::infer_array_initializer_len(init));
                     checked_array_size(elem_type.size(), len)
+                }
+                Expr::Array2DLiteral {
+                    elem_type,
+                    rows,
+                    columns,
+                    init,
+                    ..
+                } => {
+                    for row in init {
+                        self.validate_non_evaluating_array_initializers(row)?;
+                        for initializer in row {
+                            let value = match initializer {
+                                ArrayInitializer::Expr(value)
+                                | ArrayInitializer::Designated { value, .. } => value,
+                                ArrayInitializer::StringLiteral(_) => continue,
+                            };
+                            self.validate_non_evaluating_scalar_pointer_conversion(
+                                *elem_type, value,
+                            )?;
+                        }
+                    }
+                    SizeOfType::Array2D(*elem_type, *rows, *columns).size(&self.struct_types)
                 }
                 Expr::AggregateArrayLiteral {
                     type_name,
@@ -62944,12 +63288,14 @@ impl Interpreter {
                 Expr::Comma(left, right) => {
                     self.validate_non_evaluating_discard_expr(left)?;
                     let size = self.sizeof_expr(right)?;
+                    let right_type = self.non_evaluating_generic_selection_type(right, &[])?;
                     Ok(
-                        if self.is_aggregate_double_array_field_index_base(right)
-                            && matches!(
-                                self.pointer_expr_pointee_type(right),
-                                Ok(Some(PointeeType::Scalar(CType::Double)))
-                            )
+                        if matches!(right_type, DeclType::Array2DPointer { .. })
+                            || (self.is_aggregate_double_array_field_index_base(right)
+                                && matches!(
+                                    self.pointer_expr_pointee_type(right),
+                                    Ok(Some(PointeeType::Scalar(CType::Double)))
+                                ))
                         {
                             POINTER_SIZE
                         } else {
@@ -63709,6 +64055,26 @@ impl Interpreter {
                 operation, "output", pointee, pointer, false,
             )?;
             return Ok(POINTER_SIZE);
+        }
+        if let Expr::Binary(base, BinaryOp::Subscript, index) = pointer
+            && let Expr::Deref(row_pointer) = base.as_ref()
+            && let Expr::Binary(literal, BinaryOp::Subscript, row_index) = row_pointer.as_ref()
+            && let Expr::Array2DLiteral { elem_type, .. } = literal.as_ref()
+        {
+            self.validate_array_subscript(row_index)?;
+            self.validate_array_subscript(index)?;
+            self.sizeof_expr(literal)?;
+            return Ok(elem_type.size());
+        }
+        if let Expr::Binary(base, BinaryOp::Subscript, index) = pointer
+            && let Expr::Array2DLiteral {
+                elem_type, columns, ..
+            } = base.as_ref()
+        {
+            self.validate_array_subscript(index)?;
+            self.sizeof_expr(base)?;
+            return checked_array_size(elem_type.size(), *columns)
+                .map_err(|_| CustError::new("two-dimensional array row size overflow"));
         }
         if Self::array2d_indexed_row_base(pointer).is_none()
             && self.array2d_row_pointer_element_type(pointer).is_some()
@@ -65431,6 +65797,19 @@ impl Interpreter {
                     }
                 }
             }
+            Expr::Array2DLiteral { init, .. } => {
+                for row in init {
+                    for initializer in row {
+                        match initializer {
+                            ArrayInitializer::Expr(value)
+                            | ArrayInitializer::Designated { value, .. } => {
+                                self.validate_static_aggregate_output_expr(value, aliases)?;
+                            }
+                            ArrayInitializer::StringLiteral(_) => {}
+                        }
+                    }
+                }
+            }
             Expr::Number(_)
             | Expr::DoubleNumber(_)
             | Expr::StringLiteral(_)
@@ -66783,22 +67162,25 @@ impl Interpreter {
                     self.exec_control_body(else_branch)
                 }
             }
-            Stmt::While { cond, body } => {
+            Stmt::While { cond, body } => self.with_temporary_scope(|this| {
                 let mut iterations = 0usize;
-                while self.eval_truthy(cond)? {
-                    self.consume_loop_iteration()?;
+                loop {
+                    if !this.eval_truthy(cond)? {
+                        break;
+                    }
+                    this.consume_loop_iteration()?;
                     iterations += 1;
                     if iterations > 1_000_000 {
                         return Err(CustError::new("loop iteration limit exceeded"));
                     }
-                    match self.exec_control_body(body)? {
+                    match this.exec_control_body(body)? {
                         ExecFlow::None | ExecFlow::Continue(_) => {}
                         ExecFlow::Break(_) => break,
                         ExecFlow::Return(value) => return Ok(ExecFlow::Return(value)),
                     }
                 }
                 Ok(ExecFlow::None)
-            }
+            }),
             Stmt::DoWhile { body, cond } => self.exec_do_while(body, cond),
             Stmt::For {
                 init,
@@ -67136,26 +67518,28 @@ impl Interpreter {
     }
 
     fn exec_do_while(&mut self, body: &[Stmt], cond: &Expr) -> CustResult<ExecFlow> {
-        let mut iterations = 0usize;
-        loop {
-            self.consume_loop_iteration()?;
-            iterations += 1;
-            if iterations > 1_000_000 {
-                return Err(CustError::new("loop iteration limit exceeded"));
+        self.with_temporary_scope(|this| {
+            let mut iterations = 0usize;
+            loop {
+                this.consume_loop_iteration()?;
+                iterations += 1;
+                if iterations > 1_000_000 {
+                    return Err(CustError::new("loop iteration limit exceeded"));
+                }
+
+                match this.exec_control_body(body)? {
+                    ExecFlow::None | ExecFlow::Continue(_) => {}
+                    ExecFlow::Break(_) => break,
+                    ExecFlow::Return(value) => return Ok(ExecFlow::Return(value)),
+                }
+
+                if !this.eval_truthy(cond)? {
+                    break;
+                }
             }
 
-            match self.exec_control_body(body)? {
-                ExecFlow::None | ExecFlow::Continue(_) => {}
-                ExecFlow::Break(_) => break,
-                ExecFlow::Return(value) => return Ok(ExecFlow::Return(value)),
-            }
-
-            if !self.eval_truthy(cond)? {
-                break;
-            }
-        }
-
-        Ok(ExecFlow::None)
+            Ok(ExecFlow::None)
+        })
     }
 
     fn exec_for_in_current_scope(
@@ -67369,6 +67753,7 @@ impl Interpreter {
             Expr::DoubleNumber(bits) => Ok(*bits as i64),
             Expr::StringLiteral(_) => Err(CustError::new("string literal used as scalar")),
             Expr::ArrayLiteral { .. }
+            | Expr::Array2DLiteral { .. }
             | Expr::AggregateArrayLiteral { .. }
             | Expr::PointerCast { .. } => Err(CustError::new("pointer value used as scalar")),
             Expr::StructGet { name, fields } => self.read_struct_field(name, fields),

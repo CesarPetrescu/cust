@@ -4,6 +4,21 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-23) — Fixed 2D scalar-array compound literals
+
+Implemented fixed 2D compound literals for `int`, `char`, and `_Bool` with
+direct/typedef parsing, hidden row-major storage, row-pointer identity,
+initializer validation, const/bounds/lifetime checks, non-evaluating `sizeof`,
+and integer-constant support. Corrected control-statement scope so selection
+expressions retain enclosing-block lifetime and iteration statements retain one
+scope across all iterations. Added focused valid/invalid tests and a native
+C11 fixture. Focused 2D tests (30), `c_compat`, all Cargo tests (2,779
+interpreter tests), formatting, strict Clippy, both Docker services, and runtime
+output `10` pass. Next recommended task: bounded arrays of row-pointer fields,
+with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance
+tests; alternatively, extend the compound-literal slice to `double` only after a
+narrow representation/oracle decision.
+
 ### Completed (2026-12-23) — Fixed 2D scalar element addresses
 
 Added fixed 2D scalar element address-of for all existing scalar element types,

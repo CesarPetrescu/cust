@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-23 — Compound-literal control-statement scope
+
+- C11 N1570 §6.5.2.5 associates a block-scope compound literal with its enclosing
+  block, not with the end of the containing full expression. §6.8.5 makes an
+  iteration statement a block, so a literal in a `while`, `do`, or `for`
+  controlling/init expression shares the iteration statement's scope across
+  iterations and expires when that statement exits. Selection statements do not
+  add that iteration scope; literals in `if`/`switch` controlling expressions
+  remain in the enclosing block. Source: https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+- The continuation's per-condition temporary scopes were therefore incorrect.
+  The implementation evaluates selection expressions in the current scope and
+  wraps each complete iteration statement in one temporary scope; `for` already
+  had its statement scope. The existing single-statement control-body routing is
+  preserved to avoid an unrelated scope change.
+
 ## 2026-12-23 — Fixed 2D scalar element address lowering
 
 - Supported shapes are individual elements of fixed 2D `int`, `double`, `char`, and `_Bool` objects, plus direct fields and direct/embedded/pointer-field row views. Lower each address to the existing checked row base plus column addition; do not add pointer storage or host addresses.
