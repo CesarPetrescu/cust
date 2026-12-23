@@ -19759,6 +19759,119 @@ impl Parser {
         match target {
             Expr::Var(name) => Ok(Expr::AddressOf(name)),
             Expr::ArrayGet { name, index } => Ok(Expr::AddressOfArray { name, index }),
+            Expr::Array2DGet { name, row, column } => {
+                if let Expr::Var(row_name) = row.as_ref()
+                    && self.visible_scalar_object(&name)
+                    && self.expr_two_dimensional_array_metadata(row.as_ref()) == Some(true)
+                {
+                    return Ok(Expr::Binary(
+                        Box::new(Expr::ArrayGet {
+                            name: row_name.clone(),
+                            index: Box::new(Expr::Var(name)),
+                        }),
+                        BinaryOp::Add,
+                        column,
+                    ));
+                }
+                if self.visible_scalar_object(&name)
+                    && self.expr_two_dimensional_array_metadata(row.as_ref()) == Some(false)
+                {
+                    return Err(Self::error_at(
+                        "reversed subscript operand is not two-dimensional".to_string(),
+                        operator,
+                    ));
+                }
+                if self.visible_scalar_object(&name)
+                    && self.expr_two_dimensional_array_metadata(row.as_ref()) == Some(false)
+                {
+                    return Err(Self::error_at(
+                        "reversed subscript operand is not two-dimensional".to_string(),
+                        operator,
+                    ));
+                }
+                if self.visible_array_or_pointer_object(&name) {
+                    return Err(Self::error_at(
+                        format!("array '{name}' is not two-dimensional"),
+                        operator,
+                    ));
+                }
+                Ok(Expr::Binary(
+                    Box::new(Expr::ArrayGet { name, index: row }),
+                    BinaryOp::Add,
+                    column,
+                ))
+            }
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                row,
+                column,
+            } => {
+                if self.direct_field_lacks_two_dimensional_second_subscript(&name, &fields, &row) {
+                    return Err(Self::error_at(
+                        format!("array field '{}' is not two-dimensional", fields.join(".")),
+                        operator,
+                    ));
+                }
+                Ok(Expr::Binary(
+                    Box::new(Expr::StructArrayGet {
+                        name,
+                        fields,
+                        index: row,
+                    }),
+                    BinaryOp::Add,
+                    column,
+                ))
+            }
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Pointer { pointer, fields },
+                row,
+                column,
+            } => {
+                if self.pointer_expr_field_lacks_two_dimensional_second_subscript(
+                    &pointer, &fields, &row,
+                ) {
+                    return Err(Self::error_at(
+                        format!("array field '{}' is not two-dimensional", fields.join(".")),
+                        operator,
+                    ));
+                }
+                Ok(Expr::Binary(
+                    Box::new(Expr::StructPtrArrayGet {
+                        pointer,
+                        fields,
+                        index: row,
+                    }),
+                    BinaryOp::Add,
+                    column,
+                ))
+            }
+            Expr::StructArray2DGet {
+                target:
+                    Array2DFieldTarget::Element {
+                        name,
+                        index,
+                        fields,
+                    },
+                row,
+                column,
+            } => {
+                if self.direct_field_lacks_two_dimensional_second_subscript(&name, &fields, &row) {
+                    return Err(Self::error_at(
+                        format!("array field '{}' is not two-dimensional", fields.join(".")),
+                        operator,
+                    ));
+                }
+                Ok(Expr::Binary(
+                    Box::new(Expr::StructElementArrayGet {
+                        name,
+                        index,
+                        fields,
+                        array_index: row,
+                    }),
+                    BinaryOp::Add,
+                    column,
+                ))
+            }
             Expr::StructGet { name, fields } => Ok(Expr::AddressOfStructField { name, fields }),
             Expr::StructElementGet {
                 name,
@@ -20328,6 +20441,252 @@ impl Parser {
             ));
         }
         Ok(Some(len))
+    }
+
+    fn visible_scalar_object(&self, name: &str) -> bool {
+        match self.integer_constant_object_binding(name) {
+            Some((DeclType::Scalar(CType::Char | CType::Int | CType::Bool), _, _)) => true,
+            Some(_) => false,
+            None => self.lookup_enum_constant(name).is_some(),
+        }
+    }
+
+    fn visible_array_or_pointer_object(&self, name: &str) -> bool {
+        self.integer_constant_object_binding(name)
+            .is_some_and(|(declared_type, _, _)| {
+                matches!(
+                    declared_type,
+                    DeclType::Array(_, _) | DeclType::Pointer { .. }
+                )
+            })
+    }
+
+    fn expr_two_dimensional_array_metadata(&self, expr: &Expr) -> Option<bool> {
+        match expr {
+            Expr::Var(name) => {
+                if let Some((declared_type, _, _)) = self.integer_constant_object_binding(name) {
+                    Some(matches!(
+                        declared_type,
+                        DeclType::Array2D(_, _, _) | DeclType::Array2DPointer { .. }
+                    ))
+                } else if self.lookup_enum_constant(name).is_some() {
+                    Some(false)
+                } else {
+                    None
+                }
+            }
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
+                let left = self.expr_two_dimensional_array_metadata(left);
+                let right = self.expr_two_dimensional_array_metadata(right);
+                match (left, right) {
+                    (Some(true), Some(false))
+                    | (Some(false), Some(true))
+                    | (Some(true), None)
+                    | (None, Some(true)) => Some(true),
+                    (Some(false), Some(false)) => Some(false),
+                    _ => None,
+                }
+            }
+            Expr::Binary(left, BinaryOp::Sub, _) => self.expr_two_dimensional_array_metadata(left),
+            Expr::Comma(_, right) => self.expr_two_dimensional_array_metadata(right),
+            Expr::PointerCast { .. } => Some(false),
+            Expr::Number(_) | Expr::DoubleNumber(_) => Some(false),
+            _ => None,
+        }
+    }
+
+    fn aggregate_field_lacks_two_dimensional_second_subscript(
+        &self,
+        mut type_name: String,
+        fields: &[String],
+        row: &Expr,
+    ) -> bool {
+        for (index, field_name) in fields.iter().enumerate() {
+            let Some(field) = self.struct_types.get(&type_name).and_then(|aggregate| {
+                aggregate
+                    .fields
+                    .iter()
+                    .find(|field| field.name == *field_name)
+            }) else {
+                return false;
+            };
+            if index + 1 == fields.len() {
+                return match &field.ty {
+                    StructFieldType::Array2D(_, _, _) => false,
+                    StructFieldType::Pointer(_) if field.row_columns.is_some() => false,
+                    StructFieldType::Scalar(_) => {
+                        self.expr_two_dimensional_array_metadata(row) == Some(false)
+                    }
+                    _ => true,
+                };
+            }
+            type_name = match &field.ty {
+                StructFieldType::Struct(next_type) | StructFieldType::StructArray(next_type, _) => {
+                    next_type.clone()
+                }
+                StructFieldType::Pointer(PointeeType::Struct(next_type)) => next_type.clone(),
+                _ => return false,
+            };
+        }
+        false
+    }
+
+    fn direct_field_lacks_two_dimensional_second_subscript(
+        &self,
+        name: &str,
+        fields: &[String],
+        row: &Expr,
+    ) -> bool {
+        let Some((declared_type, _, _)) = self
+            .object_type_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+        else {
+            return false;
+        };
+        let type_name = match declared_type {
+            DeclType::Struct(type_name)
+            | DeclType::Array(PointeeType::Struct(type_name), _)
+            | DeclType::Pointer {
+                pointee: PointeeType::Struct(type_name),
+                ..
+            } => type_name.clone(),
+            _ => return false,
+        };
+        self.aggregate_field_lacks_two_dimensional_second_subscript(type_name, fields, row)
+    }
+
+    fn pointer_expr_aggregate_type_name(&self, pointer: &Expr) -> Option<String> {
+        match pointer {
+            Expr::StructGet { name, fields } => {
+                let (declared_type, _, _) = self
+                    .object_type_scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name))?;
+                let mut type_name = match declared_type {
+                    DeclType::Struct(type_name) => type_name.clone(),
+                    _ => return None,
+                };
+                for field_name in fields {
+                    let field = self
+                        .struct_types
+                        .get(&type_name)?
+                        .fields
+                        .iter()
+                        .find(|field| field.name == *field_name)?;
+                    type_name = match &field.ty {
+                        StructFieldType::Pointer(PointeeType::Struct(next_type))
+                        | StructFieldType::Struct(next_type) => next_type.clone(),
+                        _ => return None,
+                    };
+                }
+                Some(type_name)
+            }
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => self
+                .pointer_expr_aggregate_type_name(left)
+                .or_else(|| self.pointer_expr_aggregate_type_name(right)),
+            Expr::Binary(left, BinaryOp::Sub, _) => self.pointer_expr_aggregate_type_name(left),
+            Expr::PointerCast {
+                pointee: PointeeType::Struct(type_name),
+                ..
+            } => Some(type_name.clone()),
+            Expr::Assign { name, value, .. } | Expr::CompoundAssign { name, value, .. } => self
+                .pointer_expr_aggregate_type_name(&Expr::Var(name.clone()))
+                .or_else(|| self.pointer_expr_aggregate_type_name(value)),
+            Expr::Increment { target, .. } => self.pointer_expr_aggregate_type_name(target),
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                match (
+                    self.pointer_expr_aggregate_type_name(then_expr),
+                    self.pointer_expr_aggregate_type_name(else_expr),
+                ) {
+                    (Some(then_type), Some(else_type)) if then_type == else_type => Some(then_type),
+                    _ => None,
+                }
+            }
+            Expr::Comma(_, right) => self.pointer_expr_aggregate_type_name(right),
+            Expr::Var(name) => {
+                let (declared_type, _, _) = self
+                    .object_type_scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name))?;
+                match declared_type {
+                    DeclType::Pointer {
+                        pointee: PointeeType::Struct(type_name),
+                        ..
+                    }
+                    | DeclType::Array(PointeeType::Struct(type_name), _) => Some(type_name.clone()),
+                    _ => None,
+                }
+            }
+            Expr::AddressOfArray { name, .. } => {
+                let (declared_type, _, _) = self
+                    .object_type_scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name))?;
+                match declared_type {
+                    DeclType::Array(PointeeType::Struct(type_name), _)
+                    | DeclType::Pointer {
+                        pointee: PointeeType::Struct(type_name),
+                        ..
+                    } => Some(type_name.clone()),
+                    _ => None,
+                }
+            }
+            Expr::AddressOf(name) => {
+                let (declared_type, _, _) = self
+                    .object_type_scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name))?;
+                match declared_type {
+                    DeclType::Struct(type_name) => Some(type_name.clone()),
+                    _ => None,
+                }
+            }
+            Expr::Call { name, .. } => {
+                let signature = self
+                    .function_signature_scopes
+                    .iter()
+                    .zip(&self.object_type_scopes)
+                    .rev()
+                    .find_map(|(functions, objects)| {
+                        if objects.contains_key(name) {
+                            Some(None)
+                        } else {
+                            functions.get(name).map(Some)
+                        }
+                    })
+                    .flatten()?;
+                match &signature.return_type {
+                    ReturnType::Pointer {
+                        ty: PointeeType::Struct(type_name),
+                        ..
+                    } => Some(type_name.clone()),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn pointer_expr_field_lacks_two_dimensional_second_subscript(
+        &self,
+        pointer: &Expr,
+        fields: &[String],
+        row: &Expr,
+    ) -> bool {
+        let Some(type_name) = self.pointer_expr_aggregate_type_name(pointer) else {
+            return false;
+        };
+        self.aggregate_field_lacks_two_dimensional_second_subscript(type_name, fields, row)
     }
 
     fn row_pointer_field_path_is_row_pointer(
@@ -22432,6 +22791,13 @@ impl Interpreter {
             } => self
                 .struct_element_expr_scalar_field_type(name, index, fields)
                 .is_ok_and(|ty| ty == Some(CType::Double)),
+            Expr::StructArrayGet { .. }
+            | Expr::StructPtrArrayGet { .. }
+            | Expr::StructElementArrayGet { .. }
+                if self.array2d_indexed_row_pointer_required(expr) =>
+            {
+                false
+            }
             Expr::StructArrayGet {
                 name,
                 fields,
@@ -24397,10 +24763,10 @@ impl Interpreter {
                 args.len()
             )));
         }
-        if args[..2]
-            .iter()
-            .any(|argument| self.array2d_row_pointer_element_type(argument).is_some())
-        {
+        if args[..2].iter().any(|argument| {
+            self.array2d_row_pointer_storage_element_type(argument)
+                .is_some()
+        }) {
             return Err(CustError::new(format!(
                 "function '{name}' requires pointers to character storage"
             )));
@@ -24852,10 +25218,10 @@ impl Interpreter {
         let string = self.eval_pointer(&arg_exprs[0])?;
         let delimiters = self.eval_pointer(&arg_exprs[1])?;
         if self
-            .array2d_row_pointer_element_type(&arg_exprs[0])
+            .array2d_row_pointer_storage_element_type(&arg_exprs[0])
             .is_some()
             || self
-                .array2d_row_pointer_element_type(&arg_exprs[1])
+                .array2d_row_pointer_storage_element_type(&arg_exprs[1])
                 .is_some()
         {
             return Err(CustError::new(format!(
@@ -24945,10 +25311,10 @@ impl Interpreter {
                 args.len()
             )));
         }
-        if args
-            .iter()
-            .any(|argument| self.array2d_row_pointer_element_type(argument).is_some())
-        {
+        if args.iter().any(|argument| {
+            self.array2d_row_pointer_storage_element_type(argument)
+                .is_some()
+        }) {
             return Err(CustError::new(format!(
                 "function '{name}' requires pointers to character storage"
             )));
@@ -30451,6 +30817,112 @@ impl Interpreter {
         result
     }
 
+    fn non_evaluating_reverse_computed_row_type(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<Option<DeclType>> {
+        let reverse_computed_row = self.array2d_reverse_computed_row_parts(expr);
+        if (aliases.is_empty()
+            || reverse_computed_row
+                .is_some_and(|(_, name)| self.identifier_resolves_to_enum_constant(name)))
+            && let Some((row_pointer, scalar_name)) = reverse_computed_row
+        {
+            let row_type = self.non_evaluating_generic_selection_type(row_pointer, aliases)?;
+            let (elem_type, points_to_const) = match row_type {
+                DeclType::Array2D(elem_type, _, _) => (
+                    elem_type,
+                    match row_pointer {
+                        Expr::Var(name) => aliases
+                            .iter()
+                            .rev()
+                            .find_map(|scope| scope.get(name))
+                            .map(|fact| fact.object_is_const)
+                            .unwrap_or_else(|| self.pointer_expr_points_to_const(row_pointer)),
+                        _ => self.pointer_expr_points_to_const(row_pointer),
+                    },
+                ),
+                DeclType::Array2DPointer {
+                    elem_type,
+                    points_to_const,
+                    ..
+                } => (elem_type, points_to_const),
+                _ => return Err(CustError::new("expected two-dimensional array row pointer")),
+            };
+            let scalar_type = if self.identifier_resolves_to_enum_constant(scalar_name) {
+                DeclType::Scalar(CType::Int)
+            } else {
+                self.non_evaluating_generic_selection_type(
+                    &Expr::Var(scalar_name.to_string()),
+                    aliases,
+                )?
+            };
+            if !matches!(
+                scalar_type,
+                DeclType::Scalar(CType::Bool | CType::Int | CType::Char)
+            ) {
+                return Err(CustError::new("array subscript requires an integer value"));
+            }
+            return Ok(Some(DeclType::Pointer {
+                pointee: PointeeType::Scalar(elem_type),
+                points_to_const,
+            }));
+        }
+        if let Expr::ArrayGet { name, index } = expr
+            && aliases
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .is_some_and(|fact| {
+                    matches!(
+                        &fact.declared_type,
+                        Some(DeclType::Scalar(CType::Bool | CType::Int | CType::Char))
+                    )
+                })
+        {
+            let row_pointer = index.as_ref();
+            let row_type = self.non_evaluating_generic_selection_type(row_pointer, aliases)?;
+            if matches!(
+                &row_type,
+                DeclType::Array2D(_, _, _) | DeclType::Array2DPointer { .. }
+            ) {
+                let (elem_type, points_to_const) = match row_type {
+                    DeclType::Array2D(elem_type, _, _) => (
+                        elem_type,
+                        match row_pointer {
+                            Expr::Var(name) => aliases
+                                .iter()
+                                .rev()
+                                .find_map(|scope| scope.get(name))
+                                .map(|fact| fact.object_is_const)
+                                .unwrap_or_else(|| self.pointer_expr_points_to_const(row_pointer)),
+                            _ => self.pointer_expr_points_to_const(row_pointer),
+                        },
+                    ),
+                    DeclType::Array2DPointer {
+                        elem_type,
+                        points_to_const,
+                        ..
+                    } => (elem_type, points_to_const),
+                    _ => unreachable!(),
+                };
+                let scalar_type =
+                    self.non_evaluating_generic_selection_type(&Expr::Var(name.clone()), aliases)?;
+                if !matches!(
+                    scalar_type,
+                    DeclType::Scalar(CType::Bool | CType::Int | CType::Char)
+                ) {
+                    return Err(CustError::new("array subscript requires an integer value"));
+                }
+                return Ok(Some(DeclType::Pointer {
+                    pointee: PointeeType::Scalar(elem_type),
+                    points_to_const,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
     fn non_evaluating_generic_selection_type_with_consumer_at_depth(
         &self,
         expr: &Expr,
@@ -30493,6 +30965,9 @@ impl Interpreter {
                 Self::validate_non_evaluating_expression_depth(pointer)?;
             }
             _ => {}
+        }
+        if let Some(row_type) = self.non_evaluating_reverse_computed_row_type(expr, aliases)? {
+            return Ok(row_type);
         }
         if let Some((base, index)) = Self::array2d_indexed_row_base(expr)
             && !matches!(
@@ -39544,7 +40019,10 @@ impl Interpreter {
             None
         };
         for (index, argument) in arg_exprs[..2].iter().enumerate() {
-            if self.array2d_row_pointer_element_type(argument).is_some() {
+            if self
+                .array2d_row_pointer_storage_element_type(argument)
+                .is_some()
+            {
                 return Err(CustError::new(format!(
                     "function '{name}' requires character storage for argument {}",
                     index + 1
@@ -39770,10 +40248,10 @@ impl Interpreter {
                 args.len()
             )));
         }
-        if args[..2]
-            .iter()
-            .any(|argument| self.array2d_row_pointer_element_type(argument).is_some())
-        {
+        if args[..2].iter().any(|argument| {
+            self.array2d_row_pointer_storage_element_type(argument)
+                .is_some()
+        }) {
             return Err(CustError::new(format!(
                 "function '{name}' requires pointers to character storage"
             )));
@@ -40154,7 +40632,11 @@ impl Interpreter {
                 self.validate_nested_string_intrinsic_calls(index)?;
             }
             Expr::ArrayGet { name, index } => {
-                self.validate_non_evaluating_storage_name(name)?;
+                if !(self.identifier_resolves_to_enum_constant(name)
+                    && self.array2d_reverse_computed_row_parts(expr).is_some())
+                {
+                    self.validate_non_evaluating_storage_name(name)?;
+                }
                 self.validate_nested_string_intrinsic_calls(index)?;
             }
             Expr::StructArrayGet { index, .. }
@@ -40454,7 +40936,9 @@ impl Interpreter {
             }
             if matches!(expected_kind, ParamKind::Pointer)
                 && matches!(expected_type, ParamType::Void)
-                && self.array2d_row_pointer_element_type(argument).is_some()
+                && self
+                    .array2d_row_pointer_storage_element_type(argument)
+                    .is_some()
             {
                 if self.pointer_expr_points_to_const(argument) && !*expected_points_to_const {
                     return Err(CustError::new(
@@ -43850,6 +44334,20 @@ impl Interpreter {
     }
 
     fn pointer_expr_pointee_type(&self, expr: &Expr) -> CustResult<Option<PointeeType>> {
+        if let Expr::StructArrayGet {
+            name,
+            fields,
+            index,
+        } = expr
+        {
+            let target = Array2DFieldTarget::Direct {
+                name: name.clone(),
+                fields: fields.clone(),
+            };
+            if let Some((elem_type, _, _)) = self.named_scalar_reverse_row_target(&target, index)? {
+                return Ok(Some(PointeeType::Scalar(elem_type)));
+            }
+        }
         match expr {
             Expr::Var(name) if self.find_character_pointer_output_array(name).is_some() => Err(
                 CustError::new("pointer output arrays do not decay to scalar pointers"),
@@ -44356,6 +44854,25 @@ impl Interpreter {
         }
     }
 
+    fn array2d_aggregate_field_element_type(
+        &self,
+        type_name: &str,
+        fields: &[String],
+        field_type: &StructFieldType,
+    ) -> Option<CType> {
+        match field_type {
+            StructFieldType::Array2D(elem_type, _, _) => Some(*elem_type),
+            StructFieldType::Pointer(PointeeType::Scalar(elem_type))
+                if self
+                    .aggregate_row_pointer_columns(type_name, fields)
+                    .is_some() =>
+            {
+                Some(*elem_type)
+            }
+            _ => None,
+        }
+    }
+
     fn array2d_row_pointer_element_type(&self, expr: &Expr) -> Option<CType> {
         if matches!(
             expr,
@@ -44426,26 +44943,56 @@ impl Interpreter {
                     _ => None,
                 }
             }
-            Expr::StructElementGet { name, fields, .. }
-            | Expr::AddressOfStructElementField { name, fields, .. }
-            | Expr::AddressOfStructElementArrayField { name, fields, .. } => self
-                .struct_element_field_metadata(name, fields)
-                .ok()
-                .flatten()
-                .and_then(|(field_type, _, _)| match field_type {
-                    StructFieldType::Array2D(elem_type, _, _) => Some(elem_type),
-                    _ => None,
+            Expr::StructElementGet {
+                name,
+                index,
+                fields,
+            }
+            | Expr::AddressOfStructElementField {
+                name,
+                index,
+                fields,
+                ..
+            }
+            | Expr::AddressOfStructElementArrayField {
+                name,
+                index,
+                fields,
+                ..
+            } => self
+                .struct_element_expr_type_name(name, index)
+                .and_then(|type_name| {
+                    self.struct_element_field_metadata(name, fields)
+                        .ok()
+                        .flatten()
+                        .and_then(|(field_type, _, _)| {
+                            self.array2d_aggregate_field_element_type(
+                                &type_name,
+                                fields,
+                                &field_type,
+                            )
+                        })
                 }),
             Expr::StructPtrGet { pointer, fields }
             | Expr::AddressOfStructPtrField { pointer, fields }
             | Expr::AddressOfStructPtrArrayField {
                 pointer, fields, ..
             } => self
-                .struct_pointer_expr_field_metadata(pointer, fields)
+                .pointer_expr_pointee_type(pointer)
                 .ok()
                 .flatten()
-                .and_then(|(field_type, _, _)| match field_type {
-                    StructFieldType::Array2D(elem_type, _, _) => Some(elem_type),
+                .and_then(|pointee| match pointee {
+                    PointeeType::Struct(type_name) => self
+                        .struct_pointer_expr_field_metadata(pointer, fields)
+                        .ok()
+                        .flatten()
+                        .and_then(|(field_type, _, _)| {
+                            self.array2d_aggregate_field_element_type(
+                                &type_name,
+                                fields,
+                                &field_type,
+                            )
+                        }),
                     _ => None,
                 }),
             Expr::AggregateFieldGet { aggregate, fields }
@@ -44484,13 +45031,6 @@ impl Interpreter {
             | Expr::StructElementSet { value, .. }
             | Expr::StructFieldArrayElementSet { value, .. }
             | Expr::AggregateFieldSet { value, .. } => self.array2d_row_pointer_element_type(value),
-            Expr::PointerCast {
-                pointee: PointeeType::Scalar(cast_type),
-                expr: value,
-                ..
-            } => self
-                .array2d_row_pointer_element_type(value)
-                .filter(|elem_type| elem_type == cast_type),
             Expr::PointerCast { .. } => None,
             Expr::Increment { target, .. } => self.array2d_row_pointer_element_type(target),
             Expr::Call { name, .. } => self.functions.get(name).and_then(|function| {
@@ -44518,6 +45058,38 @@ impl Interpreter {
             }
             _ => None,
         }
+    }
+
+    fn array2d_row_pointer_storage_element_type(&self, expr: &Expr) -> Option<CType> {
+        self.array2d_row_pointer_element_type(expr)
+            .or_else(|| match expr {
+                Expr::PointerCast {
+                    pointee: PointeeType::Scalar(cast_type),
+                    expr: inner,
+                    ..
+                } => self
+                    .array2d_row_pointer_storage_element_type(inner)
+                    .filter(|elem_type| elem_type == cast_type),
+                Expr::Comma(_, right) => self.array2d_row_pointer_storage_element_type(right),
+                Expr::Conditional {
+                    then_expr,
+                    else_expr,
+                    ..
+                } => self
+                    .array2d_row_pointer_storage_element_type(then_expr)
+                    .or_else(|| self.array2d_row_pointer_storage_element_type(else_expr)),
+                Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => self
+                    .array2d_row_pointer_storage_element_type(left)
+                    .or_else(|| self.array2d_row_pointer_storage_element_type(right)),
+                Expr::Binary(left, BinaryOp::Sub, right)
+                    if self
+                        .array2d_row_pointer_storage_element_type(right)
+                        .is_none() =>
+                {
+                    self.array2d_row_pointer_storage_element_type(left)
+                }
+                _ => None,
+            })
     }
 
     fn array2d_indexed_row_base(expr: &Expr) -> Option<(Expr, &Expr)> {
@@ -44563,13 +45135,150 @@ impl Interpreter {
     }
 
     fn array2d_indexed_row_element_type(&self, expr: &Expr) -> Option<CType> {
+        if let Expr::ArrayGet { name, .. } = expr {
+            match self.find_variable(name) {
+                Some(Value::Array(array)) => {
+                    let array = array.borrow();
+                    return array.dimensions.is_some().then_some(array.elem_type);
+                }
+                Some(Value::StructArray { .. }) => return None,
+                Some(Value::Scalar { .. }) => {}
+                Some(_) => {
+                    let base = Expr::Var(name.clone());
+                    return self.array2d_row_pointer_element_type(&base);
+                }
+                None if !self.identifier_resolves_to_enum_constant(name) => return None,
+                None => {}
+            }
+        }
+        if let Some((row_pointer, _)) = self.array2d_reverse_computed_row_parts(expr) {
+            return self.array2d_row_pointer_element_type(row_pointer);
+        }
         let (base, _) = Self::array2d_indexed_row_base(expr)?;
         self.array2d_row_pointer_element_type(&base)
     }
 
+    fn array2d_reverse_computed_row_parts<'a>(
+        &self,
+        expr: &'a Expr,
+    ) -> Option<(&'a Expr, &'a str)> {
+        let Expr::ArrayGet { name, index } = expr else {
+            return None;
+        };
+        let is_integer_scalar = matches!(self.find_variable(name), Some(Value::Scalar { .. }))
+            || self.identifier_resolves_to_enum_constant(name);
+        if !is_integer_scalar {
+            return None;
+        }
+        // A cast to a scalar pointer changes the effective rank; it does not
+        // turn the cast operand into a two-dimensional row pointer.
+        if matches!(
+            index.as_ref(),
+            Expr::PointerCast {
+                pointee: PointeeType::Scalar(_),
+                ..
+            }
+        ) {
+            return None;
+        }
+        self.array2d_row_pointer_element_type(index)
+            .map(|_| (index.as_ref(), name.as_str()))
+    }
+
+    fn array2d_indexed_row_pointer_required(&self, expr: &Expr) -> bool {
+        if self.array2d_indexed_row_element_type(expr).is_some() {
+            return true;
+        }
+        let Expr::StructArrayGet {
+            name,
+            fields,
+            index,
+        } = expr
+        else {
+            return false;
+        };
+        let target = Array2DFieldTarget::Direct {
+            name: name.clone(),
+            fields: fields.clone(),
+        };
+        self.named_scalar_reverse_row_target(&target, index)
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
     fn eval_array2d_indexed_row_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
+        if let Some((row_pointer, scalar_name)) = self.array2d_reverse_computed_row_parts(expr) {
+            let row = self.eval_array_subscript(&Expr::Var(scalar_name.to_string()))?;
+            let pointer = self.eval_pointer(row_pointer)?;
+            let pointer = self.offset_array_pointer(&pointer, row)?;
+            let PointerValue::Array2DRow {
+                array,
+                source_name,
+                row,
+                owner,
+            } = pointer
+            else {
+                return Err(CustError::new(
+                    "pointer does not reference a two-dimensional array row",
+                ));
+            };
+            self.ensure_array_pointer_owner_live(owner.as_deref())?;
+            let columns = array
+                .borrow()
+                .dimensions
+                .map(|(_, columns)| columns)
+                .ok_or_else(|| {
+                    CustError::new("pointer does not reference a two-dimensional array row")
+                })?;
+            return Ok(PointerValue::ArrayElement {
+                array,
+                source_name,
+                index: row * columns,
+                owner,
+            });
+        }
         let (base, index) = Self::array2d_indexed_row_base(expr)
             .ok_or_else(|| CustError::new("expression does not select a two-dimensional row"))?;
+        if let Expr::StructGet { name, fields } = &base {
+            let target = Array2DFieldTarget::Direct {
+                name: name.clone(),
+                fields: fields.clone(),
+            };
+            if self
+                .named_scalar_reverse_row_target(&target, index)?
+                .is_some()
+            {
+                let row_offset = self.read_struct_field(name, fields)?;
+                let pointer = self.eval_pointer(index)?;
+                let pointer = self.offset_array_pointer(&pointer, row_offset)?;
+                let PointerValue::Array2DRow {
+                    array,
+                    source_name,
+                    row,
+                    owner,
+                } = pointer
+                else {
+                    return Err(CustError::new(
+                        "pointer does not reference a two-dimensional array row",
+                    ));
+                };
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
+                let columns = array
+                    .borrow()
+                    .dimensions
+                    .map(|(_, columns)| columns)
+                    .ok_or_else(|| {
+                        CustError::new("pointer does not reference a two-dimensional array row")
+                    })?;
+                return Ok(PointerValue::ArrayElement {
+                    array,
+                    source_name,
+                    index: row * columns,
+                    owner,
+                });
+            }
+        }
         let row = self.eval_array_subscript(index)?;
         let pointer = self.eval_pointer(&base)?;
         let pointer = self.offset_array_pointer(&pointer, row)?;
@@ -47461,6 +48170,28 @@ impl Interpreter {
     }
 
     fn pointer_expr_points_to_const(&self, expr: &Expr) -> bool {
+        if let Some((row_pointer, _)) = self.array2d_reverse_computed_row_parts(expr) {
+            return self.pointer_expr_points_to_const(row_pointer);
+        }
+        if let Expr::StructArrayGet {
+            name,
+            fields,
+            index,
+        } = expr
+        {
+            let target = Array2DFieldTarget::Direct {
+                name: name.clone(),
+                fields: fields.clone(),
+            };
+            if self
+                .named_scalar_reverse_row_target(&target, index)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                return self.pointer_expr_points_to_const(index);
+            }
+        }
         match expr {
             Expr::GenericSelection { .. } => self
                 .selected_generic_association(expr)
@@ -53691,7 +54422,7 @@ impl Interpreter {
             | Expr::StructArrayGet { .. }
             | Expr::StructElementArrayGet { .. }
             | Expr::StructPtrArrayGet { .. }
-                if self.array2d_indexed_row_element_type(expr).is_some() =>
+                if self.array2d_indexed_row_pointer_required(expr) =>
             {
                 self.eval_array2d_indexed_row_pointer(expr)
             }
@@ -56789,7 +57520,7 @@ impl Interpreter {
             | Expr::StructArrayGet { .. }
             | Expr::StructElementArrayGet { .. }
             | Expr::StructPtrArrayGet { .. }
-                if self.array2d_indexed_row_element_type(expr).is_some() =>
+                if self.array2d_indexed_row_pointer_required(expr) =>
             {
                 true
             }
@@ -59511,6 +60242,11 @@ impl Interpreter {
     fn reverse_subscript_row_size(&self, pointer_expr: &Expr) -> CustResult<Option<i64>> {
         let pointer_type = self.non_evaluating_generic_selection_type(pointer_expr, &[])?;
         match pointer_type {
+            DeclType::Array2D(elem_type, _, columns) => {
+                checked_array_size(elem_type.size(), columns)
+                    .map(Some)
+                    .map_err(|_| CustError::new("two-dimensional array row size overflow"))
+            }
             DeclType::Array2DPointer {
                 elem_type, columns, ..
             } => checked_array_size(elem_type.size(), columns)
@@ -59642,13 +60378,13 @@ impl Interpreter {
         let Array2DFieldTarget::Direct { name, fields } = target else {
             return Ok(None);
         };
-        if self.reverse_subscript_row_size(row)?.is_none() {
-            return Ok(None);
-        }
         let Some(pointee) = self.scalar_field_reverse_subscript_pointee_type(name, fields, row)?
         else {
             return Ok(None);
         };
+        if self.reverse_subscript_row_size(row)?.is_none() {
+            return Ok(None);
+        }
         let PointeeType::Scalar(elem_type) = pointee else {
             return Ok(None);
         };
@@ -60684,6 +61420,15 @@ impl Interpreter {
             {
                 self.sizeof_expr(aggregate)?;
                 self.validate_array_subscript(index)?;
+                return Ok(POINTER_SIZE);
+            }
+            if let Expr::Binary(left, BinaryOp::Add, column) = expr
+                && let Some((row_pointer, scalar_name)) =
+                    self.array2d_reverse_computed_row_parts(left)
+            {
+                self.sizeof_expr(row_pointer)?;
+                self.validate_array_subscript(&Expr::Var(scalar_name.to_string()))?;
+                self.validate_array_subscript(column)?;
                 return Ok(POINTER_SIZE);
             }
             if let Some((base, index)) = Self::array2d_indexed_row_base(expr)

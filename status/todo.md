@@ -4,6 +4,17 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-23) — Fixed 2D scalar element addresses
+
+Added fixed 2D scalar element address-of for all existing scalar element types,
+including direct fields and direct, embedded, and pointer-field row views. The
+slice reuses existing checked row/column pointer metadata and covers runtime
+writes, one-time indexes, non-evaluating `sizeof`, const, row/column bounds, and
+expired owners with focused tests plus a registered native fixture. Next
+recommended task: bounded arrays of row-pointer fields, with per-element
+width/owner/const/bounds/lifetime and non-evaluation acceptance tests. Final
+Cargo and Docker verification for this slice passed.
+
 ### Completed (2026-12-23) — Struct-array element fixed 2D field objects
 
 Added bounded-memory support for fixed-size 2D scalar fields accessed through fixed struct-array elements and nested paths, with selected-element identity, const/bounds/overlap/lifetime checks, non-evaluating support, interpreter regressions, and a registered native fixture. The continuation closed review findings by restoring canonical pointer identity, boxing owner metadata to preserve the recursion-depth stack bound, and avoiding whole-struct-array clones that caused quadratic field access. Added a linear-scaling regression; focused identity/depth tests, independent `AI_REVIEW:CLEAR`, all 2,720 interpreter tests, strict Clippy, both Docker services, runtime output `10`, and diff checks pass. Next recommended task: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.

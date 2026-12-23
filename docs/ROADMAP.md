@@ -25,6 +25,20 @@ Cust previously reported `double pointer-to-row typedef aliases are not supporte
 
 The direct `double` row-pointer **function** declarator slice is also complete: `int read(double (*rows)[2])` and `double (*advance(double (*rows)[2]))[2]` reuse the same row-width/const/lifetime metadata and interpreter-owned storage without any host pointer path. Focused RED/GREEN tests prove direct parameters and returns, named/unnamed prototypes, binary64 writes, unevaluated `sizeof`, width/qualification/bounds/expired-owner rejection; a strict C11 compiler-oracle fixture matches Cust. Named 2D-double row addresses `&values[i]` now reuse the same row-pointer identity as `values+i`, including const, width, owner, bounds, and non-evaluating `sizeof` checks. Direct aggregate-field 2D-double row addresses `&table.rows[i]` preserve row width and owner/path through the existing field-backed array pointer, including evaluated indexing and non-evaluating `sizeof`; arrow-backed `&owner->rows[i]` also offsets that typed field base instead of a scalar element pointer. Indexed aggregate-array `&tables[j].rows[i]` now retains the selected element's typed row base, index-once behavior, copy isolation, owner/const/width/bounds/lifetime checks and non-evaluating `sizeof`. For a compound literal, `&((struct Table){...}).rows[i]` now keeps the hidden aggregate alive for the row pointer’s block lifetime. Whole-array addresses and recursive pointer derivatives remain outside this support. The previously suspected middle-row indexing gap was checked: `(row - 1)[0][1]` and `row[-1][1]` both address the same live row and return the expected value, so no implementation gap remains there. Direct `struct View { double (*rows)[2]; };` fields now reuse the existing pointer-slot/`Array2DRow` representation with field-only row-width metadata rather than new storage enum variants. Initialization, by-value copy/call, direct reads/writes, slot assignment, const/width/bounds handling, and non-evaluating `sizeof` have focused coverage; the registered warning-free C11 fixture matches native execution. Embedded aggregate-element subscripts such as `views.items[0].rows[-1][1]` now reuse the existing pointer-slot/`Array2DRow` representation, including direct, arrow, root-element, and nested embedded-array routes; unions, pointer arrays, recursive derivatives, and whole-object byte access remain excluded. See [`references/cust-pointer-to-row-aggregate-fields-design.md`](../references/cust-pointer-to-row-aggregate-fields-design.md) for the representation and remaining acceptance phases; do not extend the guard without classifier/evaluator parity and explicit boundaries.
 
+## Completed semantic slice: fixed 2D scalar element addresses
+
+Fixed two-dimensional `int`, `double`, `char`, and `_Bool` objects now support
+addresses of individual scalar elements, including `&values[row][column]` and
+addresses selected through fixed 2D fields and direct, embedded-element, or
+pointer-field row views. The parser reuses the existing checked row base plus
+column addition, so no new pointer storage or host-address path is introduced.
+Runtime indexes evaluate once, non-evaluating `sizeof` leaves indexes and
+pointer operands untouched, and existing const, row/column bounds, owner/path,
+and lifetime checks remain enforced. Whole-row addresses, recursive derivatives,
+pointer arrays, and arbitrary multidimensional objects remain excluded. Existing
+union-backed fixed 2D scalar fields retain their supported storage behavior.
+See `references/cust-two-dimensional-scalar-element-addresses.md`.
+
 ## Completed semantic slice: typedef-derived row-pointer struct fields
 
 Typedef aliases such as `typedef int (*Row)[2];` can now be used directly as

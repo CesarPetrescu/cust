@@ -4,6 +4,10 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-23
 
+## 2026-12-23 — Fixed 2D scalar element addresses
+
+Added address-of support for individual elements in fixed two-dimensional `int`, `double`, `char`, and `_Bool` objects, including direct 2D fields and direct, embedded-element, and pointer-field row views. The parser lowers selected addresses to the existing checked row base plus column addition, with no new pointer storage or host-address path. Focused TDD regressions cover writes, all scalar types, one-time evaluation, non-evaluating `sizeof`, const, row/column bounds, expired owners, reversed row subscripts, and invalid-rank rejection; the registered native C11 fixture matches Cust and the compiler. Existing union-backed fixed 2D scalar fields remain supported. Final verification passed `cargo fmt --check`, strict Clippy, the complete Cargo test suite, both Docker services, and the Docker runtime output `10`; the one-shot pre-commit static/diff review found no blocking issue.
+
 ## 2026-12-23 — Struct-array element fixed 2D field objects
 
 Bounded-memory intrinsics now support whole fixed-size 2D scalar array fields selected through fixed struct-array elements, including nested field paths. Runtime and non-evaluating validation preserve selected-element owner/path identity, constness, bounds, overlap, and lifetime checks; unions and unsupported complex routes remain excluded. Added interpreter regressions, a linear-scaling regression, and a registered native C11 fixture covering `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr`.

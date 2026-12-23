@@ -2,6 +2,13 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-23 — Fixed 2D scalar element address lowering
+
+- Supported shapes are individual elements of fixed 2D `int`, `double`, `char`, and `_Bool` objects, plus direct fields and direct/embedded/pointer-field row views. Lower each address to the existing checked row base plus column addition; do not add pointer storage or host addresses.
+- Runtime row and column indexes evaluate once. Non-evaluating `sizeof` must leave indexes and pointer operands untouched, while existing const, row/column bounds, owner/path, and expired-owner checks remain in force.
+- Whole-row addresses, recursive derivatives, pointer arrays, and general multidimensional objects remain excluded. Existing union-backed fixed 2D scalar fields retain their supported storage behavior. Verification and fixture details: `references/cust-two-dimensional-scalar-element-addresses.md`.
+- Final one-shot review used the added-line security scan and diff checklist with no blocking findings. `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `docker compose run --rm test`, and `docker compose run --rm cust` all exited 0; Docker runtime output was `10`.
+
 ## 2026-12-23 — Struct-array element owner and scaling closure
 
 - Supported shape: whole fixed-size 2D scalar array fields selected through fixed struct-array elements and nested field paths for the five bounded-memory intrinsics. Unions and complex/unsupported routes remain excluded.

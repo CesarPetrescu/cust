@@ -4,7 +4,7 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
-- None.
+- None. Final verification for the fixed 2D scalar element address slice passed all local and Docker checks; no active blocker remains.
 
 ### 2026-12-23 — Struct-array continuation review resolved
 

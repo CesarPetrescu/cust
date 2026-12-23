@@ -61,6 +61,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/pointer_to_row_char_bool_aggregate_fields.c",
     "tests/fixtures/compat/valid/pointer_to_row_typedef_aggregate_fields.c",
     "tests/fixtures/compat/valid/pointer_to_row_typedef_union_fields.c",
+    "tests/fixtures/compat/valid/two_dimensional_scalar_element_addresses.c",
     "tests/fixtures/compat/valid/predefined_func_name.c",
     #[cfg(target_os = "linux")]
     "tests/fixtures/compat/valid/predefined_file_line.c",

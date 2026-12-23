@@ -2,6 +2,19 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-23 — Fixed 2D scalar element addresses completed
+
+Fixed 2D scalar element address-of now supports `int`, `double`, `char`, and
+`_Bool` objects, direct 2D fields, and direct, embedded-element, and pointer-field
+row views. The implementation reuses checked row/column pointer metadata and
+preserves const, bounds, owner lifetime, one-time evaluation, and non-evaluating
+`sizeof`; whole-row addresses, recursive derivatives, pointer arrays, and
+general multidimensional objects remain excluded. Added focused interpreter
+regressions (including reversed rows and invalid-rank rejection) and a registered
+native C11 fixture. Existing union-backed fixed 2D scalar fields remain supported.
+See
+`references/cust-two-dimensional-scalar-element-addresses.md`. The preserved slice completed its final full Cargo and Docker verification gate; no missing item remains for this supported shape.
+
 ## 2026-12-23 — Struct-array element fixed 2D field objects completed
 
 Completed bounded-memory support for fixed-size 2D scalar array fields through fixed struct-array elements and nested field paths. The slice covers all five bounded-memory intrinsics, selected-element identity, runtime and non-evaluating bounds/const/overlap/lifetime checks, and a registered native fixture. Unions and unsupported complex routes remain excluded. The earlier statement that struct-array owners were excluded is superseded by this entry.

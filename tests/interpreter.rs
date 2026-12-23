@@ -58414,3 +58414,769 @@ fn tracked_scalar_output_field_arrays_preserve_sizeof_generic_rows() {
     let source = "struct Box { int rows[2][3]; }; int main(void) { struct Box box; return sizeof(_Generic(0, default: box.rows[0])) == 3 * sizeof(int) ? 0 : 1; }";
     assert_eq!(interpret(source), Ok(0));
 }
+
+#[test]
+fn two_dimensional_scalar_address_of_direct_int() {
+    let source = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int *pointer = &values[1][0];
+            *pointer = 8;
+            return values[1][0] == 8 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_row_pointer_field() {
+    let source = r#"
+        struct View { int (*rows)[2]; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            int *pointer = &view.rows[1][0];
+            *pointer = 8;
+            return values[1][0] == 8 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_embedded_row_pointer_field() {
+    let source = r#"
+        struct View { int (*rows)[2]; };
+        struct Outer { struct View items[1]; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct Outer views = {{{values}}};
+            int *pointer = &views.items[0].rows[1][0];
+            *pointer = 8;
+            return values[1][0] == 8 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_preserves_non_evaluation() {
+    let source = r#"
+        struct View { int (*rows)[2]; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            int marker = 0;
+            if (sizeof(&values[marker++][marker++]) != sizeof(int *)) return 1;
+            if (marker != 0) return 2;
+            if (sizeof(&view.rows[marker++][marker++]) != sizeof(int *)) return 3;
+            if (marker != 0) return 4;
+            struct View *view_pointer = &view;
+            if (sizeof(&view_pointer->rows[marker++][marker++]) != sizeof(int *)) return 5;
+            return marker;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_preserves_const_and_bounds() {
+    let const_source = r#"
+        int main(void) {
+            const int values[2][2] = {{1, 2}, {3, 4}};
+            int *pointer = &values[1][0];
+            *pointer = 8;
+            return 0;
+        }
+    "#;
+    let error = interpret(const_source)
+        .expect_err("const write must fail")
+        .to_string();
+    assert!(
+        error.contains("read-only") || error.contains("const"),
+        "{error}"
+    );
+
+    let bounds_source = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int *pointer = &values[2][0];
+            return 0;
+        }
+    "#;
+    let error = interpret(bounds_source)
+        .expect_err("out-of-bounds address must fail")
+        .to_string();
+    assert!(error.contains("out of bounds"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_expired_owner() {
+    let direct_source = r#"
+        int *escape(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            return &values[1][0];
+        }
+        int main(void) {
+            int *pointer = escape();
+            *pointer = 8;
+            return 0;
+        }
+    "#;
+    let error = interpret(direct_source)
+        .expect_err("expired direct owner must fail")
+        .to_string();
+    assert!(
+        error.contains("out-of-scope") || error.contains("out of scope"),
+        "{error}"
+    );
+
+    let field_source = r#"
+        struct View { int (*rows)[2]; };
+        int *escape(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view = {values};
+            return &view.rows[1][0];
+        }
+        int main(void) {
+            int *pointer = escape();
+            *pointer = 8;
+            return 0;
+        }
+    "#;
+    let error = interpret(field_source)
+        .expect_err("expired field owner must fail")
+        .to_string();
+    assert!(
+        error.contains("out-of-scope") || error.contains("out of scope"),
+        "{error}"
+    );
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_column_bounds() {
+    let upper_source = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int *pointer = &values[1][2];
+            return 0;
+        }
+    "#;
+    let error = interpret(upper_source)
+        .expect_err("upper column bound must fail")
+        .to_string();
+    assert!(error.contains("out of bounds"), "{error}");
+
+    let lower_source = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int *pointer = &values[1][-1];
+            return 0;
+        }
+    "#;
+    let error = interpret(lower_source)
+        .expect_err("lower column bound must fail")
+        .to_string();
+    assert!(error.contains("out of bounds"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_rank() {
+    let source = r#"
+        int main(void) {
+            int values[1] = {7};
+            int *pointer = &values[0][0];
+            return 0;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("one-dimensional object must not accept a second subscript")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_reverse_row_subscript() {
+    let source = r#"
+        struct S { int row; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct S selected = {1};
+            int *pointer = &selected.row[values][1];
+            *pointer = 9;
+            return values[1][1] == 9 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_const_reverse_row() {
+    let source = r#"
+        struct S { int row; };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            const int (*rows)[2] = values;
+            struct S selected = {1};
+            int *pointer = &selected.row[rows][1];
+            *pointer = 9;
+            return 0;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("const row pointer must preserve pointee constness")
+        .to_string();
+    assert!(
+        error.contains("read-only") || error.contains("const"),
+        "{error}"
+    );
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_preserves_reverse_double_type() {
+    let source = r#"
+        struct S { int row; };
+        int main(void) {
+            double values[2][2] = {{1.0, 2.0}, {3.0, 4.5}};
+            struct S selected = {1};
+            return *(&selected.row[values][1]) == 4.5 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_field_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        int main(void) {
+            struct S selected = {{7, 8}};
+            int *pointer = &selected.values[0][1];
+            return 0;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("one-dimensional field must not accept a second subscript")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_pointer_rank() {
+    let source = r#"
+        int main(void) {
+            int values[2] = {7, 8};
+            int *pointer = values;
+            int *result = &pointer[0][1];
+            return 0;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("a scalar pointer must not provide a 2D row")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_arrow_field_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        int main(void) {
+            struct S selected = {{7, 8}};
+            struct S *pointer = &selected;
+            int *result = &pointer->values[0][1];
+            return 0;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("an arrow field must select a 2D row")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_element_field_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        int main(void) {
+            struct S items[1] = {{{7, 8}}};
+            int *result = &items[0].values[0][1];
+            return 0;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("an indexed-element field must select a 2D row")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_field_rank_in_sizeof() {
+    let sources = [
+        r#"
+            int main(void) {
+                int values[2] = {7, 8};
+                int *pointer = values;
+                return sizeof(&pointer[0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+        r#"
+            struct S { int values[2]; };
+            int main(void) {
+                struct S selected = {{7, 8}};
+                return sizeof(&selected.values[0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+        r#"
+            struct S { int values[2]; };
+            int main(void) {
+                struct S selected = {{7, 8}};
+                struct S *pointer = &selected;
+                return sizeof(&pointer->values[0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+        r#"
+            struct S { int values[2]; };
+            int main(void) {
+                struct S items[1] = {{{7, 8}}};
+                return sizeof(&items[0].values[0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+    ];
+    for source in sources {
+        let error = interpret(source)
+            .expect_err("invalid rank must be rejected without evaluating sizeof")
+            .to_string();
+        assert!(error.contains("not two-dimensional"), "{error}");
+    }
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_pointer_field_rank() {
+    let source = r#"
+        struct S { int *values; };
+        int main(void) {
+            int values[2] = {7, 8};
+            struct S selected = {values};
+            int *result = &selected.values[0][1];
+            return 0;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("an ordinary scalar pointer field does not provide a 2D row")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_invalid_arrow_expression_field_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        int main(void) {
+            struct S selected = {{7, 8}};
+            return sizeof(&(&selected)->values[0][1]) == 8 ? 0 : 1;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("an addressed arrow operand must still validate field rank")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_reverse_named_row_index() {
+    let source = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int row = 1;
+            int *pointer = &row[values][1];
+            return *pointer == 4 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_reverse_computed_row_pointer() {
+    let source = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int row = 1;
+            int *pointer = &row[values + 0][1];
+            return *pointer == 4 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_addressed_arrow_field() {
+    let source = r#"
+        struct S { int values[2][2]; };
+        int main(void) {
+            struct S selected = {{{1, 2}, {3, 4}}};
+            int *pointer = &(&selected)->values[0][1];
+            *pointer = 9;
+            return selected.values[0][1] == 9 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_computed_reverse_sizeof_globals() {
+    let source = r#"
+        int values[2][2];
+        int row;
+        int size = sizeof(&row[values + 0][1]);
+        int generic = _Generic(&row[values + 0][1], int *: 0, default: 1);
+        int main(void) {
+            return size == sizeof(int *) && generic == 0 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_computed_arrow_field_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        struct S *get(void);
+        int main(void) {
+            return sizeof(&get()->values[0][1]) == 8 ? 0 : 1;
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("a computed arrow operand must still validate field rank")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_wrapped_and_reverse_rank() {
+    for source in [
+        r#"
+            struct S { int values[2]; };
+            int main(void) {
+                struct S selected = {{7, 8}};
+                struct S *pointer = &selected;
+                return sizeof(&(0, pointer)->values[0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+        r#"
+            struct S { int values[2]; };
+            int main(void) {
+                struct S selected = {{7, 8}};
+                struct S *pointer = &selected;
+                return sizeof(&(pointer + 0)->values[0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+        r#"
+            int main(void) {
+                int flat[2] = {7, 8};
+                int row = 1;
+                return sizeof(&row[flat + 0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+        r#"
+            int main(void) {
+                int *flat;
+                int row = 1;
+                return sizeof(&row[flat + 0][1]) == 8 ? 0 : 1;
+            }
+        "#,
+    ] {
+        let error = interpret(source)
+            .expect_err("wrapped and reversed operands must validate rank")
+            .to_string();
+        assert!(error.contains("not two-dimensional"), "{error}");
+    }
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_cast_wrapped_rank_and_storage() {
+    for source in [
+        r#"
+            int main(void) {
+                int values[1] = {7};
+                int i = 0;
+                return &i[(int *)values][0];
+            }
+        "#,
+        r#"
+            int main(void) {
+                int values[1] = {7};
+                int i = 0;
+                return sizeof(&i[(int *)values][0]);
+            }
+        "#,
+        r#"
+            struct S { int values[2]; };
+            int main(void) {
+                struct S *pointer = 0;
+                return sizeof(&(pointer += 0)->values[0][0]);
+            }
+        "#,
+        r#"
+            char *strcpy(char *, const char *);
+            int main(void) {
+                char values[1][2] = {{0}};
+                return sizeof(strcpy((0, (char *)values), "Z"));
+            }
+        "#,
+    ] {
+        let error = interpret(source)
+            .expect_err("cast/compound wrappers must not bypass rank or storage validation")
+            .to_string();
+        assert!(
+            error.contains("not two-dimensional")
+                || error.contains("subscript")
+                || error.contains("character storage"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_sizeof_uses_lexical_shadowing() {
+    let source = r#"
+        int a;
+        int i[1][1];
+        int probe(void) {
+            int a[1][1] = {{7}};
+            int i = 0;
+            return sizeof(&a[i][0]);
+        }
+        int main(void) { return sizeof(probe()) == sizeof(int) ? 0 : 1; }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_preserves_union_field_storage() {
+    let source = r#"
+        union U { int values[2][2]; int other; };
+        int main(void) {
+            union U value = {{{1, 2}, {3, 4}}};
+            int *pointer = &value.values[1][1];
+            *pointer = 6;
+            return value.values[1][1] == 6 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_scalar_field_second_subscript() {
+    let source = r#"
+        struct S { int row; };
+        int main(void) {
+            struct S s = {0};
+            int flat[1] = {7};
+            return sizeof(&s.row[flat][0]);
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("a scalar field cannot be the object of a second subscript")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_enum_reverse_row() {
+    let source = r#"
+        enum { row = 1 };
+        int main(void) {
+            int a[2][1] = {{0}, {7}};
+            int *p = &row[a + 0][0];
+            return *p != 7;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_enum_shadowed_reverse_row() {
+    let source = r#"
+        int row[2] = {9, 9};
+        int main(void) {
+            enum { row = 0 };
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int *pointer = &row[values][1];
+            return *pointer != 2;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_scalar_pointer_subtraction_row() {
+    let source = r#"
+        int main(void) {
+            int i = 0;
+            int *p = 0;
+            return sizeof(&i[p - 0][1]);
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("a scalar pointer subtraction does not select a row")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_offset_left_reverse_row() {
+    let source = r#"
+        struct S { int row; };
+        int main(void) {
+            struct S s = {1};
+            int a[2][1] = {{0}, {7}};
+            int offset = 0;
+            int *p = &s.row[offset + a][0];
+            return *p != 7;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_aggregate_array_decay_field_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        int main(void) {
+            struct S items[1] = {{{7, 8}}};
+            return sizeof(&items->values[0][1]);
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("aggregate-array decay must preserve field rank validation")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_double_row_field_stays_pointer() {
+    let source = r#"
+        struct V { double (*rows)[2]; };
+        int main(void) {
+            double values[2][2] = {{0.0, 0.0}, {2.5, 9.5}};
+            struct V view = {values};
+            if (&view.rows[1][1] - &view.rows[1][0] != 1) return 1;
+            if (&view.rows[1][1] != &view.rows[1][1]) return 2;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_arrow_and_embedded_double_equality() {
+    let arrow = r#"
+        struct V { double (*rows)[2]; };
+        int main(void) {
+            double values[1][2] = {{0.0}};
+            struct V view = {values};
+            struct V *pointer = &view;
+            return &pointer->rows[0][0] != &pointer->rows[0][0];
+        }
+    "#;
+    assert_eq!(interpret(arrow), Ok(0));
+
+    let embedded = r#"
+        struct V { double (*rows)[2]; };
+        int main(void) {
+            double values[1][2] = {{0.0}};
+            struct V views[1] = {{values}};
+            return &views[0].rows[0][0] != &views[0].rows[0][0];
+        }
+    "#;
+    assert_eq!(interpret(embedded), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_preserves_scalar_index_after_pointer_cast() {
+    let source = r#"
+        int main(void) {
+            int values[2][2] = {{2, 3}, {4, 5}};
+            int i = 1;
+            return i[(int *)values] == 3 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_addressed_element_arrow_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        int main(void) {
+            struct S items[1] = {{{7, 8}}};
+            return sizeof(&(&items[0])->values[0][0]);
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("an addressed struct-array element still has a one-dimensional field")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_supports_enum_computed_row_in_sizeof() {
+    let source = r#"
+        enum { row = 1 };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int size = sizeof(&row[values + 0][1]);
+            int generic = _Generic(&row[values + 0][1], int *: 0, default: 1);
+            return size == sizeof(int *) && generic == 0 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_preserves_wrapped_scalar_cast_rank() {
+    let source = r#"
+        int main(void) {
+            int values[2][3] = {{1, 2, 3}};
+            int i = 1;
+            return i[((int *)values) + 0] == 2 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_computed_pointer_arrow_rank() {
+    let source = r#"
+        struct S { int values[2]; };
+        struct V { struct S *p; };
+        int main(void) {
+            struct S selected = {{7, 8}};
+            struct V view = {&selected};
+            return sizeof(&view.p->values[0][1]);
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("a struct pointer field with one dimension cannot take a second subscript")
+        .to_string();
+    assert!(error.contains("not two-dimensional"), "{error}");
+}
+
+#[test]
+fn two_dimensional_scalar_address_of_rejects_double_reverse_row_in_sizeof() {
+    let source = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            double row = 0.0;
+            return sizeof(&row[values + 0][1]);
+        }
+    "#;
+    let error = interpret(source)
+        .expect_err("a double reversed row index is not an integer subscript")
+        .to_string();
+    assert!(
+        error.contains("array subscript requires an integer value"),
+        "{error}"
+    );
+}
