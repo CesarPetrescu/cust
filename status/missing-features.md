@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-23 — Fixed 2D double array compound literals completed
+
+Direct and typedef-derived fixed two-dimensional `double` array compound
+literals now use the existing interpreter-owned row-major storage and row
+pointer metadata. Coverage includes direct indexing/address writes, typedef
+suffixes, non-evaluating `sizeof`, const/bounds/initializer diagnostics, and
+expired owners. A warning-free native C11 fixture is registered. Inferred
+outer dimensions, aggregate array literals, pointer-to-row casts, and shapes
+above two dimensions remain excluded. The complete local and Docker gate
+passes; see `status/current-state.md`.
+
 ## 2026-12-23 — Fixed 2D scalar-array compound literals completed
 
 Added fixed 2D compound literals for `int`, `char`, and `_Bool`, including

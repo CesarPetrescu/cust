@@ -11602,14 +11602,6 @@ fn typedef_double_array_compound_literal_preserves_const_and_lifetime_boundaries
 fn direct_double_array_compound_literal_preserves_adjacent_unsupported_boundaries() {
     for (program, expected) in [
         (
-            "int main(void) { return ((double[1][2]){{1.0, 2.0}})[0][0] == 1.0; }",
-            "multidimensional array casts are not supported",
-        ),
-        (
-            "int main(void) { return sizeof((double[1][2]){{1.0, 2.0}}); }",
-            "multidimensional array casts are not supported",
-        ),
-        (
             "int main(void) { return &(double[2]){1.0, 2.0} != 0; }",
             "invalid address-of target",
         ),
@@ -13266,6 +13258,87 @@ fn fixed_two_dimensional_scalar_array_compound_literals_check_row_bounds() {
 }
 
 #[test]
+fn fixed_two_dimensional_double_array_compound_literals_support_indexing_and_addresses() {
+    let program = r#"
+int main(void) {
+    double *element = &((double[2][2]){{1.5, 2.5}, {3.5, 4.5}})[1][0];
+    if (*element != 3.5) return 1;
+    *element = 7.5;
+    double (*row)[2] = (double[2][2]){{1.5, 2.5}, {3.5, 4.5}};
+    row[1][1] = 8.5;
+    return *element == 7.5 && row[1][1] == 8.5 ? 0 : 2;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_double_array_compound_literals_support_typedef_suffix_and_sizeof() {
+    let program = r#"
+typedef double Matrix[2][2];
+typedef double Scores[2];
+int calls = 0;
+double next_value(void) {
+    calls += 1;
+    return 3.5;
+}
+int main(void) {
+    double (*matrix)[2] = (Matrix){{1.5, 2.5}, {3.5, 4.5}};
+    double (*scores)[2] = (Scores[2]){{5.5, 6.5}, {7.5, 8.5}};
+    int size = sizeof((double[2][3]){{next_value(), 2, 3}, {4, 5, 6}});
+    return matrix[1][0] == 3.5
+        && scores[1][1] == 8.5
+        && size == 6 * sizeof(double)
+        && calls == 0
+        ? 0
+        : 1;
+}
+"#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn fixed_two_dimensional_double_array_compound_literals_preserve_safety_boundaries() {
+    for (program, expected) in [
+        (
+            "int main(void) { double (*pointer)[2] = (const double[1][2]){{1, 2}}; return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+        (
+            "int main(void) { return ((double[1][2]){{3, 4}})[1][0]; }",
+            "two-dimensional array row pointer index 1 out of bounds for length 1",
+        ),
+        (
+            "int main(void) { return ((double[1][2]){1, 2})[0][0]; }",
+            "expected nested row initializer",
+        ),
+    ] {
+        let error = interpret(program).expect_err(program).to_string();
+        assert!(
+            error.contains(expected),
+            "expected {expected:?} for {program}, got {error:?}"
+        );
+    }
+
+    let expired = r#"
+double (*escape(void))[2] {
+    return (double[1][2]){{3.5, 4.5}};
+}
+int main(void) {
+    double (*row)[2] = escape();
+    return row[0][0];
+}
+"#;
+    let error = interpret(expired).unwrap_err().to_string();
+    assert!(
+        error.starts_with("pointer to out-of-scope variable '__cust_compound_array#"),
+        "unexpected diagnostic: {error}"
+    );
+}
+
+#[test]
 fn direct_fixed_two_dimensional_double_arrays_match_compiler_oracle_fixture() {
     let program =
         include_str!("fixtures/compat/valid/direct_fixed_two_dimensional_double_arrays.c",);
@@ -13287,10 +13360,6 @@ fn fixed_two_dimensional_double_typedef_aliases_preserve_safety_boundaries() {
         (
             "typedef double Matrix[2][3]; int main(void) { Matrix *pointer = 0; return pointer != 0; }",
             "pointer-to-array declarations are not supported",
-        ),
-        (
-            "typedef double Matrix[2][3]; int main(void) { return ((Matrix){{1, 2, 3}, {4, 5, 6}})[0][0] == 1; }",
-            "multidimensional array casts are not supported",
         ),
         (
             "typedef const double ConstMatrix[1][1]; int main(void) { ConstMatrix values = {{1}}; return sizeof(values[0][0]++); }",
@@ -13417,10 +13486,6 @@ fn direct_fixed_two_dimensional_double_arrays_preserve_safety_boundaries() {
         (
             "int main(void) { double values[1][2][3]; return 0; }",
             "arrays with more than two dimensions are not supported",
-        ),
-        (
-            "int main(void) { return ((double[1][2]){{1, 2}})[0][0] == 1; }",
-            "multidimensional array casts are not supported",
         ),
     ] {
         let error = interpret(program).expect_err(program).to_string();

@@ -4,6 +4,20 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-23) — Fixed 2D double array compound literals
+
+Enabled direct and typedef-derived fixed two-dimensional `double` array
+compound literals by removing only the three scalar parser guards and reusing
+existing row-major storage and row-pointer metadata. Added three focused
+interpreter tests for initialization/address writes, typedef and non-evaluating
+`sizeof`, and safety/lifetime boundaries, plus a registered warning-free native
+C11 fixture. Focused tests, `c_compat`, formatting, strict Clippy, all Cargo
+tests (2,782 interpreter tests), both Docker services, runtime output `10`,
+and diff checks pass. Independent Codex review passed with no blocking
+findings. Next recommended task remains bounded arrays of row-pointer fields,
+with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance
+tests; that larger representation slice was not started in this run.
+
 ### Completed (2026-12-23) — Fixed 2D scalar-array compound literals
 
 Implemented fixed 2D compound literals for `int`, `char`, and `_Bool` with

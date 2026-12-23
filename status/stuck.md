@@ -4,8 +4,17 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
-- None. The continuation's compound-literal control-scope conflict is resolved;
-  the complete Cargo and Docker gate passes.
+- None. The final fixed-2D-double-compound-literal run passed the complete
+  Cargo and Docker gate. An initial formatting-only `cargo fmt --check` failure
+  was corrected with `cargo fmt`, followed by a fresh independent review and a
+  fully passing final gate.
+
+### 2026-12-23 — Fixed 2D double compound literals
+
+The selected vertical slice reused existing `double` array storage and row
+pointer metadata; no representation blocker was found. The only verification
+issue was rustfmt layout after removing a parser guard, and it was resolved
+before the final successful gate. No active blocker remains.
 
 ### 2026-12-23 — Compound-literal control scope resolved
 

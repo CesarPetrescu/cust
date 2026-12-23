@@ -2,6 +2,22 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-23 — Fixed 2D double compound-literal representation
+
+- Supported shapes are fixed direct `(double[R][C]){...}` literals and
+  typedef-derived fixed 2D forms, including array-typedef suffixes. The
+  implementation removes only the explicit scalar `double` parser guards and
+  reuses `Array2DLiteral`, `ArrayValue::mutable_zeroed_2d`, and
+  `PointerValue::Array2DRow`; no host addresses or new storage representation
+  are introduced.
+- Ownership, const, bounds, lifetime, initializer conversion, and non-evaluating
+  `sizeof` behavior remain on the existing shared paths. Inferred outer
+  dimensions, aggregate array literals, pointer-to-row casts, and higher-rank
+  objects stay excluded. C11 compound-literal scope reference:
+  https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf (§6.5.2.5).
+- Verification used focused RED/GREEN interpreter tests and a warning-free
+  native C11 compiler-oracle fixture; native compilers were test oracles only.
+
 ## 2026-12-23 — Compound-literal control-statement scope
 
 - C11 N1570 §6.5.2.5 associates a block-scope compound literal with its enclosing

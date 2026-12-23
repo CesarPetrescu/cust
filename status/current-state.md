@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-23
 
+## 2026-12-23 — Fixed 2D double array compound literals
+
+Enabled fixed two-dimensional `double` array compound literals through direct
+`(double[R][C])` and typedef-derived forms. Removed only the three scalar
+parser guards; existing interpreter-owned row-major storage, row-pointer
+metadata, const/bounds/lifetime checks, and non-evaluating `sizeof` paths are
+reused. Added direct/typedef, initialization, address/write, safety, and
+warning-free native C11 fixture coverage. Focused tests (3), `c_compat`,
+formatting, strict Clippy, all Cargo tests (2,782 interpreter tests), both
+Docker services, Docker runtime output `10`, and `git diff --check` pass.
+Independent Codex review of the final diff returned `passed: true` with no
+security or logic findings.
+
 ## 2026-12-23 — Fixed 2D scalar-array compound literals
 
 Added fixed two-dimensional compound literals for `int`, `char`, and `_Bool`,

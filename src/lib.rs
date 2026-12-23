@@ -19704,26 +19704,18 @@ impl Parser {
                     (PointeeType::Void, _) => {
                         unreachable!("void arrays are rejected while parsing")
                     }
-                    (PointeeType::Scalar(elem_type), Some(columns)) => {
-                        if elem_type == CType::Double {
-                            return Err(Self::error_at(
-                                "multidimensional array casts are not supported".to_string(),
-                                &type_token,
-                            ));
-                        }
-                        Ok(Expr::Array2DLiteral {
-                            literal_id: self.allocate_compound_literal_id(),
-                            elem_type,
-                            rows: columns,
-                            columns: len,
-                            init: self.parse_two_dimensional_array_initializer(
-                                "two-dimensional array compound literal",
-                                columns,
-                                len,
-                            )?,
-                            read_only: compound_literal_read_only,
-                        })
-                    }
+                    (PointeeType::Scalar(elem_type), Some(columns)) => Ok(Expr::Array2DLiteral {
+                        literal_id: self.allocate_compound_literal_id(),
+                        elem_type,
+                        rows: columns,
+                        columns: len,
+                        init: self.parse_two_dimensional_array_initializer(
+                            "two-dimensional array compound literal",
+                            columns,
+                            len,
+                        )?,
+                        read_only: compound_literal_read_only,
+                    }),
                     (PointeeType::Scalar(elem_type), None) => Ok(Expr::ArrayLiteral {
                         elem_type,
                         len: Some(len),
@@ -19744,12 +19736,6 @@ impl Parser {
                 };
             }
             DeclType::Array2D(elem_type, rows, columns) => {
-                if elem_type == CType::Double {
-                    return Err(Self::error_at(
-                        "multidimensional array casts are not supported".to_string(),
-                        &type_token,
-                    ));
-                }
                 self.reject_pointer_to_array_cast_suffix()?;
                 self.reject_function_type_suffix("function casts")?;
                 self.expect_closing_paren_after("cast type")?;
@@ -19806,12 +19792,6 @@ impl Parser {
             self.reject_function_type_suffix("function casts")?;
             self.expect_closing_paren_after("cast type")?;
             if let Some(columns) = columns {
-                if ty == CType::Double {
-                    return Err(Self::error_at(
-                        "multidimensional array casts are not supported".to_string(),
-                        &type_token,
-                    ));
-                }
                 let rows = len.expect("fixed row count was checked above");
                 return Ok(Expr::Array2DLiteral {
                     literal_id: self.allocate_compound_literal_id(),
