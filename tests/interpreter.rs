@@ -11702,16 +11702,98 @@ int main(void) {
 }
 
 #[test]
+fn typedef_derived_two_dimensional_scalar_aggregate_fields_execute() {
+    for program in [
+        "typedef int Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{1, 2}, {3, 4}}}; return sample.values[1][0] == 3 ? 0 : 1; }",
+        "typedef double Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{1.5, 2.5}, {3.5, 4.5}}}; return sample.values[1][0] == 3.5 ? 0 : 1; }",
+        "typedef char Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{'A', 'B'}, {'C', 'D'}}}; return sample.values[1][0] == 'C' ? 0 : 1; }",
+        "typedef _Bool Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{1, 0}, {1, 1}}}; return sample.values[1][1] && !sample.values[0][1] ? 0 : 1; }",
+    ] {
+        assert_eq!(interpret(program).unwrap(), 0, "{program}");
+    }
+}
+
+#[test]
+fn typedef_derived_two_dimensional_fields_preserve_safety_and_non_evaluation() {
+    let program = r#"
+typedef int Row[2];
+struct Sample { Row values[3]; };
+int main(void) {
+    struct Sample sample = {{{1, 2}, {3, 4}, {5, 6}}};
+    int row = 0;
+    int element_size = sizeof(sample.values[row++]);
+    if (row != 0) return 10;
+    if (element_size != 2 * sizeof(int)) return 20;
+    if (sizeof(sample.values) != 6 * sizeof(int)) return 2;
+    sample.values[1][0] = 9;
+    return sample.values[1][0] == 9 ? 0 : 3;
+}
+"#;
+    assert_eq!(interpret(program).unwrap(), 0);
+
+    for (program, expected) in [
+        (
+            "typedef const int Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{1, 2}, {3, 4}}}; sample.values[0][0] = 9; return 0; }",
+            "cannot assign to const struct field 'values'",
+        ),
+        (
+            "typedef int Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{1, 2}, {3, 4}}}; const struct Sample *slot = &sample; slot->values[0][0] = 9; return 0; }",
+            "cannot assign through pointer to const",
+        ),
+        (
+            "typedef int Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{1, 2}, {3, 4}}}; return sample.values[2][0]; }",
+            "array field 'values' first dimension index 2 out of bounds for length 2",
+        ),
+        (
+            "typedef int Row[2]; struct Sample { Row values[2]; }; int main(void) { struct Sample sample = {{{1, 2}, {3, 4}}}; return sample.values[1][2]; }",
+            "array field 'values' second dimension index 2 out of bounds for length 2",
+        ),
+    ] {
+        assert_eq!(
+            interpret(program).unwrap_err().to_string(),
+            expected,
+            "{program}"
+        );
+    }
+}
+
+#[test]
+fn typedef_derived_aggregate_fields_reject_deeper_shapes_without_panicking() {
+    for (program, expected) in [
+        (
+            "typedef int Row[2]; struct Sample { Row values[2][3]; }; int main(void) { return 0; }",
+            "array struct fields with more than two dimensions are not supported",
+        ),
+        (
+            "typedef int Matrix[2][3]; struct Sample { Matrix values[4]; }; int main(void) { return 0; }",
+            "array struct fields with more than two dimensions are not supported",
+        ),
+        (
+            "struct Point { int x; }; typedef struct Point Row[2]; struct Sample { Row values[3]; }; int main(void) { return 0; }",
+            "multidimensional array struct fields are not supported",
+        ),
+    ] {
+        let error = interpret(program).unwrap_err().to_string();
+        assert!(
+            error.starts_with(expected),
+            "expected {expected:?}, got {error:?} for {program}"
+        );
+    }
+}
+
+#[test]
+fn typedef_derived_two_dimensional_int_aggregate_fields_execute() {
+    let program = "typedef int Row[2]; struct Sample { Row values[3]; }; int main(void) { struct Sample sample = {{{1, 2}, {3, 4}, {5, 6}}}; sample.values[2][1] += 1; return sample.values[2][1] == 7 ? 0 : 1; }";
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
 fn direct_double_aggregate_array_fields_support_two_dimensional_aliases() {
     let supported = "typedef double Matrix[2][3]; struct Sample { Matrix values; }; int main(void) { struct Sample sample = {{{1, 2, 3}, {4, 5, 6}}}; return sample.values[1][2] == 6.0 ? 0 : 1; }";
     assert_eq!(interpret(supported).unwrap(), 0);
 
-    let derived =
-        "typedef double Row[2]; struct Sample { Row values[3]; }; int main(void) { return 0; }";
-    assert_eq!(
-        interpret(derived).expect_err(derived).to_string(),
-        "double multidimensional aggregate array fields are not supported at line 1, column 50"
-    );
+    let derived = "typedef double Row[2]; struct Sample { Row values[3]; }; int main(void) { struct Sample sample = {{{1, 2}, {3, 4}, {5, 6}}}; return sample.values[2][1] == 6.0 ? 0 : 1; }";
+    assert_eq!(interpret(derived).unwrap(), 0);
 }
 
 #[test]
@@ -37511,6 +37593,14 @@ fn two_dimensional_array_typedef_supports_local_objects() {
 #[test]
 fn two_dimensional_array_typedefs_match_fixture() {
     let program = include_str!("fixtures/valid/fixed_two_dimensional_scalar_array_typedefs.c");
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn typedef_derived_two_dimensional_scalar_fields_match_fixture() {
+    let program =
+        include_str!("fixtures/compat/valid/typedef_derived_two_dimensional_scalar_fields.c");
 
     assert_eq!(interpret(program).unwrap(), 0);
 }

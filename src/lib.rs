@@ -13804,17 +13804,34 @@ impl Parser {
                                 self.previous(),
                             ));
                         }
-                        StructFieldType::Array(CType::Double, _) => {
+                        StructFieldType::Array(elem_type, columns) => {
+                            let rows = self.expect_array_len()?;
+                            self.expect_closing_bracket_after("struct array field length")?;
+                            if self.check(&Token::LBracket) {
+                                return Err(Self::error_at(
+                                    format!(
+                                        "array {keyword} fields with more than two dimensions are not supported"
+                                    ),
+                                    self.peek_located(),
+                                ));
+                            }
+                            StructFieldType::Array2D(elem_type, rows, columns)
+                        }
+                        StructFieldType::Array2D(_, _, _) => {
                             return Err(Self::error_at(
-                                "double multidimensional aggregate array fields are not supported"
-                                    .to_string(),
+                                format!(
+                                    "array {keyword} fields with more than two dimensions are not supported"
+                                ),
                                 self.previous(),
                             ));
                         }
-                        StructFieldType::Array(_, _)
-                        | StructFieldType::Array2D(_, _, _)
-                        | StructFieldType::StructArray(_, _) => {
-                            unreachable!("array field not built yet")
+                        StructFieldType::StructArray(_, _) => {
+                            return Err(Self::error_at(
+                                format!(
+                                    "multidimensional array {keyword} fields are not supported"
+                                ),
+                                self.previous(),
+                            ));
                         }
                     }
                 } else {

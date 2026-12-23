@@ -4,10 +4,10 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
-- None. The final fixed-2D-double-compound-literal run passed the complete
+- None. The final typedef-derived-2D-scalar-field run passed the complete
   Cargo and Docker gate. An initial formatting-only `cargo fmt --check` failure
   was corrected with `cargo fmt`, followed by a fresh independent review and a
-  fully passing final gate.
+  fully passing final gate. No active blocker remains.
 
 ### 2026-12-23 — Fixed 2D double compound literals
 

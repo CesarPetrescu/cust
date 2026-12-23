@@ -47,6 +47,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/fixed_two_dimensional_scalar_arrays.c",
     "tests/fixtures/compat/valid/fixed_two_dimensional_scalar_array_declaration_lists.c",
     "tests/fixtures/compat/valid/fixed_two_dimensional_scalar_array_typedefs.c",
+    "tests/fixtures/compat/valid/typedef_derived_two_dimensional_scalar_fields.c",
     "tests/fixtures/compat/valid/double_row_pointer_typedef_objects.c",
     "tests/fixtures/compat/valid/direct_double_row_pointer_functions.c",
     "tests/fixtures/compat/valid/direct_double_named_row_addresses.c",

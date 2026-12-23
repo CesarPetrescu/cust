@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-23 — Typedef-derived fixed 2D scalar aggregate fields completed
+
+Fixed 2D scalar fields can now be spelled as `typedef T Row[C]; struct S { Row
+values[R]; };` for `int`, `double`, `char`, and `_Bool`. The implementation
+reuses `Array2D` storage and preserves const, bounds, lifetime, and non-evaluating
+`sizeof` behavior. Arrays of aggregates, pointer arrays, row-pointer arrays, and
+shapes above two dimensions remain excluded; bounded arrays of row-pointer
+fields remain the next larger representation candidate. Native C11 parity and
+the complete local/Docker gate pass; see `status/current-state.md` and
+`references/cust-typedef-derived-two-dimensional-scalar-fields.md`.
+
 ## 2026-12-23 — Fixed 2D double array compound literals completed
 
 Direct and typedef-derived fixed two-dimensional `double` array compound

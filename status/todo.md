@@ -4,6 +4,18 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-23) — Typedef-derived fixed 2D scalar aggregate fields
+
+Enabled `typedef T Row[C]; struct S { Row values[R]; };` for all four supported
+scalar element types by composing alias metadata with the field suffix into the
+existing `Array2D` representation. Added execution, non-evaluation, const,
+bounds, deeper-shape, and native-oracle coverage; fixed the adjacent parser
+panics for deeper scalar and struct-array aliases. Focused tests, `c_compat`,
+all Cargo tests, both Docker services, runtime output `10`, and diff checks
+pass. The next recommended task remains bounded arrays of row-pointer fields,
+with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance
+tests; that larger representation slice was not started in this run.
+
 ### Completed (2026-12-23) — Fixed 2D double array compound literals
 
 Enabled direct and typedef-derived fixed two-dimensional `double` array

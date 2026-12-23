@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-23 — Typedef-derived fixed 2D scalar aggregate fields
+
+- `typedef T Row[C]; struct S { Row values[R]; };` is the C declarator composition
+  for `T values[R][C]`. Cust lowers the suffix to existing `Array2D` metadata;
+  no host layout, pointer, or new runtime storage is introduced.
+- Supported element types are `int`, `double`, `char`, and `_Bool`; fixed positive
+  dimensions and existing aggregate/const/bounds/lifetime rules apply. Arrays of
+  aggregates, pointer/row-pointer arrays, and higher ranks remain excluded.
+- Deeper alias shapes are rejected explicitly rather than reaching parser
+  `unreachable!()` arms. Acceptance uses focused RED/GREEN tests and a
+  warning-free native C11 fixture; see
+  `references/cust-typedef-derived-two-dimensional-scalar-fields.md`.
+
 ## 2026-12-23 — Fixed 2D double compound-literal representation
 
 - Supported shapes are fixed direct `(double[R][C]){...}` literals and

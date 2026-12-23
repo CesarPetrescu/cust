@@ -4,6 +4,21 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-23
 
+## 2026-12-23 — Typedef-derived fixed 2D scalar aggregate fields
+
+Added fixed 2D scalar aggregate fields composed from a one-dimensional array
+alias and a field suffix, such as `typedef int Row[2]; struct Sample { Row
+values[3]; };`. The parser now lowers this to the existing `Array2D` field
+representation for `int`, `double`, `char`, and `_Bool`, reusing initialization,
+copy, const, bounds, lifetime, row-decay, and non-evaluating `sizeof` paths.
+Deeper scalar/struct-array shapes now produce deliberate diagnostics instead of
+parser panics. Added focused valid/safety tests and a registered warning-free
+native C11 fixture. Focused tests, `c_compat`, formatting, strict Clippy, all
+Cargo tests (2,787 interpreter tests and 101 fuzz-safety tests), both Docker
+services, runtime output `10`, and `git diff --check` pass. Independent Codex
+review found no blocking semantic or security findings after the formatting
+correction. See `references/cust-typedef-derived-two-dimensional-scalar-fields.md`.
+
 ## 2026-12-23 — Fixed 2D double array compound literals
 
 Enabled fixed two-dimensional `double` array compound literals through direct
