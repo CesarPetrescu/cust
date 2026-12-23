@@ -2,6 +2,13 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-23 — Struct-array element owner and scaling closure
+
+- Supported shape: whole fixed-size 2D scalar array fields selected through fixed struct-array elements and nested field paths for the five bounded-memory intrinsics. Unions and complex/unsupported routes remain excluded.
+- Root cause of quadratic access: `indexed_struct_pointer` cloned the entire looked-up `Value` merely to inspect its pointer variant. It now clones only the pointer payload; the 256/512/1024-element direct-write probes scale approximately linearly.
+- Identity and stack safety: whole-object positions retain canonical root identity plus array-relative offsets. `ArrayPointerOwner` is boxed in pointer variants, preserving field provenance without overflowing the existing 256 KiB recursion-depth regression.
+- Reusable details and verification commands: `references/cust-struct-array-field-owner-metadata.md`. Independent re-review returned `AI_REVIEW:CLEAR`; the complete local/Docker gate passed.
+
 ## 2026-12-23 — Nested/arrow fixed 2D field classification
 
 - Admit only supported fixed-size `Array2D(bool|double|char|int)` metadata through nested struct fields and simple pointer-variable arrow expressions; complex routes and struct-array owners remain excluded.

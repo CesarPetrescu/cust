@@ -22118,19 +22118,19 @@ enum PointerValue {
     ArrayBase {
         array: Rc<RefCell<ArrayValue>>,
         source_name: Option<String>,
-        owner: Option<ArrayPointerOwner>,
+        owner: Option<Box<ArrayPointerOwner>>,
     },
     ArrayElement {
         array: Rc<RefCell<ArrayValue>>,
         source_name: Option<String>,
         index: usize,
-        owner: Option<ArrayPointerOwner>,
+        owner: Option<Box<ArrayPointerOwner>>,
     },
     Array2DRow {
         array: Rc<RefCell<ArrayValue>>,
         source_name: Option<String>,
         row: usize,
-        owner: Option<ArrayPointerOwner>,
+        owner: Option<Box<ArrayPointerOwner>>,
     },
     ObjectByte {
         base: Box<PointerValue>,
@@ -22142,13 +22142,40 @@ enum PointerValue {
 struct ArrayPointerOwner {
     scope_id: usize,
     name: String,
+    element_index: Option<usize>,
+    field_path: Vec<String>,
+}
+
+impl ArrayPointerOwner {
+    fn root(scope_id: usize, name: String) -> Box<Self> {
+        Box::new(Self {
+            scope_id,
+            name,
+            element_index: None,
+            field_path: Vec::new(),
+        })
+    }
+
+    fn field(
+        scope_id: usize,
+        name: String,
+        element_index: Option<usize>,
+        field_path: Vec<String>,
+    ) -> Box<Self> {
+        Box::new(Self {
+            scope_id,
+            name,
+            element_index,
+            field_path,
+        })
+    }
 }
 
 type CheckedArrayPointerIndex = (
     Rc<RefCell<ArrayValue>>,
     Option<String>,
     usize,
-    Option<ArrayPointerOwner>,
+    Option<Box<ArrayPointerOwner>>,
 );
 
 struct WholeStructScalarLocation {
@@ -25124,6 +25151,15 @@ impl Interpreter {
                 let metadata = self.aggregate_type_field_metadata(type_name, fields);
                 (metadata, union_path, None)
             }
+            Expr::StructElementGet { name, fields, .. } => {
+                let Some(Value::StructArray { type_name, .. }) = self.find_variable(name) else {
+                    return Ok(false);
+                };
+                let metadata = self.aggregate_type_field_metadata(type_name, fields);
+                let union_path =
+                    self.aggregate_type_field_path_has_union_container(type_name, fields);
+                (metadata, union_path, None)
+            }
             Expr::StructPtrGet { pointer, fields } => {
                 // Keep this slice to actual pointer variables. Complex arrow
                 // addresses and arithmetic retain their existing exclusions.
@@ -25308,7 +25344,7 @@ impl Interpreter {
         else {
             return Ok(None);
         };
-        self.ensure_array_pointer_owner_live(owner.as_ref())?;
+        self.ensure_array_pointer_owner_live(owner.as_deref())?;
         let (elem_type, columns) = {
             let array = array.borrow();
             let Some((_, columns)) = array.dimensions else {
@@ -26320,7 +26356,7 @@ impl Interpreter {
         let cell_size = self.scalar_memory_cell_size(base)?;
         let cells = match base {
             PointerValue::ArrayBase { array, owner, .. } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 let array = array.borrow();
                 if array.dimensions.is_some()
                     && (!matches!(
@@ -26341,7 +26377,7 @@ impl Interpreter {
                 owner,
                 ..
             } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 let array = array.borrow();
                 Self::character_sequence_array_end(&array, *index).saturating_sub(*index)
             }
@@ -27049,41 +27085,56 @@ impl Interpreter {
                 elements,
                 ..
             }) => {
-                for (index, fields) in elements.iter().enumerate() {
-                    if let Some((field_offset, ty)) = Self::whole_struct_find_array_offset(
+                let element_size = usize::try_from(
+                    self.struct_types
+                        .get(type_name)
+                        .ok_or_else(|| {
+                            CustError::new(format!("undefined struct type '{type_name}'"))
+                        })?
+                        .size(&self.struct_types)?,
+                )
+                .map_err(|_| CustError::new("whole-struct element size overflow"))?;
+                let position = |index: usize,
+                                fields: &HashMap<String, StructFieldValue>|
+                 -> CustResult<Option<(PointerValue, usize)>> {
+                    let Some((field_offset, ty)) = Self::whole_struct_find_array_offset(
                         &self.struct_types,
                         type_name,
                         fields,
                         array,
-                    )? {
-                        let element_size = usize::try_from(
-                            self.struct_types
-                                .get(type_name)
-                                .ok_or_else(|| {
-                                    CustError::new(format!("undefined struct type '{type_name}'"))
-                                })?
-                                .size(&self.struct_types)?,
-                        )
-                        .map_err(|_| CustError::new("whole-struct element size overflow"))?;
-                        let element_offset = index
-                            .checked_mul(element_size)
-                            .and_then(|offset| offset.checked_add(field_offset))
-                            .and_then(|offset| {
-                                cell_index
-                                    .checked_mul(ty.size() as usize)
-                                    .and_then(|cell_offset| offset.checked_add(cell_offset))
-                            })
-                            .ok_or_else(|| {
-                                CustError::new("whole-struct owned array position overflow")
-                            })?;
-                        return Ok(Some((
-                            PointerValue::StructElement {
-                                scope_id: owner.scope_id,
-                                name: owner.name.clone(),
-                                index: 0,
-                            },
-                            element_offset,
-                        )));
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    let element_offset = index
+                        .checked_mul(element_size)
+                        .and_then(|offset| offset.checked_add(field_offset))
+                        .and_then(|offset| {
+                            cell_index
+                                .checked_mul(ty.size() as usize)
+                                .and_then(|cell_offset| offset.checked_add(cell_offset))
+                        })
+                        .ok_or_else(|| {
+                            CustError::new("whole-struct owned array position overflow")
+                        })?;
+                    Ok(Some((
+                        PointerValue::StructElement {
+                            scope_id: owner.scope_id,
+                            name: owner.name.clone(),
+                            index: 0,
+                        },
+                        element_offset,
+                    )))
+                };
+                if let Some(index) = owner.element_index {
+                    let Some(fields) = elements.get(index) else {
+                        return Ok(None);
+                    };
+                    return position(index, fields);
+                }
+                for (index, fields) in elements.iter().enumerate() {
+                    if let Some(position) = position(index, fields)? {
+                        return Ok(Some(position));
                     }
                 }
                 Ok(None)
@@ -27378,9 +27429,29 @@ impl Interpreter {
                 let (type_name, pointer_fields) = self.find_struct_pointer_fields(pointer)?;
                 self.aggregate_field_path_has_union_container(&type_name, pointer_fields, fields)
             }
-            PointerValue::ArrayBase { array, .. }
-            | PointerValue::ArrayElement { array, .. }
-            | PointerValue::Array2DRow { array, .. } => {
+            PointerValue::ArrayBase { array, owner, .. }
+            | PointerValue::ArrayElement { array, owner, .. }
+            | PointerValue::Array2DRow { array, owner, .. } => {
+                if let Some(owner) = owner
+                    && !owner.field_path.is_empty()
+                {
+                    let value = self
+                        .scopes
+                        .iter()
+                        .find(|scope| scope.id == owner.scope_id)
+                        .and_then(|scope| scope.values.get(&owner.name))
+                        .or_else(|| self.static_value_by_scope(owner.scope_id, &owner.name));
+                    if let Some(type_name) = match value {
+                        Some(Value::Struct { type_name, .. })
+                        | Some(Value::StructArray { type_name, .. }) => Some(type_name),
+                        _ => None,
+                    } {
+                        return Ok(self.aggregate_type_field_path_has_union_container(
+                            type_name,
+                            &owner.field_path,
+                        ));
+                    }
+                }
                 Ok(self.array_pointer_targets_union_field(array))
             }
             _ => Ok(false),
@@ -34015,7 +34086,7 @@ impl Interpreter {
             return self.current_pointer_has_double_storage(base);
         }
         if let PointerValue::Array2DRow { array, owner, .. } = pointer {
-            self.ensure_array_pointer_owner_live(owner.as_ref())?;
+            self.ensure_array_pointer_owner_live(owner.as_deref())?;
             return Ok(array.borrow().elem_type == CType::Double);
         }
         Ok(match self.pointer_value_type(pointer)? {
@@ -34059,6 +34130,36 @@ impl Interpreter {
         }
     }
 
+    fn declared_struct_field_has_double_storage(
+        &self,
+        type_name: &str,
+        fields: &[String],
+    ) -> CustResult<Option<bool>> {
+        let Some((field_type, _, _)) = self.aggregate_type_field_metadata(type_name, fields)?
+        else {
+            return Ok(None);
+        };
+        match field_type {
+            StructFieldType::Scalar(ty) => Ok(Some(ty == CType::Double)),
+            StructFieldType::Array(ty, _) | StructFieldType::Array2D(ty, _, _) => {
+                Ok(Some(ty == CType::Double))
+            }
+            StructFieldType::Struct(nested_type) | StructFieldType::StructArray(nested_type, _) => {
+                Ok(Some(self.struct_types.get(&nested_type).is_some_and(
+                    |aggregate| {
+                        aggregate
+                            .fields
+                            .iter()
+                            .any(|field| field.ty.contains_double_storage(&self.struct_types))
+                    },
+                )))
+            }
+            StructFieldType::Pointer(_)
+            | StructFieldType::PointerOutput(_)
+            | StructFieldType::PointerOutputArray(_, _) => Ok(None),
+        }
+    }
+
     fn current_expr_has_double_storage(&self, expr: &Expr) -> CustResult<bool> {
         match expr {
             Expr::Var(name) => match self.find_variable(name) {
@@ -34089,6 +34190,11 @@ impl Interpreter {
                         return elements.get(index).map_or(Ok(false), |values| {
                             self.current_struct_field_has_double_storage(type_name, values, fields)
                         });
+                    }
+                    if let Some(result) =
+                        self.declared_struct_field_has_double_storage(type_name, fields)?
+                    {
+                        return Ok(result);
                     }
                     for values in elements {
                         if self
@@ -39133,7 +39239,39 @@ impl Interpreter {
     }
 
     fn non_evaluating_direct_scalar_field_memory_object(&self, expr: &Expr) -> CustResult<bool> {
-        self.direct_scalar_field_memory_object(expr)
+        let supported = self.direct_scalar_field_memory_object(expr)?;
+        if supported
+            && let Expr::StructElementGet {
+                name,
+                index,
+                fields,
+            } = expr
+            && matches!(self.find_variable(name), Some(Value::StructArray { .. }))
+        {
+            self.non_evaluating_two_dimensional_struct_field_element_type(
+                &Array2DFieldTarget::Element {
+                    name: name.clone(),
+                    index: index.clone(),
+                    fields: fields.clone(),
+                },
+                &[],
+            )?;
+            if let Some(offset) = Self::non_evaluating_array_offset(index)
+                && let Some(Value::StructArray { elements, .. }) = self.find_variable(name)
+            {
+                let out_of_bounds = match usize::try_from(offset) {
+                    Ok(index) => index >= elements.len(),
+                    Err(_) => true,
+                };
+                if offset < 0 || out_of_bounds {
+                    return Err(CustError::new(format!(
+                        "struct array '{name}' index {offset} out of bounds for length {}",
+                        elements.len()
+                    )));
+                }
+            }
+        }
+        Ok(supported)
     }
 
     fn non_evaluating_pointer_targets_aggregate_scalar_field(
@@ -44446,7 +44584,7 @@ impl Interpreter {
                 "pointer does not reference a two-dimensional array row",
             ));
         };
-        self.ensure_array_pointer_owner_live(owner.as_ref())?;
+        self.ensure_array_pointer_owner_live(owner.as_deref())?;
         let columns = array
             .borrow()
             .dimensions
@@ -44628,9 +44766,14 @@ impl Interpreter {
             return fallback();
         };
         let Some(element_index) = Self::non_evaluating_array_index(index) else {
-            // A non-constant index cannot select one stored pointer without
-            // evaluating the expression. Check every possible element instead of
-            // treating the union container itself as union-backed pointee storage.
+            // Only pointer fields need per-element provenance. Other field
+            // shapes have the same declared union ancestry in every element.
+            if !matches!(
+                self.aggregate_type_field_metadata(type_name, fields),
+                Ok(Some((StructFieldType::Pointer(_), _, _)))
+            ) {
+                return self.aggregate_type_field_path_has_union_container(type_name, fields);
+            }
             return elements.iter().any(|field_map| {
                 if let Ok((_, StructFieldValue::Pointer { pointer, .. })) =
                     Self::nested_field_value(type_name, field_map, fields)
@@ -47877,7 +48020,7 @@ impl Interpreter {
     fn find_array_pointer_owner(
         &self,
         array: &Rc<RefCell<ArrayValue>>,
-    ) -> Option<ArrayPointerOwner> {
+    ) -> Option<Box<ArrayPointerOwner>> {
         if self
             .function_name_arrays
             .values()
@@ -47891,17 +48034,12 @@ impl Interpreter {
                 .iter()
                 .find(|(_, value)| Self::value_contains_array(value, array))
             {
-                return Some(ArrayPointerOwner {
-                    scope_id: scope.id,
-                    name: name.clone(),
-                });
+                return Some(ArrayPointerOwner::root(scope.id, name.clone()));
             }
         }
         self.static_locals.values().find_map(|storage| {
-            Self::value_contains_array(&storage.value, array).then(|| ArrayPointerOwner {
-                scope_id: storage.scope_id,
-                name: storage.name.clone(),
-            })
+            Self::value_contains_array(&storage.value, array)
+                .then(|| ArrayPointerOwner::root(storage.scope_id, storage.name.clone()))
         })
     }
 
@@ -47959,7 +48097,10 @@ impl Interpreter {
             .find(|scope| scope.id == owner.scope_id)
             .and_then(|scope| scope.values.get(&owner.name))
             .or_else(|| self.static_value_by_scope(owner.scope_id, &owner.name));
-        matches!(value, Some(Value::Struct { .. }))
+        matches!(
+            value,
+            Some(Value::Struct { .. } | Value::StructArray { .. })
+        )
     }
 
     fn attach_array_pointer_owner(&self, pointer: PointerValue) -> PointerValue {
@@ -48052,13 +48193,13 @@ impl Interpreter {
             }
             PointerValue::ArrayBase { array, owner, .. }
             | PointerValue::ArrayElement { array, owner, .. } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 Ok(Some(PointeeType::Scalar(array.borrow().elem_type)))
             }
             PointerValue::Array2DRow {
                 source_name, owner, ..
             } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 Err(CustError::new(match source_name {
                     Some(name) => {
                         format!("two-dimensional array '{name}' does not decay to a scalar pointer")
@@ -48285,7 +48426,7 @@ impl Interpreter {
                 && columns == expected_columns
                 && self.is_direct_whole_flat_array_base(&pointer)
             {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 return Ok(PointerValue::Array2DRow {
                     array: Rc::clone(array),
                     source_name: source_name.clone(),
@@ -48724,7 +48865,7 @@ impl Interpreter {
         if matches!(expected, PointeeType::Void)
             && let PointerValue::Array2DRow { owner, .. } = pointer
         {
-            self.ensure_array_pointer_owner_live(owner.as_ref())?;
+            self.ensure_array_pointer_owner_live(owner.as_deref())?;
             return Ok(());
         }
         let Some(actual) = self.pointer_value_type(pointer)? else {
@@ -48822,7 +48963,7 @@ impl Interpreter {
         match pointer {
             PointerValue::Null => Ok(()),
             PointerValue::Array2DRow { array, owner, .. } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 let array = array.borrow();
                 let Some((_, actual_columns)) = array.dimensions else {
                     return Err(CustError::new(
@@ -49429,7 +49570,7 @@ impl Interpreter {
             .id;
         let name = format!("__cust_compound_array#{}", self.next_compound_literal_id);
         self.next_compound_literal_id += 1;
-        let owner = Some(ArrayPointerOwner { scope_id, name });
+        let owner = Some(ArrayPointerOwner::root(scope_id, name));
         Ok(PointerValue::ArrayBase {
             array,
             source_name: None,
@@ -49659,7 +49800,7 @@ impl Interpreter {
                             array: Rc::clone(value),
                             source_name: Some(name.clone()),
                             row: 0,
-                            owner: Some(ArrayPointerOwner { scope_id, name }),
+                            owner: Some(ArrayPointerOwner::root(scope_id, name)),
                         })
                     }
                     StructFieldValue::Array { value, .. } => Ok(PointerValue::ArrayBase {
@@ -51352,16 +51493,6 @@ impl Interpreter {
         })
     }
 
-    fn find_struct_element_array_field_base_pointer(
-        &mut self,
-        name: &str,
-        index: &Expr,
-        fields: &[String],
-    ) -> CustResult<PointerValue> {
-        let element_pointer = self.indexed_struct_element_pointer(name, index)?;
-        self.find_struct_pointer_array_field_base_pointer(&element_pointer, fields)
-    }
-
     fn direct_struct_aggregate_array_field_type(
         &self,
         name: &str,
@@ -51697,18 +51828,23 @@ impl Interpreter {
         }
         let array = self.find_struct_pointer_array_field(pointer, fields)?;
         let source_name = Some(Self::field_path_label(fields).to_string());
+        let owner = Self::struct_pointer_source(pointer).ok().flatten().map(
+            |(scope_id, name, element_index)| {
+                ArrayPointerOwner::field(scope_id, name, element_index, fields.to_vec())
+            },
+        );
         if array.borrow().dimensions.is_some() {
             return Ok(PointerValue::Array2DRow {
                 array,
                 source_name,
                 row: 0,
-                owner: None,
+                owner,
             });
         }
         Ok(PointerValue::ArrayBase {
             array,
             source_name,
-            owner: None,
+            owner,
         })
     }
 
@@ -51754,12 +51890,13 @@ impl Interpreter {
                 )),
             };
         }
-        let Some(Value::Pointer { pointer, ty, .. }) = self.find_variable(name).cloned() else {
+        let Some(Value::Pointer { pointer, ty, .. }) = self.find_variable(name) else {
             return Ok(None);
         };
         if !matches!(ty, PointeeType::Struct(_)) {
             return Ok(None);
         }
+        let pointer = pointer.clone();
         let index_value = self.eval_array_subscript(index)?;
         if index_value == 0
             && matches!(
@@ -53591,7 +53728,7 @@ impl Interpreter {
                         "pointer does not reference a two-dimensional array row",
                     ));
                 };
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 let columns = array
                     .borrow()
                     .dimensions
@@ -54159,14 +54296,12 @@ impl Interpreter {
                 index,
                 fields,
             } => {
-                if matches!(
-                    self.struct_element_expr_field_metadata(name, index, fields)?,
-                    Some((StructFieldType::Pointer(_), _, _))
-                ) {
-                    let element_pointer = self.indexed_struct_element_pointer(name, index)?;
+                let metadata = self.struct_element_expr_field_metadata(name, index, fields)?;
+                let element_pointer = self.indexed_struct_element_pointer(name, index)?;
+                if matches!(metadata, Some((StructFieldType::Pointer(_), _, _))) {
                     self.read_struct_pointer_pointer_field(&element_pointer, fields)
                 } else {
-                    self.find_struct_element_array_field_base_pointer(name, index, fields)
+                    self.find_struct_pointer_array_field_base_pointer(&element_pointer, fields)
                         .map_err(|_| {
                             CustError::new(format!(
                                 "struct field '{}' is not a pointer",
@@ -55615,10 +55750,10 @@ impl Interpreter {
         &self,
         array: &Rc<RefCell<ArrayValue>>,
         source_name: Option<String>,
-        owner: Option<ArrayPointerOwner>,
+        owner: Option<Box<ArrayPointerOwner>>,
         row: i64,
     ) -> CustResult<PointerValue> {
-        self.ensure_array_pointer_owner_live(owner.as_ref())?;
+        self.ensure_array_pointer_owner_live(owner.as_deref())?;
         let rows = array
             .borrow()
             .dimensions
@@ -55716,10 +55851,10 @@ impl Interpreter {
         &self,
         array: &Rc<RefCell<ArrayValue>>,
         source_name: Option<String>,
-        owner: Option<ArrayPointerOwner>,
+        owner: Option<Box<ArrayPointerOwner>>,
         index: i64,
     ) -> CustResult<PointerValue> {
-        self.ensure_array_pointer_owner_live(owner.as_ref())?;
+        self.ensure_array_pointer_owner_live(owner.as_deref())?;
         let len = array.borrow().elements.len();
         let Ok(index_usize) = usize::try_from(index) else {
             return Err(CustError::new(format!(
@@ -55778,7 +55913,7 @@ impl Interpreter {
                 fields,
             } => self.read_struct_field_pointer(*scope_id, name, *element_index, fields),
             PointerValue::ArrayBase { array, owner, .. } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 let array = array.borrow();
                 array.elements.first().copied().ok_or_else(|| {
                     CustError::new("array pointer index 0 out of bounds for length 0")
@@ -55790,7 +55925,7 @@ impl Interpreter {
                 owner,
                 ..
             } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 Ok(array.borrow().elements[*index])
             }
             PointerValue::Array2DRow { .. } => Err(CustError::new(
@@ -56051,7 +56186,7 @@ impl Interpreter {
                 source_name,
                 owner,
             } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 let len = array.borrow().elements.len();
                 let Ok(index) = usize::try_from(index_value) else {
                     return Err(CustError::new(format!(
@@ -56071,7 +56206,7 @@ impl Interpreter {
                 index: base_index,
                 owner,
             } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(owner.as_deref())?;
                 let len = array.borrow().elements.len();
                 let candidate = (*base_index as i64)
                     .checked_add(index_value)
@@ -56227,7 +56362,7 @@ impl Interpreter {
             }
             None => return Err(CustError::new(format!("undefined variable '{name}'"))),
         };
-        self.ensure_array_pointer_owner_live(owner.as_ref())?;
+        self.ensure_array_pointer_owner_live(owner.as_deref())?;
         let (rows, columns) = array
             .borrow()
             .dimensions
@@ -57059,7 +57194,7 @@ impl Interpreter {
             PointerValue::ArrayBase { owner, .. }
             | PointerValue::ArrayElement { owner, .. }
             | PointerValue::Array2DRow { owner, .. } => {
-                self.ensure_array_pointer_owner_live(owner.as_ref())
+                self.ensure_array_pointer_owner_live(owner.as_deref())
             }
             _ => self.pointer_value_type(pointer).map(|_| ()),
         }
@@ -57147,8 +57282,8 @@ impl Interpreter {
                     ..
                 },
             ) => {
-                self.ensure_array_pointer_owner_live(left_owner.as_ref())?;
-                self.ensure_array_pointer_owner_live(right_owner.as_ref())?;
+                self.ensure_array_pointer_owner_live(left_owner.as_deref())?;
+                self.ensure_array_pointer_owner_live(right_owner.as_deref())?;
                 if !Rc::ptr_eq(left_array, right_array) {
                     return Err(CustError::new(
                         "cannot subtract pointers to different arrays",
@@ -59207,10 +59342,7 @@ impl Interpreter {
                                 self.call_depth,
                             ));
                         }
-                        let owner = Some(ArrayPointerOwner {
-                            scope_id,
-                            name: name.clone(),
-                        });
+                        let owner = Some(ArrayPointerOwner::root(scope_id, name.clone()));
                         if is_two_dimensional {
                             Ok(PointerValue::Array2DRow {
                                 array,

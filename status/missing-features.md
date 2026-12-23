@@ -2,6 +2,12 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-23 — Struct-array element fixed 2D field objects completed
+
+Completed bounded-memory support for fixed-size 2D scalar array fields through fixed struct-array elements and nested field paths. The slice covers all five bounded-memory intrinsics, selected-element identity, runtime and non-evaluating bounds/const/overlap/lifetime checks, and a registered native fixture. Unions and unsupported complex routes remain excluded. The earlier statement that struct-array owners were excluded is superseded by this entry.
+
+Also completed the continuation's correctness/performance closure: canonical whole-object pointer identity is preserved, owner metadata is boxed to prevent host-stack overflow, and clone avoidance restores linear struct-array field access. The new scaling regression, existing identity/depth regressions, focused tests, independent `AI_REVIEW:CLEAR`, and full local/Docker gate pass. Next candidate: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.
+
 ## 2026-12-23 — Nested/arrow fixed 2D field objects completed
 
 Bounded-memory intrinsics now accept whole fixed-size `Array2D(bool|double|char|int)` field objects through nested `StructGet` paths and simple pointer-variable `StructPtrGet` routes. The classifier preserves owner/path metadata for runtime and non-evaluating validation, rejects unions and struct-array owners, and keeps complex arrow expressions and unsupported shapes excluded. An expired-union regression verifies that lifetime/provenance errors propagate instead of being treated as non-union storage. The registered native fixture and full local/Docker gate pass; see `references/cust-bounded-memory-nested-arrow-field-objects.md`. Next candidate: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.

@@ -6,6 +6,10 @@ Use this file to log blockers that need user input or deeper research.
 
 - None.
 
+### 2026-12-23 — Struct-array continuation review resolved
+
+Independent review reproduced non-canonical struct-array pointer identity/overlap and a host-stack abort in the existing union-provenance depth test. Restoring canonical root identity with array-relative offsets fixed the identity regression; boxing `ArrayPointerOwner` fixed the stack regression without changing the explicit depth limit. Avoiding the whole-`Value` clone in `indexed_struct_pointer` also removed the quadratic field-access path. Focused RED/GREEN regressions, independent re-review (`AI_REVIEW:CLEAR`), and the complete local/Docker gate pass. No active blocker remains.
+
 ### 2026-12-23 — Nested/arrow review continuation resolved
 
 The preserved review found an expired-union bypass in non-evaluating validation. Propagating provenance errors after supported `Array2D` classification fixed the regression; an over-broad propagation path was narrowed before the metadata guard. A later patch-only lifetime concern was reviewed against existing project policy, which intentionally rejects expired owners during bounded-memory validation. The final patch-only independent review returned `AI_REVIEW:CLEAR`, and the complete canonical gate passed. No active blocker remains.

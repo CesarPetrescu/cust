@@ -24237,6 +24237,64 @@ fn bounded_memory_nested_and_arrow_two_dimensional_field_objects() {
 }
 
 #[test]
+fn struct_array_element_field_access_scales_linearly() {
+    fn run(len: usize) -> std::time::Duration {
+        let program = format!(
+            "struct Box {{ int values[2][2]; }}; int main(void) {{ struct Box boxes[{len}]; int i = 0; for (i = 0; i < {len}; i++) {{ boxes[i].values[0][0] = i; }} return boxes[{}].values[0][0] == 0; }}",
+            len - 1
+        );
+        let started = std::time::Instant::now();
+        assert_eq!(interpret(&program).expect(&program), 0);
+        started.elapsed()
+    }
+
+    let shallow = run(256);
+    let deep = run(1024);
+    let allowed = (shallow * 8).max(std::time::Duration::from_millis(100));
+    assert!(
+        deep < allowed,
+        "struct-array element field access scaled nonlinearly: {shallow:?} at 256 elements and {deep:?} at 1024 elements"
+    );
+}
+
+#[test]
+fn bounded_memory_struct_array_element_two_dimensional_field_objects() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        struct Box { int values[2][2]; };
+        struct Outer { struct Box inner; };
+        int marker = 0;
+        int mark(void) { marker += 1; return 0; }
+        int main(void) {
+            struct Box source[2] = {{{{1, 2}, {3, 4}}}, {{{0}}}};
+            struct Box destination[2] = {{{{0}}}, {{{0}}}};
+            struct Outer moved[2] = {{{{{0}}}}, {{{{0}}}}};
+            if (memcpy(destination[0].values, source[0].values,
+                       sizeof(source[0].values)) != destination[0].values) return 1;
+            if (destination[0].values[1][1] != 4 || destination[1].values[0][0] != 0) return 2;
+            if (memcmp(destination[0].values, source[0].values,
+                       sizeof(source[0].values)) != 0) return 3;
+            if (memmove(moved[0].inner.values, destination[0].values,
+                        sizeof(moved[0].inner.values)) != moved[0].inner.values) return 4;
+            if (moved[0].inner.values[0][0] != 1 || moved[0].inner.values[1][0] != 3) return 5;
+            if (memset(destination[0].values, 0, sizeof(destination[0].values)) !=
+                destination[0].values) return 6;
+            if (memchr(destination[0].values, 0, sizeof(destination[0].values)) == 0) return 7;
+            if (sizeof(memset(destination[mark()].values, mark(), 0)) != sizeof(void *)) return 8;
+            if (sizeof(memchr(moved[mark()].inner.values, mark(), 0)) != sizeof(void *)) return 9;
+            return marker != 0 || destination[0].values[0][0] != 0 ||
+                moved[0].inner.values[0][0] != 1;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
 fn bounded_memory_nested_and_arrow_field_objects_preserve_non_evaluation() {
     let program = r#"
         void *memset(void *, int, unsigned long int);
@@ -24325,6 +24383,111 @@ fn bounded_memory_nested_and_arrow_field_objects_preserve_safety() {
             int main(void) {
                 union Box value = {{{{1}}}};
                 memset(value.values, 0, sizeof(value.values));
+                return 0;
+            }
+        "#,
+    ];
+    for program in excluded {
+        assert!(interpret(program).is_err(), "{program}");
+    }
+}
+
+#[test]
+fn bounded_memory_struct_array_element_two_dimensional_field_objects_match_compiler_oracle_fixture()
+{
+    let program = include_str!(
+        "fixtures/compat/valid/bounded_memory_struct_array_element_two_dimensional_field_objects.c"
+    );
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_struct_array_element_field_objects_keep_selected_element_identity() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memset(void *, int, unsigned long int);
+        struct Box { int values[2][2]; };
+        int main(void) {
+            struct Box boxes[3] = {{{{1}}}, {{{2}}}, {{{3}}}};
+            memset(boxes[1].values, 0, sizeof(boxes[1].values));
+            if (boxes[0].values[0][0] != 1) return 1;
+            if (boxes[1].values[0][0] != 0) return 2;
+            if (boxes[2].values[0][0] != 3) return 3;
+            memcpy(boxes[2].values, boxes[0].values, sizeof(boxes[2].values));
+            return boxes[2].values[0][0] == 1 ? 0 : 4;
+        }
+    "#;
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn bounded_memory_struct_array_element_field_objects_preserve_safety() {
+    let cases = [
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { int values[2][2]; }; int main(void) { struct Box boxes[2] = {{{{1}}}, {{{0}}}}; memset(boxes[0].values, 0, sizeof(boxes[0].values) + 1); return 0; }",
+            "requires 33 bytes, but only 32 bytes are available",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { const int values[2][2]; }; int main(void) { struct Box boxes[2] = {{{{1}}}, {{{0}}}}; memset(boxes[0].values, 0, sizeof(boxes[0].values)); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { int values[2][2]; }; int main(void) { const struct Box boxes[2] = {{{{1}}}, {{{0}}}}; memset(boxes[0].values, 0, sizeof(boxes[0].values)); return 0; }",
+            "cannot discard const qualifier from pointer target",
+        ),
+        (
+            "void *memcpy(void *, const void *, unsigned long int); struct Box { int values[2][2]; }; int main(void) { struct Box boxes[2] = {{{{1}}}, {{{0}}}}; memcpy(boxes[0].values, boxes[0].values, sizeof(boxes[0].values)); return 0; }",
+            "overlap",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { int values[2][2]; }; int main(void) { struct Box boxes[2] = {{{{1}}}, {{{0}}}}; memset(boxes[2].values, 0, 0); return 0; }",
+            "out of bounds",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { int values[2][2]; }; int main(void) { struct Box boxes[2] = {{{{1}}}, {{{0}}}}; return sizeof(memset(boxes[2].values, 0, 0)); }",
+            "out of bounds",
+        ),
+        (
+            "void *memset(void *, int, unsigned long int); struct Box { int values[2][2]; }; int main(void) { struct Box boxes[2] = {{{{1}}}, {{{0}}}}; return sizeof(memset(boxes[\"x\"].values, 0, 0)); }",
+            "array subscript requires an integer value",
+        ),
+    ];
+    for (program, expected) in cases {
+        let error = interpret(program).unwrap_err().to_string();
+        assert!(error.contains(expected), "{program}: {error}");
+    }
+
+    let expired = r#"
+        void *memchr(const void *, int, unsigned long int);
+        struct Box { int values[2][2]; };
+        void *expired(void) {
+            struct Box boxes[2] = {{{{1}}}, {{{0}}}};
+            return memchr(boxes[0].values, 0, sizeof(boxes[0].values));
+        }
+        int main(void) { return memchr(expired(), 0, 1) != 0; }
+    "#;
+    let error = interpret(expired).unwrap_err().to_string();
+    assert!(error.contains("out-of-scope"), "{error}");
+
+    let excluded = [
+        r#"
+            void *memset(void *, int, unsigned long int);
+            struct Box { int values[2][2]; };
+            int main(void) {
+                struct Box boxes[2] = {{{{1}}}, {{{0}}}};
+                struct Box *pointer = &boxes[0];
+                memset(pointer->values, 0, sizeof(pointer->values));
+                return 0;
+            }
+        "#,
+        r#"
+            void *memset(void *, int, unsigned long int);
+            union Box { int values[2][2]; };
+            int main(void) {
+                union Box boxes[2] = {{{{1}}}, {{{0}}}};
+                memset(boxes[0].values, 0, sizeof(boxes[0].values));
                 return 0;
             }
         "#,

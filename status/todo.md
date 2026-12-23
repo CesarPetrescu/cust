@@ -4,9 +4,13 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-23) — Struct-array element fixed 2D field objects
+
+Added bounded-memory support for fixed-size 2D scalar fields accessed through fixed struct-array elements and nested paths, with selected-element identity, const/bounds/overlap/lifetime checks, non-evaluating support, interpreter regressions, and a registered native fixture. The continuation closed review findings by restoring canonical pointer identity, boxing owner metadata to preserve the recursion-depth stack bound, and avoiding whole-struct-array clones that caused quadratic field access. Added a linear-scaling regression; focused identity/depth tests, independent `AI_REVIEW:CLEAR`, all 2,720 interpreter tests, strict Clippy, both Docker services, runtime output `10`, and diff checks pass. Next recommended task: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.
+
 ### Completed (2026-12-23) — Nested/arrow fixed 2D field objects
 
-Added whole-object bounded-memory support for fixed-size 2D scalar fields selected through nested struct fields and simple pointer-variable arrow expressions. Runtime and non-evaluating routes preserve owner identity and safety checks; unions, struct-array owners, complex arrows, and unsupported shapes remain excluded. Added expired-union and native-fixture coverage. Full Cargo tests (2,715 interpreter tests), formatting, strict Clippy, both Docker services, runtime output `10`, and final independent review passed. Next recommended task: bounded arrays of row-pointer fields, with per-element width/owner/const/bounds/lifetime and non-evaluation acceptance tests.
+Added whole-object bounded-memory support for fixed-size 2D scalar fields selected through nested struct fields and simple pointer-variable arrow expressions. Runtime and non-evaluating routes preserve owner identity and safety checks; unions, struct-array owners, complex arrows, and unsupported shapes remain excluded. Added expired-union and native-fixture coverage. Full Cargo tests (2,715 interpreter tests), formatting, strict Clippy, both Docker services, runtime output `10`, and final independent review passed. The struct-array-element completion above supersedes this earlier next-task recommendation.
 
 ### Completed (2026-12-22) — Explicit row-pointer bounded-memory objects
 

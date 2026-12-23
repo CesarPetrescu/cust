@@ -4,6 +4,12 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-23
 
+## 2026-12-23 — Struct-array element fixed 2D field objects
+
+Bounded-memory intrinsics now support whole fixed-size 2D scalar array fields selected through fixed struct-array elements, including nested field paths. Runtime and non-evaluating validation preserve selected-element owner/path identity, constness, bounds, overlap, and lifetime checks; unions and unsupported complex routes remain excluded. Added interpreter regressions, a linear-scaling regression, and a registered native C11 fixture covering `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr`.
+
+The continuation also fixed two review blockers: whole-object pointers again use canonical root identity with array-relative offsets, and `ArrayPointerOwner` is boxed so the existing 256 KiB recursion-depth regression cannot overflow the host stack. Avoiding a whole-`Value` clone in `indexed_struct_pointer` removed quadratic struct-array field access; 256/512/1024-element direct-write probes became approximately linear. Independent final review returned `AI_REVIEW:CLEAR`. The complete gate passed formatting, strict Clippy, all Cargo tests (2,720 interpreter tests), both Docker services, runtime output `10`, and `git diff --check`.
+
 ## 2026-12-23 — Nested/arrow fixed 2D field objects
 
 Whole fixed-size `Array2D` scalar objects now support bounded-memory intrinsics when selected through nested struct fields or a simple pointer-variable `->` route. Classification is metadata-only for non-evaluating calls and preserves owner identity, const, bounds, overlap, and lifetime checks. Union paths, struct-array owners, complex arrow expressions, and unsupported element/rank shapes remain excluded. Added an expired-union regression ensuring provenance errors are not suppressed, plus a registered native fixture covering `memcpy`, `memcmp`, `memmove`, `memset`, and `memchr`. The full canonical gate passed: formatting, strict Clippy, all Cargo tests (2,715 interpreter tests), both Docker services, runtime output `10`, and independent final review returned `AI_REVIEW:CLEAR`.
