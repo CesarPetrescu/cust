@@ -2,6 +2,17 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-24 — Row-pointer-array `sizeof` validation
+
+- Native C11 relationships used by the fixture are `sizeof(array_of_row_ptrs) ==
+  N * sizeof(row_pointer)` and `sizeof(row_pointer[0]) == C * sizeof(element)`;
+  Cust uses its deterministic pointer size 8 rather than host ABI layout.
+- `sizeof` remains non-evaluating, but semantic validation must still walk both
+  operands of comma expressions and nested subscript bases so invalid row-pointer
+  arithmetic cannot be hidden by folding.
+- Focused native-oracle and interpreter tests are the verification boundary;
+  no host addresses or compiler-backed runtime path are used.
+
 ## 2026-12-23 — Typedef-derived fixed 2D scalar aggregate fields
 
 - `typedef T Row[C]; struct S { Row values[R]; };` is the C declarator composition

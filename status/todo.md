@@ -4,6 +4,16 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-24) — Row-pointer-array initializer and `sizeof` slice
+
+Completed direct/typedef-derived/aggregate-field row-pointer arrays, nested
+initializer continuation, whole-element replacement, and pointer/row sizing.
+Added invalid arithmetic validation for runtime and constant `sizeof`, including
+comma left operands. The next candidate remains a bounded semantic slice with
+per-element ownership, const, lifetime, and non-evaluation acceptance tests;
+do not start a broad representation rewrite without a focused repro.
+
+
 ### Completed (2026-12-23) — Typedef-derived fixed 2D scalar aggregate fields
 
 Enabled `typedef T Row[C]; struct S { Row values[R]; };` for all four supported

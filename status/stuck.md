@@ -4,6 +4,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- None in the Cust implementation. The preserved parser/interpreter mismatch
+  and the comma-left `sizeof` validation defect were reproduced and fixed.
+  Independent review tooling was attempted, but its final response could not
+  be published because of CLI authentication; this is a review-process
+  limitation, not a verified product blocker.
+
+
 - None. The final typedef-derived-2D-scalar-field run passed the complete
   Cargo and Docker gate. An initial formatting-only `cargo fmt --check` failure
   was corrected with `cargo fmt`, followed by a fresh independent review and a

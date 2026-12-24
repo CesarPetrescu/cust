@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-24 — Row-pointer-array objects completed; remaining boundaries
+
+Direct, typedef-derived, and aggregate-field arrays of pointers to fixed rows
+now have execution, initialization, const/bounds/lifetime, and non-evaluating
+`sizeof` coverage. Whole-array addresses, recursive pointer derivatives,
+pointer arrays, and shapes above the supported fixed two-dimensional boundary
+remain excluded. The registered native C11 fixture covers the supported
+storage and size relationships.
+
 ## 2026-12-23 — Typedef-derived fixed 2D scalar aggregate fields completed
 
 Fixed 2D scalar fields can now be spelled as `typedef T Row[C]; struct S { Row

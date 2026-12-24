@@ -21525,6 +21525,227 @@ fn pointer_to_row_typedef_aggregate_fields_support_direct_access() {
 }
 
 #[test]
+fn direct_row_pointer_arrays_support_assignment_and_indexed_reads() {
+    let program = r#"
+        int main(void) {
+            int values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            int (*rows[2])[3];
+            rows[0] = values;
+            rows[1] = values + 1;
+            return rows[1][0][2];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(6));
+}
+
+#[test]
+fn aggregate_row_pointer_array_fields_preserve_size_const_and_bounds() {
+    let valid = r#"
+        struct View {
+            int (*rows[2])[2];
+        };
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            struct View view;
+            view.rows[0] = values;
+            view.rows[1] = view.rows[0] + 1;
+            int marker = 0;
+            if (sizeof(view.rows) != 2 * sizeof(view.rows[0])) return 1;
+            if (sizeof(view.rows[0][0]) != 2 * sizeof(int)) return 2;
+            if (sizeof(view.rows[marker++][marker++][marker++]) != sizeof(int)) return 3;
+            if (marker != 0) return 4;
+            return view.rows[1][0][1] == 4 ? 0 : 5;
+        }
+    "#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    let const_slot = r#"
+        struct View {
+            int (* const rows[1])[2];
+        };
+        int main(void) {
+            int values[1][2] = {{1, 2}};
+            struct View view;
+            view.rows[0] = values;
+            return 0;
+        }
+    "#;
+    assert!(
+        interpret(const_slot)
+            .unwrap_err()
+            .to_string()
+            .contains("const")
+    );
+
+    let const_pointee = r#"
+        struct View {
+            const int (*rows[1])[2];
+        };
+        int main(void) {
+            int values[1][2] = {{1, 2}};
+            struct View view;
+            view.rows[0] = values;
+            view.rows[0][0][0] = 9;
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(const_pointee).unwrap_err().to_string(),
+        "cannot assign through pointer to const"
+    );
+
+    let bounds = r#"
+        struct View {
+            int (*rows[1])[2];
+        };
+        int main(void) {
+            int values[1][2] = {{1, 2}};
+            struct View view;
+            view.rows[0] = values;
+            return view.rows[0][1][0];
+        }
+    "#;
+    assert!(
+        interpret(bounds)
+            .unwrap_err()
+            .to_string()
+            .contains("out of bounds")
+    );
+}
+
+#[test]
+fn nested_aggregate_row_pointer_array_fields_support_indirect_access() {
+    let program = r#"
+        struct View {
+            int (*rows[2])[3];
+        };
+        struct Outer {
+            struct View views[2];
+        };
+        int main(void) {
+            int values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            struct Outer outer;
+            outer.views[0].rows[0] = values;
+            outer.views[1].rows[1] = values + 1;
+            struct Outer *slot = &outer;
+            slot->views[0].rows[1] = values + 1;
+            return outer.views[1].rows[1][0][2]
+                + slot->views[0].rows[1][0][2];
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(12));
+}
+
+#[test]
+fn aggregate_row_pointer_array_fields_support_assignment_and_indexed_reads() {
+    let program = r#"
+        struct View {
+            int (*rows[2])[3];
+        };
+        int main(void) {
+            int values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            struct View view;
+            view.rows[0] = values;
+            view.rows[1] = values + 1;
+            return view.rows[1][0][2];
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(6));
+}
+
+#[test]
+fn typedef_derived_row_pointer_arrays_support_assignment_and_indexed_reads() {
+    let program = r#"
+        typedef int Row[3];
+        int main(void) {
+            int values[2][3] = {{1, 2, 3}, {4, 5, 6}};
+            Row *rows[2];
+            rows[0] = values;
+            rows[1] = values + 1;
+            return rows[1][0][2];
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(6));
+}
+
+#[test]
+fn direct_row_pointer_arrays_support_all_scalar_element_types() {
+    let program = r#"
+        int main(void) {
+            int iv[1][2] = {{3, 4}};
+            int (*ir[1])[2];
+            ir[0] = iv;
+            if (ir[0][0][1] != 4) return 1;
+            char cv[1][2] = {{3, 4}};
+            char (*cr[1])[2];
+            cr[0] = cv;
+            if (cr[0][0][1] != 4) return 2;
+            _Bool bv[1][2] = {{0, 1}};
+            _Bool (*br[1])[2];
+            br[0] = bv;
+            if (br[0][0][1] != 1) return 3;
+            double dv[1][2] = {{1.5, 2.5}};
+            double (*dr[1])[2];
+            dr[0] = dv;
+            if (dr[0][0][1] != 2.5) return 4;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn direct_row_pointer_arrays_preserve_width_const_and_non_evaluation() {
+    let valid = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int (*rows[2])[2];
+            rows[0] = values;
+            rows[1] = values + 1;
+            int marker = 0;
+            if (sizeof(rows) != 2 * sizeof(rows[0])) return 1;
+            if (sizeof(rows[0][0]) != 2 * sizeof(int)) return 2;
+            if (sizeof(rows[0][0][0]) != sizeof(int)) return 3;
+            if (sizeof(rows[marker++][0][marker++]) != sizeof(int)) return 4;
+            if (marker != 0) return 5;
+            rows[1][0][0] = 9;
+            return values[1][0] == 9 ? 0 : 6;
+        }
+    "#;
+    assert_eq!(interpret(valid), Ok(0));
+
+    let const_source = r#"
+        int main(void) {
+            int values[1][2] = {{1, 2}};
+            int (* const rows[1])[2];
+            rows[0] = values;
+            rows[0][0][0] = 9;
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(const_source).unwrap_err().to_string(),
+        "cannot assign to const variable 'rows'"
+    );
+
+    let bounds_source = r#"
+        int main(void) {
+            int values[1][2] = {{1, 2}};
+            int (*rows[1])[2];
+            rows[0] = values;
+            return rows[0][1][0];
+        }
+    "#;
+    assert!(
+        interpret(bounds_source)
+            .unwrap_err()
+            .to_string()
+            .contains("out of bounds")
+    );
+}
+
+#[test]
 fn pointer_to_row_typedef_union_fields_support_single_field_access() {
     let program = r#"
         typedef int (*Row)[2];

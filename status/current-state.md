@@ -2,7 +2,22 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
+
+## 2026-12-24 — Row-pointer-array objects and initializer/sizeof correctness
+
+Continued the isolated row-pointer-array work package: direct, typedef-derived,
+and aggregate-field arrays of pointers to fixed rows now support assignment,
+indexing, nested aggregate access, and non-evaluating `sizeof`. Nested
+braced/designated initializer continuation and whole-element replacement were
+corrected, including omitted-field clearing. Pointer-slot and row-object sizes
+are distinguished, and invalid row-pointer arithmetic is rejected in both
+runtime and integer-constant `sizeof` paths, including comma left operands.
+Focused row-pointer suites (103 + 9 tests), seven interpreter regressions, the
+registered native C compatibility fixture, rustfmt, strict Clippy, all host
+Cargo tests, both Docker services (runtime output `10`), and `git diff --check`
+pass. Independent review tooling was attempted; its final response was blocked
+by CLI authentication, so that process limitation is recorded in `status/stuck.md`.
 
 ## 2026-12-23 — Typedef-derived fixed 2D scalar aggregate fields
 
