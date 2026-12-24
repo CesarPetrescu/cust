@@ -4,6 +4,13 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-24) — Typedef-derived row-pointer array aggregate fields
+
+Enabled alias-spelled row-pointer array fields with per-element width, owner,
+const, bounds/lifetime, positional/designated initialization, nested/arrow
+access, and non-evaluating `sizeof`. Added four focused regressions and a
+warning-free native C11 fixture; the complete Cargo/Docker gate passes.
+
 ### Completed (2026-12-24) — Row-pointer-array initializer slice
 
 Completed direct/typedef-derived/aggregate-field row-pointer arrays, nested
@@ -15,10 +22,11 @@ Cargo/Docker gate pass.
 
 ### Next recommended semantic slice
 
-Bounded arrays of row-pointer aggregate fields: define per-element width, owner,
-const, bounds/lifetime, initializer, and non-evaluating `sizeof` acceptance tests
-before implementation. Do not start a broad representation rewrite without a
-focused repro.
+Alias-spelled row-pointer array objects and declaration lists outside aggregate
+fields: reproduce `typedef int (*RowPtr)[2]; RowPtr rows[2];`, then define
+storage, initializer, const/ownership, declaration-list, and non-evaluating
+`sizeof` acceptance tests. Keep shapes above the fixed two-dimensional boundary
+and recursive pointer derivatives explicitly excluded.
 
 ### Historical checkpoint — initializer and `sizeof` validation
 

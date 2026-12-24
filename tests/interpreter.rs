@@ -21918,8 +21918,8 @@ fn pointer_to_row_typedef_aggregate_fields_preserve_safety_and_non_evaluation() 
             "multi-field unions with row pointer fields are not supported",
         ),
         (
-            "typedef int (*Row)[2]; struct View { Row rows[2]; }; int main(void) { return 0; }",
-            "pointer array struct fields are not supported",
+            "typedef int (*Row)[2]; struct View { Row rows[2][3]; }; int main(void) { return 0; }",
+            "row pointer arrays with more than two dimensions are not supported",
         ),
         (
             "typedef int (*Row)[2]; struct View { Row *rows; }; int main(void) { return 0; }",

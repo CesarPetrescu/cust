@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-24
 
+## 2026-12-24 — Typedef-derived row-pointer array aggregate fields
+
+Enabled `typedef int (*RowPtr)[2]; struct View { RowPtr rows[N]; };` and the
+corresponding `double` form by lowering alias-carried row width and const
+metadata into the existing hidden row-pointer-array storage. Direct and
+alias-spelled fields now share positional/designated initialization (including
+unbraced positional field initializers), nested/arrow access, assignment,
+bounds/lifetime checks, and non-evaluating `sizeof`. Added four focused
+regressions, updated the former unsupported-shape assertion to retain a deeper
+shape rejection, and registered a warning-free native C11 fixture. The complete
+host and Docker gate passes, including runtime output `10`. Delegated review
+tooling was unavailable; diff-level review and the compiler oracle were used.
+
 ## 2026-12-24 — Row-pointer-array initializer completion
 
 Finished the preserved direct, typedef-derived, and aggregate-field row-pointer

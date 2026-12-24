@@ -14140,6 +14140,24 @@ impl Parser {
                     replaces_whole_field: true,
                 })
             }
+            StructFieldType::StructArray(type_name, len)
+                if self.row_pointer_array_element_type_is_hidden(type_name) =>
+            {
+                let mut values = Vec::new();
+                while values.len() < *len && !self.check(&Token::RBrace) {
+                    values.push(StructArrayInitializer::Element(
+                        self.parse_row_pointer_array_initializer_value()?,
+                    ));
+                    if values.len() < *len && self.matches(&Token::Comma) {
+                        continue;
+                    }
+                    break;
+                }
+                Ok(StructInitializer::StructArray {
+                    values,
+                    replaces_whole_field: true,
+                })
+            }
             StructFieldType::Scalar(_) if self.check(&Token::LBrace) => {
                 Ok(StructInitializer::Expr(
                     self.parse_scalar_initializer_expr(&format!("struct field '{}'", field.name))?,
@@ -14769,13 +14787,31 @@ impl Parser {
                         self.previous(),
                     ));
                 }
-                if row_columns.is_some() && self.check(&Token::LBracket) {
-                    return Err(Self::error_at(
-                        format!("pointer array {keyword} fields are not supported"),
-                        self.peek_located(),
-                    ));
-                }
-                let ty = if row_columns.is_some() {
+                let ty = if row_columns.is_some() && self.check(&Token::LBracket) {
+                    let columns = row_columns.expect("row pointer width is present");
+                    let StructFieldType::Pointer(PointeeType::Scalar(elem_type)) = ty else {
+                        unreachable!("row pointer fields have scalar element storage");
+                    };
+                    self.advance();
+                    let rows = self.expect_array_len()?;
+                    self.expect_closing_bracket_after("row pointer array field length")?;
+                    if self.check(&Token::LBracket) {
+                        return Err(Self::error_at(
+                            "row pointer arrays with more than two dimensions are not supported"
+                                .to_string(),
+                            self.peek_located(),
+                        ));
+                    }
+                    let row_type = self.make_row_pointer_array_type(
+                        elem_type,
+                        columns,
+                        is_const,
+                        points_to_const,
+                    );
+                    row_columns = None;
+                    points_to_const = false;
+                    StructFieldType::StructArray(row_type, rows)
+                } else if row_columns.is_some() {
                     ty
                 } else if self.matches(&Token::LBracket) {
                     if self.check(&Token::RBracket) {

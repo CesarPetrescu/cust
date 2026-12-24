@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-24 — Typedef-derived row-pointer array aggregate fields completed
+
+Typedef-derived row-pointer array fields now preserve per-element width, owner,
+const, bounds/lifetime, initialization, and non-evaluating `sizeof` behavior.
+The next bounded candidate is alias-spelled row-pointer array objects and
+declaration lists outside aggregate fields, with explicit storage and initializer
+acceptance tests.
+
+
 ## 2026-12-24 — Row-pointer-array initializers completed
 
 Direct, typedef-derived, and aggregate-field row-pointer arrays now support
@@ -9,8 +18,8 @@ positional/designated initializers, self-`sizeof` declarations, static storage
 checks, and const/lifetime validation. Invalid runtime reads and non-constant
 static initializers are rejected deliberately. Whole-array addresses, recursive
 pointer derivatives, and shapes above the fixed two-dimensional boundary remain
-excluded. The next bounded candidate is arrays of row-pointer aggregate fields,
-with per-element ownership/const/bounds/lifetime and non-evaluation tests.
+excluded. At that checkpoint, arrays of row-pointer aggregate fields were the
+next candidate; that aggregate-field slice is completed above.
 
 
 ## 2026-12-24 — Row-pointer-array objects completed; remaining boundaries

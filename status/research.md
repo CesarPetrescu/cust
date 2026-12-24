@@ -2,6 +2,18 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-24 — Typedef-derived row-pointer array fields
+
+- A warning-free native C11 fixture verifies `typedef int (*RowPtr)[2];` and
+  `typedef double (*DoubleRowPtr)[2];` as aggregate-field array element types,
+  including explicit positional/designated initialization and ABI-independent
+  `sizeof` relationships. Cust execution matches native exit status.
+- Alias-carried row width and pointee/slot constness are preserved by lowering
+  the field to the existing hidden row-pointer-array storage. Unbraced
+  positional field initializers stop at the declared element count so later
+  outer fields remain parseable. See
+  [typedef row-pointer array fields](../references/cust-typedef-row-pointer-array-fields.md).
+
 ## 2026-12-24 — Row-pointer-array initializer semantics
 
 - Native GCC and Clang C11 accept a static row-pointer initializer whose
