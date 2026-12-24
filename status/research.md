@@ -2,6 +2,16 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-24 — Typedef-derived row-pointer array objects
+
+- Alias-carried row width, pointer-slot constness, and pointee constness can be
+  lowered into the existing hidden row-pointer-array `StructArrayDecl` path.
+  Declaration-list tails reuse the ordinary declarator-list wrapper, so each
+  alias array gets its own hidden type and initializer validation.
+- Native C11 oracle coverage checks execution and ABI-independent size
+  relationships; Cust retains deterministic pointer size and interpreter-owned
+  ownership. See [typedef row-pointer array objects](../references/cust-typedef-row-pointer-array-objects.md).
+
 ## 2026-12-24 — Typedef-derived row-pointer array fields
 
 - A warning-free native C11 fixture verifies `typedef int (*RowPtr)[2];` and

@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-24
 
+## 2026-12-24 — Typedef-derived row-pointer array objects
+
+Enabled `typedef int (*RowPtr)[2]; RowPtr rows[2];` and alias-spelled
+declaration lists outside aggregate fields by lowering alias row width and
+const metadata into the existing hidden row-pointer-array storage. File-scope
+and local objects, independent list initializers, `int`/`double` execution,
+const slot/pointee checks, bounds/width rejection, deeper-dimension diagnostics,
+and non-evaluating `sizeof` have focused coverage plus a warning-free native
+C11 fixture. Focused suites and the complete host/Docker gate pass, including
+runtime output `10`.
+
 ## 2026-12-24 — Typedef-derived row-pointer array aggregate fields
 
 Enabled `typedef int (*RowPtr)[2]; struct View { RowPtr rows[N]; };` and the

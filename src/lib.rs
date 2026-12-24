@@ -11739,10 +11739,25 @@ impl Parser {
         } = decl_type.clone()
         {
             if self.check(&Token::LBracket) {
-                return Err(Self::error_at(
-                    "row pointer array declarations are not supported".to_string(),
-                    self.peek_located(),
-                ));
+                let stmt = self.parse_row_pointer_array_alias_decl_tail(
+                    name,
+                    elem_type,
+                    columns,
+                    leading_const,
+                    points_to_const,
+                )?;
+                if require_semi && self.matches(&Token::Comma) {
+                    return self.parse_declarator_list_tail_with_base_qualifier(
+                        stmt,
+                        decl_type,
+                        leading_const,
+                        declaration_base_qualifier.clone(),
+                    );
+                }
+                if require_semi {
+                    self.expect_semicolon_after("row pointer array declaration")?;
+                }
+                return Ok(stmt);
             }
             let stmt = self.parse_two_dimensional_row_pointer_alias_decl_tail(
                 name,
@@ -12147,6 +12162,41 @@ impl Parser {
         Ok(first_decl)
     }
 
+    fn parse_row_pointer_array_alias_decl_tail(
+        &mut self,
+        name: String,
+        elem_type: CType,
+        columns: usize,
+        is_const: bool,
+        points_to_const: bool,
+    ) -> CustResult<Stmt> {
+        self.expect(Token::LBracket)?;
+        let len = self.expect_array_len()?;
+        self.expect_closing_bracket_after("row pointer array length")?;
+        if self.check(&Token::LBracket) {
+            return Err(Self::error_at(
+                "row pointer arrays with more than two dimensions are not supported".to_string(),
+                self.peek_located(),
+            ));
+        }
+        let type_name =
+            self.make_row_pointer_array_type(elem_type, columns, is_const, points_to_const);
+        let init = if self.matches(&Token::Assign) {
+            self.predeclare_row_pointer_array_object_type(&name, &type_name, len, is_const);
+            self.last_decl_had_initializer = true;
+            self.parse_row_pointer_array_declaration_initializer(&name, &type_name, len)?
+        } else {
+            Vec::new()
+        };
+        Ok(Stmt::StructArrayDecl {
+            type_name,
+            name,
+            len,
+            init,
+            is_const,
+        })
+    }
+
     fn parse_two_dimensional_row_pointer_alias_decl_tail(
         &mut self,
         name: String,
@@ -12534,10 +12584,13 @@ impl Parser {
         } = base_type.clone()
         {
             if self.check(&Token::LBracket) {
-                return Err(Self::error_at(
-                    "row pointer array declarations are not supported".to_string(),
-                    self.peek_located(),
-                ));
+                return self.parse_row_pointer_array_alias_decl_tail(
+                    name,
+                    elem_type,
+                    columns,
+                    leading_const,
+                    points_to_const,
+                );
             }
             return self.parse_two_dimensional_row_pointer_alias_decl_tail(
                 name,

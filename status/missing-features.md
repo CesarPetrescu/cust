@@ -2,13 +2,20 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-24 — Typedef-derived row-pointer array objects completed
+
+Alias-spelled row-pointer array objects and declaration lists now reuse the
+hidden row-pointer-array storage with initializer, const/ownership, bounds,
+and non-evaluating `sizeof` coverage. The next bounded candidate is direct
+parenthesized row-pointer-array declaration lists such as
+`int (*rows[2])[2], (*other[1])[2];`, with shared storage and list-initializer
+acceptance tests.
+
 ## 2026-12-24 — Typedef-derived row-pointer array aggregate fields completed
 
 Typedef-derived row-pointer array fields now preserve per-element width, owner,
 const, bounds/lifetime, initialization, and non-evaluating `sizeof` behavior.
-The next bounded candidate is alias-spelled row-pointer array objects and
-declaration lists outside aggregate fields, with explicit storage and initializer
-acceptance tests.
+That object/declaration-list candidate is completed above.
 
 
 ## 2026-12-24 — Row-pointer-array initializers completed

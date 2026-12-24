@@ -5,7 +5,7 @@ Use this file to log blockers that need user input or deeper research.
 ## Active blockers
 
 - No Cust implementation blocker remains. The typedef-derived row-pointer array
-  field run passed the complete host and Docker gate, including runtime output
+  object run passed the complete host and Docker gate, including runtime output
   `10`. Delegated review tooling was unavailable in this runtime; a diff-level
   review and the native compiler oracle were used instead. This is a
   review-process limitation, not a product blocker.

@@ -22,11 +22,19 @@ Cargo/Docker gate pass.
 
 ### Next recommended semantic slice
 
-Alias-spelled row-pointer array objects and declaration lists outside aggregate
-fields: reproduce `typedef int (*RowPtr)[2]; RowPtr rows[2];`, then define
-storage, initializer, const/ownership, declaration-list, and non-evaluating
-`sizeof` acceptance tests. Keep shapes above the fixed two-dimensional boundary
-and recursive pointer derivatives explicitly excluded.
+Direct parenthesized row-pointer-array declaration lists outside aggregate
+fields: reproduce `int (*rows[2])[2], (*other[1])[2];`, then define shared
+hidden storage, initializer, const/ownership, and non-evaluating `sizeof`
+acceptance tests. Keep adjusted parameters/returns, shapes above the fixed
+two-dimensional boundary, and recursive pointer derivatives excluded.
+
+### Completed (2026-12-24) — Typedef-derived row-pointer array objects
+
+Enabled alias-spelled row-pointer array objects and declaration lists outside
+aggregate fields with existing hidden storage, initializers, const/ownership,
+bounds/width checks, and non-evaluating `sizeof`. Added six focused regressions
+and a warning-free native C11 fixture; focused suites and the complete
+host/Docker gate pass, including runtime output `10`.
 
 ### Historical checkpoint — initializer and `sizeof` validation
 

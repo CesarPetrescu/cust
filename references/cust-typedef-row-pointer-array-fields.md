@@ -15,9 +15,11 @@ its declared element count so a following outer field initializer remains
 available; explicitly braced initializers continue through the general struct
 array parser.
 
-Excluded shapes remain deliberate: alias-spelled row-pointer arrays outside
-aggregate fields, arrays with more than two dimensions, recursive/deeper
-pointer derivatives, unions with unsupported row-pointer layouts, and whole
-object byte access through pointer-containing storage. Native compiler checks
-are limited to warning-free, ABI-independent fixtures; Cust's deterministic
-pointer size and interpreter-owned ownership remain authoritative.
+Excluded shapes remain deliberate: arrays with more than two dimensions,
+recursive/deeper pointer derivatives, unions with unsupported row-pointer
+layouts, and whole object byte access through pointer-containing storage.
+Alias-spelled objects and declaration lists outside aggregate fields are
+covered by [typedef row-pointer array objects](cust-typedef-row-pointer-array-objects.md).
+Native compiler checks are limited to warning-free, ABI-independent fixtures;
+Cust's deterministic pointer size and interpreter-owned ownership remain
+authoritative.
