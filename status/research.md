@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-24 — Row-pointer-array initializer semantics
+
+- Native GCC and Clang C11 accept a static row-pointer initializer whose
+  conditional condition is an arithmetic double comparison; the focused fallback
+  evaluator therefore handles constant numeric conditions without executing
+  source programs.
+- Self-`sizeof` initializer validations must run after the declaration binding is
+  installed. Runtime reads, calls, assignments, and comma expressions remain
+  forbidden in evaluated static pointer initializers; unevaluated operands retain
+  their ordinary semantic checks.
+- Native oracle checks were used only for supported fixtures; Cust execution and
+  verification remain interpreter/Docker based.
+  See [row-pointer-array initializer validation](../references/cust-row-pointer-array-initializer-validation.md).
+
+
 ## 2026-12-24 — Row-pointer-array `sizeof` validation
 
 - Native C11 relationships used by the fixture are `sizeof(array_of_row_ptrs) ==

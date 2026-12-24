@@ -7356,6 +7356,7 @@ struct Parser {
     pending_inline_enum_constants: Option<Vec<EnumConstant>>,
     parsing_function_body: bool,
     folded_constant_validations: RefCell<Vec<Expr>>,
+    deferred_constant_validations: Vec<Expr>,
     integer_constant_validation_depth: Cell<usize>,
     integer_constant_validation_work: Cell<usize>,
     integer_constant_conditional_depth: usize,
@@ -7446,6 +7447,7 @@ impl Parser {
             pending_inline_enum_constants: None,
             parsing_function_body: false,
             folded_constant_validations: RefCell::new(Vec::new()),
+            deferred_constant_validations: Vec::new(),
             integer_constant_validation_depth: Cell::new(0),
             integer_constant_validation_work: Cell::new(0),
             integer_constant_conditional_depth: 0,
@@ -7720,13 +7722,20 @@ impl Parser {
                     &found,
                 ));
             }
-            globals.splice(
-                global_start..global_start,
-                self.folded_constant_validations
-                    .get_mut()
-                    .drain(..)
-                    .map(Stmt::Expr),
+            let validations: Vec<_> = self
+                .folded_constant_validations
+                .get_mut()
+                .drain(..)
+                .collect();
+            let deferred_validations = std::mem::take(&mut self.deferred_constant_validations);
+            let mut declarations = globals.split_off(global_start);
+            let mut ordered = Vec::with_capacity(
+                validations.len() + declarations.len() + deferred_validations.len(),
             );
+            ordered.extend(validations.into_iter().map(Stmt::Expr));
+            ordered.append(&mut declarations);
+            ordered.extend(deferred_validations.into_iter().map(Stmt::Expr));
+            globals.extend(ordered);
             for global in &globals[global_start..] {
                 self.record_extern_row_pointer_array_type(global)?;
                 self.record_integer_constant_object_types(global)?;
@@ -10671,14 +10680,52 @@ impl Parser {
         let pending = self.folded_constant_validations.take();
         let stmt = self.parse_stmt_inner();
         let validations = self.folded_constant_validations.replace(pending);
+        let deferred_validations = std::mem::take(&mut self.deferred_constant_validations);
         let stmt = stmt?;
         self.record_integer_constant_object_types(&stmt)?;
-        if validations.is_empty() {
+        if validations.is_empty() && deferred_validations.is_empty() {
             return Ok(stmt);
         }
         let mut statements: Vec<_> = validations.into_iter().map(Stmt::Expr).collect();
         statements.push(stmt);
+        statements.extend(deferred_validations.into_iter().map(Stmt::Expr));
         Ok(Stmt::Many(statements))
+    }
+
+    fn parse_row_pointer_array_declaration_initializer(
+        &mut self,
+        name: &str,
+        type_name: &str,
+        len: usize,
+    ) -> CustResult<Vec<StructArrayInitializer>> {
+        let pending = self.folded_constant_validations.take();
+        let result = self.parse_struct_array_initializer(name, type_name, len);
+        let generated = self.folded_constant_validations.replace(pending);
+        self.deferred_constant_validations.extend(generated);
+        result
+    }
+
+    fn predeclare_row_pointer_array_object_type(
+        &mut self,
+        name: &str,
+        type_name: &str,
+        len: usize,
+        is_const: bool,
+    ) {
+        let Some(scope) = self.object_type_scopes.last_mut() else {
+            return;
+        };
+        if scope.contains_key(name) {
+            return;
+        }
+        scope.insert(
+            name.to_string(),
+            (
+                DeclType::Array(PointeeType::Struct(type_name.to_string()), len),
+                is_const,
+                false,
+            ),
+        );
     }
 
     fn record_integer_constant_object_types(&mut self, stmt: &Stmt) -> CustResult<()> {
@@ -11507,12 +11554,6 @@ impl Parser {
                     self.peek_located(),
                 ));
             }
-            if self.check(&Token::Assign) {
-                return Err(Self::error_at(
-                    "row pointer array initializers are not supported".to_string(),
-                    self.peek_located(),
-                ));
-            }
             if self.check(&Token::Comma) {
                 return Err(Self::error_at(
                     "row pointer array declaration lists are not supported".to_string(),
@@ -11525,6 +11566,18 @@ impl Parser {
                 post_star_const,
                 leading_const,
             );
+            let init = if self.matches(&Token::Assign) {
+                self.predeclare_row_pointer_array_object_type(
+                    &name,
+                    &type_name,
+                    len,
+                    post_star_const,
+                );
+                self.last_decl_had_initializer = true;
+                self.parse_row_pointer_array_declaration_initializer(&name, &type_name, len)?
+            } else {
+                Vec::new()
+            };
             if require_semi {
                 self.expect_semicolon_after("row pointer array declaration")?;
             }
@@ -11532,7 +11585,7 @@ impl Parser {
                 type_name,
                 name,
                 len,
-                init: Vec::new(),
+                init,
                 is_const: post_star_const,
             });
         }
@@ -12148,25 +12201,26 @@ impl Parser {
                     self.peek_located(),
                 ));
             }
-            if self.check(&Token::Assign) {
-                return Err(Self::error_at(
-                    "row pointer array initializers are not supported".to_string(),
-                    self.peek_located(),
-                ));
-            }
+            let type_name =
+                self.make_row_pointer_array_type(elem_type, columns, is_const, points_to_const);
+            let init = if self.matches(&Token::Assign) {
+                self.predeclare_row_pointer_array_object_type(&name, &type_name, len, is_const);
+                self.last_decl_had_initializer = true;
+                self.parse_row_pointer_array_declaration_initializer(&name, &type_name, len)?
+            } else {
+                Vec::new()
+            };
             if self.check(&Token::Comma) {
                 return Err(Self::error_at(
                     "row pointer array declaration lists are not supported".to_string(),
                     self.peek_located(),
                 ));
             }
-            let type_name =
-                self.make_row_pointer_array_type(elem_type, columns, is_const, points_to_const);
             let stmt = Stmt::StructArrayDecl {
                 type_name,
                 name,
                 len,
-                init: Vec::new(),
+                init,
                 is_const,
             };
             if require_semi {
@@ -14148,10 +14202,23 @@ impl Parser {
             self.reject_missing_braced_initializer_element(&context)?;
             self.reject_invalid_braced_initializer_selector_element(&context, false)?;
             if self.check(&Token::LBracket) {
-                let index = self.parse_array_designator_index_with_context(
+                let hidden_row_pointer_array =
+                    self.row_pointer_array_element_type_is_hidden(type_name);
+                let pending_validations =
+                    hidden_row_pointer_array.then(|| self.folded_constant_validations.take());
+                let index_result = self.parse_array_designator_index_with_context(
                     &format!("struct array '{name}'"),
                     len,
-                )?;
+                );
+                let generated_validations = self.folded_constant_validations.take();
+                if let Some(mut pending) = pending_validations {
+                    pending.extend(generated_validations);
+                    self.folded_constant_validations.replace(pending);
+                } else {
+                    self.folded_constant_validations
+                        .replace(generated_validations);
+                }
+                let index = index_result?;
                 self.expect_assign_after("array designator")?;
                 self.reject_missing_braced_initializer_element(&context)?;
                 values.push(StructArrayInitializer::Designated {
@@ -24019,6 +24086,7 @@ enum StaticInitializerValidationMode {
     Full,
     ConstraintsOnly,
     SelectedStorage,
+    ConstantExpression,
 }
 
 struct Interpreter {
@@ -52828,12 +52896,79 @@ impl Interpreter {
         })
     }
 
+    fn validate_static_row_pointer_array_initializer_value(
+        &self,
+        value: &StructInitializer,
+    ) -> CustResult<()> {
+        match value {
+            StructInitializer::Expr(expr) => {
+                self.validate_static_row_pointer_array_constant_expr(expr, &[])
+            }
+            StructInitializer::Array { values, .. } => {
+                for initializer in values {
+                    match initializer {
+                        ArrayInitializer::Expr(expr)
+                        | ArrayInitializer::Designated { value: expr, .. } => {
+                            self.validate_static_row_pointer_array_constant_expr(expr, &[])?;
+                        }
+                        ArrayInitializer::StringLiteral(_) => {}
+                    }
+                }
+                Ok(())
+            }
+            StructInitializer::Array2D(rows) => {
+                for row in rows {
+                    for initializer in row {
+                        match initializer {
+                            ArrayInitializer::Expr(expr)
+                            | ArrayInitializer::Designated { value: expr, .. } => {
+                                self.validate_static_row_pointer_array_constant_expr(expr, &[])?;
+                            }
+                            ArrayInitializer::StringLiteral(_) => {}
+                        }
+                    }
+                }
+                Ok(())
+            }
+            StructInitializer::Struct { values, .. } => {
+                self.validate_static_row_pointer_array_initializer_fields(values)
+            }
+            StructInitializer::StructArray { values, .. } => {
+                for element in values {
+                    match element {
+                        StructArrayInitializer::Element(fields) => {
+                            self.validate_static_row_pointer_array_initializer_fields(fields)?;
+                        }
+                        StructArrayInitializer::Designated { value, .. } => {
+                            self.validate_static_row_pointer_array_initializer_fields(value)?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            StructInitializer::Designated { value, .. } => {
+                self.validate_static_row_pointer_array_initializer_value(value)
+            }
+        }
+    }
+
+    fn validate_static_row_pointer_array_initializer_fields(
+        &self,
+        values: &[StructInitializer],
+    ) -> CustResult<()> {
+        for value in values {
+            self.validate_static_row_pointer_array_initializer_value(value)?;
+        }
+        Ok(())
+    }
+
     fn make_struct_array_value(
         &mut self,
         type_name: &str,
         len: usize,
         init: &[StructArrayInitializer],
         read_only: bool,
+        check_static_row_pointer_array: bool,
     ) -> CustResult<Value> {
         let element_size = self
             .struct_types
@@ -52855,12 +52990,25 @@ impl Interpreter {
                     if next_positional_index == len {
                         return Err(CustError::new("too many initializers for struct array"));
                     }
-                    elements[next_positional_index] =
-                        self.make_struct_fields(type_name, element_init.as_slice())?;
+                    if check_static_row_pointer_array {
+                        self.validate_static_row_pointer_array_initializer_fields(element_init)?;
+                    }
+                    let fields = self.make_struct_fields(type_name, element_init.as_slice())?;
+                    if check_static_row_pointer_array {
+                        self.ensure_static_aggregate_pointer_storage(&fields)?;
+                    }
+                    elements[next_positional_index] = fields;
                     next_positional_index += 1;
                 }
                 StructArrayInitializer::Designated { index, value, .. } => {
-                    elements[*index] = self.make_struct_fields(type_name, value.as_slice())?;
+                    if check_static_row_pointer_array {
+                        self.validate_static_row_pointer_array_initializer_fields(value)?;
+                    }
+                    let fields = self.make_struct_fields(type_name, value.as_slice())?;
+                    if check_static_row_pointer_array {
+                        self.ensure_static_aggregate_pointer_storage(&fields)?;
+                    }
+                    elements[*index] = fields;
                     next_positional_index = index + 1;
                 }
             }
@@ -52880,7 +53028,7 @@ impl Interpreter {
         read_only: bool,
     ) -> CustResult<PointerValue> {
         let len = len.unwrap_or_else(|| Self::infer_struct_array_initializer_len(init));
-        let value = self.make_struct_array_value(type_name, len, init, read_only)?;
+        let value = self.make_struct_array_value(type_name, len, init, read_only, false)?;
         let scope_id = self
             .scopes
             .last()
@@ -67790,6 +67938,20 @@ impl Interpreter {
         result
     }
 
+    fn validate_static_row_pointer_array_constant_expr(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        self.validate_static_aggregate_output_expr_constraints(expr, aliases)?;
+        let previous = self
+            .static_initializer_validation_mode
+            .replace(StaticInitializerValidationMode::ConstantExpression);
+        let result = self.validate_static_aggregate_output_expr(expr, aliases);
+        self.static_initializer_validation_mode.set(previous);
+        result
+    }
+
     fn validate_static_aggregate_output_expr(
         &self,
         expr: &Expr,
@@ -67807,11 +67969,231 @@ impl Interpreter {
         result
     }
 
+    fn validate_static_row_pointer_array_constant_expression_node(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        if self.static_initializer_validation_mode.get()
+            == StaticInitializerValidationMode::ConstantExpression
+        {
+            if matches!(
+                expr,
+                Expr::Call { .. }
+                    | Expr::Comma(_, _)
+                    | Expr::ArrayGet { .. }
+                    | Expr::Array2DGet { .. }
+                    | Expr::StructGet { .. }
+                    | Expr::StructArrayGet { .. }
+                    | Expr::StructElementGet { .. }
+                    | Expr::StructElementArrayGet { .. }
+                    | Expr::StructFieldArrayElementGet { .. }
+                    | Expr::StructPtrGet { .. }
+                    | Expr::StructPtrArrayGet { .. }
+                    | Expr::StringGet { .. }
+                    | Expr::AggregateFieldGet { .. }
+                    | Expr::Deref(_)
+                    | Expr::Binary(_, BinaryOp::Subscript, _)
+                    | Expr::Assign { .. }
+                    | Expr::ArraySet { .. }
+                    | Expr::Array2DSet { .. }
+                    | Expr::StructArray2DSet { .. }
+                    | Expr::DerefSet { .. }
+                    | Expr::StructSet { .. }
+                    | Expr::StructPtrSet { .. }
+                    | Expr::StructArraySet { .. }
+                    | Expr::StructElementSet { .. }
+                    | Expr::StructElementArraySet { .. }
+                    | Expr::CompoundAssign { .. }
+                    | Expr::ArrayCompoundSet { .. }
+                    | Expr::Array2DCompoundSet { .. }
+                    | Expr::StructArray2DCompoundSet { .. }
+                    | Expr::DerefCompoundSet { .. }
+                    | Expr::StructCompoundSet { .. }
+                    | Expr::StructPtrCompoundSet { .. }
+                    | Expr::StructArrayCompoundSet { .. }
+                    | Expr::StructElementCompoundSet { .. }
+                    | Expr::StructElementArrayCompoundSet { .. }
+                    | Expr::StructFieldArrayElementSet { .. }
+                    | Expr::StructFieldArrayElementCompoundSet { .. }
+                    | Expr::ScalarLiteralSet { .. }
+                    | Expr::ScalarLiteralCompoundSet { .. }
+                    | Expr::AggregateFieldSet { .. }
+                    | Expr::AggregateFieldCompoundSet { .. }
+                    | Expr::Increment { .. }
+            ) {
+                return Err(Self::static_row_pointer_array_constant_expression_error());
+            }
+            if let Expr::Var(name) = expr {
+                let integer_constant = self.find_enum_constant(name).is_some()
+                    || aliases
+                        .iter()
+                        .rev()
+                        .find_map(|scope| scope.get(name))
+                        .and_then(|fact| fact.integer_constant_value)
+                        .is_some();
+                if !integer_constant
+                    && !matches!(
+                        self.find_variable(name),
+                        Some(Value::Array(_) | Value::Struct { .. } | Value::StructArray { .. })
+                    )
+                {
+                    return Err(Self::static_row_pointer_array_constant_expression_error());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn static_row_pointer_array_constant_expression_error() -> CustError {
+        CustError::new("static pointer initializer requires a constant expression")
+    }
+
+    fn validate_static_row_pointer_array_constant_condition(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<i64> {
+        self.validate_static_aggregate_output_expr(expr, aliases)?;
+        if let Some(value) = self.eval_generic_integer_constant_expr(expr, aliases, 0) {
+            return Ok(value);
+        }
+        self.eval_static_row_pointer_array_constant_condition_value(expr, aliases, 0)
+            .map(|value| i64::from(value != 0.0))
+            .ok_or_else(Self::static_row_pointer_array_constant_expression_error)
+    }
+
+    fn eval_static_row_pointer_array_constant_condition_value(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+        depth: usize,
+    ) -> Option<f64> {
+        if depth > MAX_SIZEOF_EXPRESSION_DEPTH {
+            return None;
+        }
+        let next = depth + 1;
+        let value = |interpreter: &Interpreter, expression: &Expr| {
+            interpreter
+                .eval_static_row_pointer_array_constant_condition_value(expression, aliases, next)
+        };
+        match expr {
+            Expr::Number(value) => Some(*value as f64),
+            Expr::DoubleNumber(bits) => Some(f64::from_bits(*bits)),
+            Expr::Var(name) => aliases
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .and_then(|fact| fact.integer_constant_value)
+                .or_else(|| self.find_enum_constant(name))
+                .map(|value| value as f64),
+            Expr::SizeOfType(ty) => ty.size(&self.struct_types).ok().map(|value| value as f64),
+            Expr::SizeOfValue(inner) => self.sizeof_expr(inner).ok().map(|value| value as f64),
+            Expr::AlignOfType(ty) => ty
+                .alignment(&self.struct_types)
+                .ok()
+                .map(|value| value as f64),
+            Expr::UnaryPlus(inner) => value(self, inner),
+            Expr::UnaryMinus(inner) => value(self, inner).map(|value| -value),
+            Expr::LogicalNot(inner) => value(self, inner).map(|value| f64::from(value == 0.0)),
+            Expr::Cast { ty, expr: inner } => value(self, inner).map(|value| {
+                if *ty == CType::Double {
+                    value
+                } else if *ty == CType::Bool {
+                    f64::from(value != 0.0)
+                } else {
+                    ty.normalize(value as i64) as f64
+                }
+            }),
+            Expr::Binary(left, op, right) => {
+                let left = value(self, left)?;
+                if *op == BinaryOp::LogicalAnd && left == 0.0 {
+                    return Some(0.0);
+                }
+                if *op == BinaryOp::LogicalOr && left != 0.0 {
+                    return Some(1.0);
+                }
+                let right = value(self, right)?;
+                let result = match op {
+                    BinaryOp::Add => left + right,
+                    BinaryOp::Sub => left - right,
+                    BinaryOp::Mul => left * right,
+                    BinaryOp::Div if right != 0.0 => left / right,
+                    BinaryOp::Lt => f64::from(left < right),
+                    BinaryOp::Le => f64::from(left <= right),
+                    BinaryOp::Gt => f64::from(left > right),
+                    BinaryOp::Ge => f64::from(left >= right),
+                    BinaryOp::Eq => f64::from(left == right),
+                    BinaryOp::Ne => f64::from(left != right),
+                    BinaryOp::LogicalAnd => f64::from(left != 0.0 && right != 0.0),
+                    BinaryOp::LogicalOr => f64::from(left != 0.0 || right != 0.0),
+                    _ => {
+                        return self
+                            .eval_generic_integer_constant_expr(expr, aliases, next)
+                            .map(|value| value as f64);
+                    }
+                };
+                Some(result)
+            }
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                let condition = value(self, cond)?;
+                if condition != 0.0 {
+                    value(self, then_expr)
+                } else {
+                    value(self, else_expr)
+                }
+            }
+            Expr::GenericSelection { .. } => {
+                let selected = self
+                    .non_evaluating_selected_generic_association(expr, aliases)
+                    .ok()?;
+                value(self, selected)
+            }
+            _ => None,
+        }
+    }
+
+    fn validate_static_row_pointer_array_constant_binary(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        let Expr::Binary(left, op, right) = expr else {
+            unreachable!("constant binary validator requires a binary expression")
+        };
+        if matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) {
+            let left_value =
+                self.validate_static_row_pointer_array_constant_condition(left, aliases)?;
+            let short_circuited = matches!(op, BinaryOp::LogicalAnd) && left_value == 0
+                || matches!(op, BinaryOp::LogicalOr) && left_value != 0;
+            if !short_circuited {
+                self.validate_static_row_pointer_array_constant_condition(right, aliases)?;
+            }
+            return Ok(());
+        }
+        self.validate_static_aggregate_output_expr(left, aliases)?;
+        self.validate_static_aggregate_output_expr(right, aliases)
+    }
+
     fn validate_static_aggregate_output_expr_at_depth(
         &self,
         expr: &Expr,
         aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
+        self.validate_static_row_pointer_array_constant_expression_node(expr, aliases)?;
+        if self.static_initializer_validation_mode.get()
+            == StaticInitializerValidationMode::ConstantExpression
+            && matches!(
+                expr,
+                Expr::Binary(_, BinaryOp::LogicalAnd | BinaryOp::LogicalOr, _)
+            )
+        {
+            return self.validate_static_row_pointer_array_constant_binary(expr, aliases);
+        }
         if self.static_initializer_validation_mode.get() == StaticInitializerValidationMode::Full {
             self.validate_static_aggregate_output_expr_constraints(expr, aliases)?;
             return self.validate_static_aggregate_output_expr_selected_storage(expr, aliases);
@@ -67910,7 +68292,11 @@ impl Interpreter {
                 // initializer must remain constant even when the literal is beneath sizeof.
                 // Block-scope literals are automatic and receive only ordinary unevaluated
                 // semantic validation here.
-                if aliases.is_empty() && self.scopes.len() == 1 {
+                if aliases.is_empty()
+                    && self.scopes.len() == 1
+                    && self.static_initializer_validation_mode.get()
+                        != StaticInitializerValidationMode::ConstantExpression
+                {
                     self.validate_static_aggregate_output_expr(inner, aliases)?;
                 }
                 if aliases.is_empty() {
@@ -67988,6 +68374,15 @@ impl Interpreter {
                     self.validate_static_aggregate_output_expr(cond, aliases)?;
                     self.validate_static_aggregate_output_expr(then_expr, aliases)?;
                     self.validate_static_aggregate_output_expr(else_expr, aliases)?;
+                } else if self.static_initializer_validation_mode.get()
+                    == StaticInitializerValidationMode::ConstantExpression
+                {
+                    let condition =
+                        self.validate_static_row_pointer_array_constant_condition(cond, aliases)?;
+                    self.validate_static_aggregate_output_expr(
+                        if condition != 0 { then_expr } else { else_expr },
+                        aliases,
+                    )?;
                 } else if let Some(condition) =
                     self.generic_integer_constant_expr_value_with_aliases(cond, aliases)
                 {
@@ -68005,6 +68400,9 @@ impl Interpreter {
                 let base_depth = self.static_initializer_validation_depth.get();
                 let mut pending = vec![(expr, 0usize)];
                 while let Some((current, relative_depth)) = pending.pop() {
+                    self.validate_static_row_pointer_array_constant_expression_node(
+                        current, aliases,
+                    )?;
                     if base_depth
                         .checked_add(relative_depth)
                         .is_none_or(|depth| depth >= MAX_STATIC_INITIALIZER_EXPRESSION_DEPTH)
@@ -68012,6 +68410,16 @@ impl Interpreter {
                         return Err(CustError::new(format!(
                             "static initializer expression nesting limit of {MAX_STATIC_INITIALIZER_EXPRESSION_DEPTH} exceeded"
                         )));
+                    }
+                    if self.static_initializer_validation_mode.get()
+                        == StaticInitializerValidationMode::ConstantExpression
+                        && matches!(
+                            current,
+                            Expr::Binary(_, BinaryOp::LogicalAnd | BinaryOp::LogicalOr, _)
+                        )
+                    {
+                        self.validate_static_aggregate_output_expr(current, aliases)?;
+                        continue;
                     }
                     match current {
                         Expr::Binary(left, _, right) | Expr::Comma(left, right) => {
@@ -68723,7 +69131,10 @@ impl Interpreter {
                 is_const,
                 ..
             } => {
-                let value = self.make_struct_array_value(type_name, *len, init, *is_const)?;
+                let check_static =
+                    row_pointer_array_type_parts(&self.struct_types, type_name).is_some();
+                let value =
+                    self.make_struct_array_value(type_name, *len, init, *is_const, check_static)?;
                 if let Value::StructArray { elements, .. } = &value {
                     for fields in elements {
                         self.ensure_static_aggregate_pointer_storage(fields)?;
@@ -68862,9 +69273,27 @@ impl Interpreter {
                 scope.character_pointer_output_arrays.remove(name);
             }
             let character_pointer_output_array = character_pointer_output_array_result?;
+            let static_row_pointer_array_binding = match decl {
+                Stmt::StructArrayDecl {
+                    type_name,
+                    name,
+                    len,
+                    is_const,
+                    ..
+                } if row_pointer_array_type_parts(&self.struct_types, type_name).is_some() => {
+                    let binding =
+                        self.make_struct_array_value(type_name, *len, &[], *is_const, false)?;
+                    self.current_scope_mut().insert(name.clone(), binding);
+                    Some(name.as_str())
+                }
+                _ => None,
+            };
             let previous = self.static_initializer_scope;
             self.static_initializer_scope = self.scopes.last().map(|scope| scope.id);
             let value = self.initialize_static_local(decl);
+            if let Some(name) = static_row_pointer_array_binding {
+                self.current_scope_mut().remove(name);
+            }
             self.static_initializer_scope = previous;
             let value = value?;
             let pointer_is_qualified = matches!(
@@ -69268,7 +69697,16 @@ impl Interpreter {
                         "variable '{name}' already declared in this scope"
                     )));
                 }
-                let value = self.make_struct_array_value(type_name, *len, init, *is_const)?;
+                let is_row_pointer_array =
+                    row_pointer_array_type_parts(&self.struct_types, type_name).is_some();
+                let check_static = self.scopes.len() == 1 && is_row_pointer_array;
+                if is_row_pointer_array {
+                    let binding =
+                        self.make_struct_array_value(type_name, *len, &[], *is_const, false)?;
+                    self.current_scope_mut().insert(name.clone(), binding);
+                }
+                let value =
+                    self.make_struct_array_value(type_name, *len, init, *is_const, check_static)?;
                 self.current_scope_mut().insert(name.clone(), value);
                 if *is_const {
                     self.mark_current_variable_const(name);

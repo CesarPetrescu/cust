@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains. The isolated row-pointer-array
+  initializer run passed the complete host and Docker gate. Delegated review
+  tooling was unavailable in this runtime; a diff-level review was performed
+  instead. This is a review-process limitation, not a product blocker.
+
+
 - None in the Cust implementation. The preserved parser/interpreter mismatch
   and the comma-left `sizeof` validation defect were reproduced and fixed.
   Independent review tooling was attempted, but its final response could not

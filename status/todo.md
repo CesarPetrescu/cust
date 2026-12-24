@@ -4,14 +4,28 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
-### Completed (2026-12-24) — Row-pointer-array initializer and `sizeof` slice
+### Completed (2026-12-24) — Row-pointer-array initializer slice
 
 Completed direct/typedef-derived/aggregate-field row-pointer arrays, nested
-initializer continuation, whole-element replacement, and pointer/row sizing.
-Added invalid arithmetic validation for runtime and constant `sizeof`, including
-comma left operands. The next candidate remains a bounded semantic slice with
-per-element ownership, const, lifetime, and non-evaluation acceptance tests;
-do not start a broad representation rewrite without a focused repro.
+initializer continuation, whole-element replacement, pointer/row sizing, and
+initializer execution. Added positional/designated and self-`sizeof` forms,
+static storage/constant-expression checks, const/lifetime validation, 17 focused
+regressions, and a native C11 fixture. All focused suites and the complete
+Cargo/Docker gate pass.
+
+### Next recommended semantic slice
+
+Bounded arrays of row-pointer aggregate fields: define per-element width, owner,
+const, bounds/lifetime, initializer, and non-evaluating `sizeof` acceptance tests
+before implementation. Do not start a broad representation rewrite without a
+focused repro.
+
+### Historical checkpoint — initializer and `sizeof` validation
+
+The earlier direct/typedef-derived/aggregate-field row-pointer-array work added
+invalid arithmetic validation for runtime and constant `sizeof`, including comma
+left operands. That historical entry is superseded by the completed initializer
+entry above; there is one current next recommendation.
 
 
 ### Completed (2026-12-23) — Typedef-derived fixed 2D scalar aggregate fields

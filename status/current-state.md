@@ -4,6 +4,21 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-24
 
+## 2026-12-24 — Row-pointer-array initializer completion
+
+Finished the preserved direct, typedef-derived, and aggregate-field row-pointer
+array initializer slice. Initializers now support positional/designated forms,
+self-`sizeof` declarations, static storage checks, pointer-slot/pointee const,
+and non-evaluating validation. Deferred `sizeof` validations run after the new
+binding exists; static constant conditions support native-compatible arithmetic
+double expressions while rejecting calls, assignments, comma expressions, and
+runtime object reads. Added 17 focused regressions and a warning-free native
+C11 fixture. Focused suites (17 + 103 + 9), `c_compat`, rustfmt, strict Clippy,
+all host Cargo tests, both Docker services (runtime output `10`), and diff
+checks pass. Delegated review tooling was unavailable; diff-level review was
+completed and the limitation is recorded in `status/stuck.md`.
+
+
 ## 2026-12-24 — Row-pointer-array objects and initializer/sizeof correctness
 
 Continued the isolated row-pointer-array work package: direct, typedef-derived,
