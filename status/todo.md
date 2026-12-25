@@ -20,13 +20,22 @@ static storage/constant-expression checks, const/lifetime validation, 17 focused
 regressions, and a native C11 fixture. All focused suites and the complete
 Cargo/Docker gate pass.
 
+### Completed (2026-12-25) — Parenthesized row-pointer-array declaration lists
+
+Enabled direct comma-separated arrays of pointers to fixed rows, including
+independent initializers, file/local scope, source-order evaluation, const
+pointees, non-evaluating `sizeof`, and deeper-dimension rejection. Reused the
+existing hidden row-pointer-array storage and declaration-list wrapper; added
+focused regressions and a warning-free native C11 fixture. The complete
+Cargo/Docker gate passes. Adjusted parameters/returns, shapes above the fixed
+two-dimensional boundary, and recursive pointer derivatives remain excluded.
+
 ### Next recommended semantic slice
 
-Direct parenthesized row-pointer-array declaration lists outside aggregate
-fields: reproduce `int (*rows[2])[2], (*other[1])[2];`, then define shared
-hidden storage, initializer, const/ownership, and non-evaluating `sizeof`
-acceptance tests. Keep adjusted parameters/returns, shapes above the fixed
-two-dimensional boundary, and recursive pointer derivatives excluded.
+Extend the same row-pointer metadata through adjusted parameters or returns for
+parenthesized row-pointer-array declarators, with explicit owner/lifetime and
+width/const acceptance tests. Keep shapes above the fixed two-dimensional
+boundary and recursive pointer derivatives excluded.
 
 ### Completed (2026-12-24) — Typedef-derived row-pointer array objects
 

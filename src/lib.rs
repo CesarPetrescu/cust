@@ -9460,6 +9460,18 @@ impl Parser {
     }
 
     fn parenthesized_pointer_declarator_is_row_at(&self, index: usize) -> bool {
+        self.parenthesized_pointer_declarator_is_row_at_with_array(index, false)
+    }
+
+    fn parenthesized_pointer_declarator_is_row_array_at(&self, index: usize) -> bool {
+        self.parenthesized_pointer_declarator_is_row_at_with_array(index, true)
+    }
+
+    fn parenthesized_pointer_declarator_is_row_at_with_array(
+        &self,
+        index: usize,
+        require_array: bool,
+    ) -> bool {
         if !matches!(
             (
                 self.tokens.get(index).map(|token| &token.kind),
@@ -9478,10 +9490,14 @@ impl Parser {
             return false;
         }
         cursor += 1;
-        if matches!(
+        let has_array = matches!(
             self.tokens.get(cursor).map(|token| &token.kind),
             Some(Token::LBracket)
-        ) {
+        );
+        if require_array && !has_array {
+            return false;
+        }
+        if has_array {
             let mut bracket_depth = 0usize;
             loop {
                 match self.tokens.get(cursor).map(|token| &token.kind) {
@@ -12260,12 +12276,6 @@ impl Parser {
             } else {
                 Vec::new()
             };
-            if self.check(&Token::Comma) {
-                return Err(Self::error_at(
-                    "row pointer array declaration lists are not supported".to_string(),
-                    self.peek_located(),
-                ));
-            }
             let stmt = Stmt::StructArrayDecl {
                 type_name,
                 name,
@@ -12273,6 +12283,14 @@ impl Parser {
                 init,
                 is_const,
             };
+            if require_semi && self.matches(&Token::Comma) {
+                return self.parse_declarator_list_tail_with_base_qualifier(
+                    stmt,
+                    DeclType::Scalar(elem_type),
+                    points_to_const,
+                    None,
+                );
+            }
             if require_semi {
                 self.expect_semicolon_after("row pointer array declaration")?;
             }
@@ -12439,6 +12457,11 @@ impl Parser {
         leading_const: bool,
         base_qualifier: Option<&LocatedToken>,
     ) -> CustResult<Stmt> {
+        if let DeclType::Scalar(elem_type) = &base_type
+            && self.parenthesized_pointer_declarator_is_row_array_at(self.pos)
+        {
+            return self.parse_two_dimensional_row_pointer_decl(*elem_type, leading_const, false);
+        }
         if self.check(&Token::LParen) && matches!(self.peek_next(), Token::Star) {
             if self.parenthesized_pointer_declarator_is_function_at(self.pos) {
                 return Err(Self::error_at(

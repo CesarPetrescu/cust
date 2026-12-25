@@ -2,7 +2,16 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-24
+Last updated: 2026-12-25
+
+## 2026-12-25 — Parenthesized row-pointer-array declaration lists
+
+Enabled direct comma-separated arrays of pointers to fixed rows, reusing the
+existing hidden row-pointer-array storage and declaration-list wrapper. Local
+and file-scope lists support independent initializers, source-order evaluation,
+const pointees, non-evaluating `sizeof`, and deeper-dimension rejection. Added
+four focused regressions and a warning-free native C11 compatibility fixture;
+the complete host and Docker gate and the native oracle pass.
 
 ## 2026-12-24 — Typedef-derived row-pointer array objects
 

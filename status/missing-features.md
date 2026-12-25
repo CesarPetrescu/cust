@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Parenthesized row-pointer-array declaration lists completed
+
+Direct lists such as `int (*rows[2])[2] = {values}, (*other[1])[2] = {other_values};`
+now use the existing hidden storage with independent initializers, file/local
+scope, const/ownership, non-evaluating `sizeof`, and deeper-dimension rejection.
+The next bounded candidate is adjusted parameters/returns for this declarator
+family, with owner/lifetime and row-width acceptance tests.
+
+
 ## 2026-12-24 — Typedef-derived row-pointer array objects completed
 
 Alias-spelled row-pointer array objects and declaration lists now reuse the

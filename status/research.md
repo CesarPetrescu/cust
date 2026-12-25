@@ -2,6 +2,17 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Parenthesized row-pointer-array declaration lists
+
+- Reuse the existing hidden row-pointer-array representation and the ordinary
+  declarator-list wrapper; only parenthesized declarators with an inner array
+  length join the new route, preserving adjacent unsupported diagnostics.
+- A warning-free GCC C11 fixture verifies file/local lists and ABI-independent
+  size relationships. Side-effect fixtures keep every row pointer in bounds;
+  native C does not provide Cust's bounds checks, so out-of-bounds probes are
+  not valid oracles.
+
+
 ## 2026-12-24 — Typedef-derived row-pointer array objects
 
 - Alias-carried row width, pointer-slot constness, and pointee constness can be
