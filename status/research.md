@@ -2,6 +2,17 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Direct 2D aggregate representation and review
+
+- Reused `Value::StructArray` storage with optional row/column dimensions and
+  existing `PointerValue::StructElement` identity rather than host addresses.
+  Parser metadata is lexical and shadowing-safe; evaluated and non-evaluating
+  paths share checked indexing and aggregate type validation.
+- The final diff was reviewed directly because independent delegation tooling
+  was unavailable. Focused RED/GREEN history, the registered native C11
+  fixture, related row-pointer coverage, and the complete host/Docker gate are
+  the verification evidence.
+
 ## 2026-12-25 — Fixed-array typedef pointer alias review
 
 - `typedef int Row[2]; Row *row;` is a pointer to a fixed row, not a general

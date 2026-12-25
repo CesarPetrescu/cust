@@ -1,6 +1,181 @@
 use cust::{format_tokens, interpret};
 
 #[test]
+fn supports_direct_two_dimensional_struct_array_objects() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    struct Pair copy = values[1][0];
+    copy.y = 9;
+    values[0][1].x = copy.y;
+    values[1][1].y += 1;
+    return values[0][1].x + values[1][1].y
+        + sizeof(values) / sizeof(values[0])
+        + sizeof(values[0]) / sizeof(values[0][0])
+        - 22;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn supports_direct_two_dimensional_struct_array_whole_element_assignment() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    values[0][0] = values[1][1];
+    return values[0][0].x + values[0][0].y - 15;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn supports_direct_two_dimensional_union_array_objects() {
+    let source = r#"
+union Num { int value; };
+int main(void) {
+    union Num values[2][2] = {{{1}, {2}}, {{3}, {4}}};
+    union Num copy = values[1][0];
+    copy.value = 9;
+    values[0][1].value = copy.value;
+    values[1][1].value += 1;
+    values[0][0] = values[1][1];
+    return values[0][0].value + values[0][1].value
+        + sizeof(values) / sizeof(values[0])
+        + sizeof(values[0]) / sizeof(values[0][0])
+        - 18;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_partial_rows_zero_fill_each_row() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2] = {{{1}}, {{2}}};
+    return values[0][0].x + values[0][1].y + values[1][0].x + values[1][1].y - 3;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_field_increment_updates_element() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2];
+    values[1][1].x++;
+    ++values[1][1].y;
+    return values[1][1].x + values[1][1].y - 2;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_assignment_under_sizeof_rejects_type_mismatch() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Other { int value; };
+int main(void) {
+    struct Pair values[2][2];
+    struct Other other = {1};
+    return sizeof((values[1][0] = other));
+}
+"#;
+    assert_eq!(
+        interpret(source).unwrap_err().to_string(),
+        "cannot assign struct 'Other' to struct 'Pair'"
+    );
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_nested_array_and_pointer_members() {
+    let source = r#"
+struct Inner { int x; };
+struct Pair { int values[2]; struct Inner inner; int *ptr; };
+int main(void) {
+    struct Pair values[2][2];
+    int first[1] = {7};
+    values[1][0].values[0] = 4;
+    values[1][0].inner.x = 5;
+    values[1][0].ptr = first;
+    values[1][0].ptr[0] = 8;
+    return values[1][0].values[0] + values[1][0].inner.x + values[1][0].ptr[0] - 17;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_element_and_field_addresses() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    struct Pair *element = &values[1][0];
+    int *field = &values[0][1].y;
+    element->x = 9;
+    *field = 8;
+    return element->x + values[0][1].y + values[1][0].y - 23;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_elements_pass_as_struct_arguments() {
+    let source = r#"
+struct Pair { int x; int y; };
+int read(struct Pair value) { return value.x + value.y; }
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return read(values[1][0]) - 11;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_sizeof_does_not_evaluate_indexes_or_assignment() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    int marker = 0;
+    if (sizeof(values[marker++][marker++]) != sizeof(values[0][0])) return 1;
+    if (marker != 0) return 2;
+    if (sizeof(values[marker++][0] = values[1][1]) != sizeof(values[0][0])) return 3;
+    if (marker != 0) return 4;
+    if (values[0][0].x != 1 || values[0][0].y != 2) return 5;
+    return 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_metadata_is_shadowed_by_scalar_array() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    {
+        int values[2] = {3, 4};
+        return values[0] + values[1];
+    }
+}
+"#;
+    assert_eq!(interpret(source), Ok(7));
+}
+
+#[test]
 fn tracked_scalar_output_field_arrays_unevaluated_callee_reads_and_decay() {
     let mut failures = Vec::new();
     for route in [

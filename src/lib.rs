@@ -488,6 +488,12 @@ enum Expr {
         fields: Vec<String>,
         index: Box<Expr>,
     },
+    AddressOfStructArray2D {
+        name: String,
+        row: Box<Expr>,
+        column: Box<Expr>,
+        fields: Vec<String>,
+    },
     AddressOfStructElementArrayField {
         name: String,
         index: Box<Expr>,
@@ -1573,6 +1579,7 @@ enum Stmt {
         len: usize,
         init: Vec<StructArrayInitializer>,
         is_const: bool,
+        dimensions: Option<Box<(usize, usize)>>,
     },
     EnumDecl {
         constants: Vec<EnumConstant>,
@@ -7335,12 +7342,16 @@ fn advance_position(
     (*line, *column) = chars.position(*i);
 }
 
+type StructArray2DDimensions = (String, usize, usize);
+type StructArray2DScope = HashMap<String, Option<StructArray2DDimensions>>;
+
 struct Parser {
     tokens: Vec<LocatedToken>,
     pos: usize,
     struct_types: HashMap<String, StructTypeDef>,
     aggregate_type_scopes: Vec<HashMap<String, String>>,
     object_type_scopes: Vec<HashMap<String, (DeclType, bool, bool)>>,
+    struct_array_2d_scopes: Vec<StructArray2DScope>,
     file_row_pointer_array_types: HashMap<String, (DeclType, bool, bool)>,
     function_signature_scopes: Vec<HashMap<String, FunctionSignature>>,
     enum_type_scopes: Vec<HashSet<String>>,
@@ -7432,6 +7443,7 @@ impl Parser {
             struct_types: HashMap::new(),
             aggregate_type_scopes: vec![HashMap::new()],
             object_type_scopes: vec![HashMap::new()],
+            struct_array_2d_scopes: vec![HashMap::new()],
             file_row_pointer_array_types: HashMap::new(),
             function_signature_scopes: vec![HashMap::new()],
             enum_type_scopes: vec![HashSet::new()],
@@ -9690,12 +9702,14 @@ impl Parser {
                     })
                     .collect(),
             );
+            self.struct_array_2d_scopes.push(HashMap::new());
             self.enum_constant_scopes.push(HashMap::new());
             self.function_signature_scopes.push(HashMap::new());
             let body_result = self.parse_block_after("function header");
             self.function_signature_scopes.pop();
             self.enum_constant_scopes.pop();
             self.object_type_scopes.pop();
+            self.struct_array_2d_scopes.pop();
             self.parsing_function_body = previous_parsing_function_body;
             let mut body = body_result?;
             if let Some(stmt) = inline_param_enum_decl {
@@ -10669,6 +10683,7 @@ impl Parser {
     fn parse_block_after(&mut self, context: &str) -> CustResult<Vec<Stmt>> {
         self.expect_opening_brace_after(context)?;
         self.object_type_scopes.push(HashMap::new());
+        self.struct_array_2d_scopes.push(HashMap::new());
         self.function_signature_scopes.push(HashMap::new());
         self.type_alias_scopes.push(HashMap::new());
         self.const_type_alias_scopes.push(HashSet::new());
@@ -10695,6 +10710,7 @@ impl Parser {
         })();
         self.aggregate_type_scopes.pop();
         self.object_type_scopes.pop();
+        self.struct_array_2d_scopes.pop();
         self.function_signature_scopes.pop();
         self.enum_constant_scopes.pop();
         self.enum_type_scopes.pop();
@@ -10970,6 +10986,18 @@ impl Parser {
             .get_mut(scope_index)
             .unwrap()
             .insert(name.clone(), fact);
+        let struct_array_2d = match stmt {
+            Stmt::StructArrayDecl {
+                type_name,
+                dimensions: Some(dimensions),
+                ..
+            } => Some((type_name.clone(), dimensions.0, dimensions.1)),
+            _ => None,
+        };
+        self.struct_array_2d_scopes
+            .get_mut(scope_index)
+            .expect("parser always has a struct-array metadata scope")
+            .insert(name.clone(), struct_array_2d);
         Ok(())
     }
 
@@ -11706,6 +11734,7 @@ impl Parser {
                 len,
                 init,
                 is_const: post_star_const,
+                dimensions: None,
             });
         }
         let pointer_output_pointee = match &decl_type {
@@ -11979,6 +12008,7 @@ impl Parser {
                         len,
                         init,
                         is_const: leading_const,
+                        dimensions: None,
                     };
                     if require_semi && self.matches(&Token::Comma) {
                         return self.parse_declarator_list_tail(
@@ -12133,6 +12163,7 @@ impl Parser {
                         len,
                         init,
                         is_const: leading_const,
+                        dimensions: None,
                     };
                     if require_semi && self.matches(&Token::Comma) {
                         return self.parse_declarator_list_tail(
@@ -12313,6 +12344,7 @@ impl Parser {
             len,
             init,
             is_const,
+            dimensions: None,
         })
     }
 
@@ -12385,6 +12417,7 @@ impl Parser {
                 len,
                 init,
                 is_const,
+                dimensions: None,
             };
             if require_semi && self.matches(&Token::Comma) {
                 return self.parse_declarator_list_tail_with_base_qualifier(
@@ -12781,6 +12814,7 @@ impl Parser {
                         len,
                         init,
                         is_const: leading_const,
+                        dimensions: None,
                     })
                 }
             };
@@ -12973,6 +13007,7 @@ impl Parser {
                         len,
                         init,
                         is_const: leading_const,
+                        dimensions: None,
                     })
                 } else {
                     let init = if self.matches(&Token::Assign) {
@@ -14398,6 +14433,74 @@ impl Parser {
         }])
     }
 
+    fn parse_struct_array_2d_initializer(
+        &mut self,
+        name: &str,
+        type_name: &str,
+        rows: usize,
+        columns: usize,
+    ) -> CustResult<Vec<StructArrayInitializer>> {
+        self.reject_missing_declaration_initializer_expr("struct array declaration")?;
+        self.expect_opening_brace_after("struct array initializer")?;
+        let mut values = Vec::new();
+        let mut row = 0usize;
+        while !self.check(&Token::RBrace) {
+            if row == rows {
+                let token = self.peek_located().clone();
+                return Err(Self::error_at(
+                    format!("too many initializers for struct array '{name}'"),
+                    &token,
+                ));
+            }
+            if self.check(&Token::LBracket) {
+                return Err(Self::error_at(
+                    "two-dimensional struct array row designators are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            let row_init = self.parse_struct_array_initializer(name, type_name, columns)?;
+            let mut next_positional_index = 0usize;
+            for initializer in row_init {
+                match initializer {
+                    StructArrayInitializer::Element(element) => {
+                        values.push(StructArrayInitializer::Designated {
+                            index: row * columns + next_positional_index,
+                            value: element,
+                            replaces_whole_element: !self
+                                .row_pointer_array_element_type_is_hidden(type_name),
+                        });
+                        next_positional_index += 1;
+                    }
+                    StructArrayInitializer::Designated {
+                        index,
+                        value,
+                        replaces_whole_element,
+                    } => {
+                        values.push(StructArrayInitializer::Designated {
+                            index: row * columns + index,
+                            value,
+                            replaces_whole_element,
+                        });
+                        next_positional_index = index + 1;
+                    }
+                }
+            }
+            row += 1;
+            if self.matches(&Token::Comma) {
+                if self.check(&Token::RBrace) {
+                    break;
+                }
+                continue;
+            }
+            if self.check(&Token::RBrace) {
+                break;
+            }
+            self.expect_closing_brace_after("struct array row initializer")?;
+        }
+        self.expect_closing_brace_after("struct array initializer")?;
+        Ok(values)
+    }
+
     fn parse_struct_array_initializer(
         &mut self,
         name: &str,
@@ -15343,6 +15446,7 @@ impl Parser {
         }
         let name = self.parse_declarator_name(&format!("{keyword} variable name"))?;
         if self.matches(&Token::LBracket) {
+            let mut dimensions = None;
             let (len, init) = if self.matches(&Token::RBracket) {
                 if !self.matches(&Token::Assign) {
                     self.expect_assign_after("inferred aggregate array declaration")?;
@@ -15356,23 +15460,55 @@ impl Parser {
                 let len = Self::infer_struct_array_initializer_len(&init);
                 (len, init)
             } else {
-                let len = self.expect_array_len()?;
+                let rows = self.expect_array_len()?;
                 self.expect_closing_bracket_after("struct array length")?;
-                let init = if self.matches(&Token::Assign) {
-                    self.last_decl_had_initializer = true;
-                    self.parse_struct_array_initializer(&name, &type_name, len)?
+                if self.matches(&Token::LBracket) {
+                    let columns = self.expect_array_len()?;
+                    self.expect_closing_bracket_after("second struct array dimension")?;
+                    if self.check(&Token::LBracket) {
+                        return Err(Self::error_at(
+                            "arrays with more than two dimensions are not supported".to_string(),
+                            self.peek_located(),
+                        ));
+                    }
+                    dimensions = Some(Box::new((rows, columns)));
+                    let len = rows
+                        .checked_mul(columns)
+                        .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                    let init = if self.matches(&Token::Assign) {
+                        self.last_decl_had_initializer = true;
+                        self.parse_struct_array_2d_initializer(&name, &type_name, rows, columns)?
+                    } else {
+                        Vec::new()
+                    };
+                    (len, init)
                 } else {
-                    Vec::new()
-                };
-                (len, init)
+                    let init = if self.matches(&Token::Assign) {
+                        self.last_decl_had_initializer = true;
+                        self.parse_struct_array_initializer(&name, &type_name, rows)?
+                    } else {
+                        Vec::new()
+                    };
+                    (rows, init)
+                }
             };
             let stmt = Stmt::StructArrayDecl {
                 type_name: type_name.clone(),
-                name,
+                name: name.clone(),
                 len,
                 init,
                 is_const: points_to_const,
+                dimensions: dimensions.clone(),
             };
+            self.struct_array_2d_scopes
+                .last_mut()
+                .expect("parser always has a struct-array metadata scope")
+                .insert(
+                    name.clone(),
+                    dimensions
+                        .as_deref()
+                        .map(|(rows, columns)| (type_name.clone(), *rows, *columns)),
+                );
             if self.matches(&Token::Comma) {
                 return self.parse_declarator_list_tail(
                     stmt,
@@ -19684,11 +19820,13 @@ impl Parser {
 
     fn parse_for(&mut self) -> CustResult<Stmt> {
         self.object_type_scopes.push(HashMap::new());
+        self.struct_array_2d_scopes.push(HashMap::new());
         self.function_signature_scopes.push(HashMap::new());
         self.enum_constant_scopes.push(HashMap::new());
         let result = self.parse_for_inner();
         self.enum_constant_scopes.pop();
         self.object_type_scopes.pop();
+        self.struct_array_2d_scopes.pop();
         self.function_signature_scopes.pop();
         result
     }
@@ -19819,6 +19957,7 @@ impl Parser {
         self.expect_opening_brace_after("switch expression")?;
 
         self.object_type_scopes.push(HashMap::new());
+        self.struct_array_2d_scopes.push(HashMap::new());
         self.function_signature_scopes.push(HashMap::new());
         self.type_alias_scopes.push(HashMap::new());
         self.const_type_alias_scopes.push(HashSet::new());
@@ -19933,6 +20072,7 @@ impl Parser {
 
         self.aggregate_type_scopes.pop();
         self.object_type_scopes.pop();
+        self.struct_array_2d_scopes.pop();
         self.function_signature_scopes.pop();
         self.enum_constant_scopes.pop();
         self.enum_type_scopes.pop();
@@ -21579,6 +21719,16 @@ impl Parser {
                 target: Array2DFieldTarget::Direct { name, fields },
                 row,
                 column,
+            } if fields.is_empty() => Ok(Expr::AddressOfStructArray2D {
+                name,
+                row,
+                column,
+                fields,
+            }),
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                row,
+                column,
             } => {
                 if self.direct_field_lacks_two_dimensional_second_subscript(&name, &fields, &row) {
                     return Err(Self::error_at(
@@ -21739,11 +21889,31 @@ impl Parser {
                 init,
                 read_only,
             }),
-            Expr::AggregateFieldGet { aggregate, fields } => Ok(Expr::AddressOfAggregateField {
-                aggregate,
-                fields,
-                row_subscript: false,
-            }),
+            Expr::AggregateFieldGet { aggregate, fields } => {
+                if let Expr::StructArray2DGet {
+                    target:
+                        Array2DFieldTarget::Direct {
+                            name,
+                            fields: element_fields,
+                        },
+                    row,
+                    column,
+                } = aggregate.as_ref()
+                    && element_fields.is_empty()
+                {
+                    return Ok(Expr::AddressOfStructArray2D {
+                        name: name.clone(),
+                        row: row.clone(),
+                        column: column.clone(),
+                        fields,
+                    });
+                }
+                Ok(Expr::AddressOfAggregateField {
+                    aggregate,
+                    fields,
+                    row_subscript: false,
+                })
+            }
             Expr::StringGet { values, index } => Ok(Expr::Binary(
                 Box::new(Expr::StringLiteral(values)),
                 BinaryOp::Add,
@@ -23137,7 +23307,13 @@ impl Parser {
         }
         let expr = match expr {
             Expr::Var(name) => {
-                if let Some(field) = self.row_pointer_array_field_for_name(&name) {
+                if self.is_direct_struct_array_2d_name(&name) {
+                    Expr::StructArrayGet {
+                        name,
+                        fields: vec![],
+                        index: Box::new(index),
+                    }
+                } else if let Some(field) = self.row_pointer_array_field_for_name(&name) {
                     Expr::StructElementGet {
                         name,
                         index: Box::new(index),
@@ -23418,6 +23594,10 @@ impl Parser {
                         }),
                         fields: vec![field],
                     },
+                    expr @ Expr::StructArray2DGet { .. } => Expr::AggregateFieldGet {
+                        aggregate: Box::new(expr),
+                        fields: vec![field],
+                    },
                     Expr::AggregateLiteral { .. }
                     | Expr::GenericSelection { .. }
                     | Expr::Assign { .. }
@@ -23506,6 +23686,14 @@ impl Parser {
         }
     }
 
+    fn is_direct_struct_array_2d_name(&self, name: &str) -> bool {
+        self.struct_array_2d_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))
+            .is_some_and(Option::is_some)
+    }
+
     fn parse_primary_array_index(&self, name: String, index: Expr) -> CustResult<Expr> {
         if self.row_pointer_array_expr_type_name(&index).is_some() {
             return Ok(Self::row_pointer_array_slot(Expr::Binary(
@@ -23523,6 +23711,13 @@ impl Parser {
                 BinaryOp::Subscript,
                 Box::new(index),
             )));
+        }
+        if self.is_direct_struct_array_2d_name(&name) {
+            return Ok(Expr::StructArrayGet {
+                name,
+                fields: vec![],
+                index: Box::new(index),
+            });
         }
         if let Some(field) = self.row_pointer_array_field_for_name(&name) {
             Ok(Expr::StructElementGet {
@@ -24709,6 +24904,7 @@ enum Value {
         type_name: String,
         elements: Vec<HashMap<String, StructFieldValue>>,
         read_only: bool,
+        dimensions: Option<Box<(usize, usize)>>,
     },
 }
 
@@ -25496,6 +25692,7 @@ impl Interpreter {
             | Expr::AddressOfStructField { .. }
             | Expr::AddressOfStructElementField { .. }
             | Expr::AddressOfStructArrayField { .. }
+            | Expr::AddressOfStructArray2D { .. }
             | Expr::AddressOfStructElementArrayField { .. }
             | Expr::AddressOfStructPtrField { .. }
             | Expr::AddressOfStructPtrArrayField { .. }
@@ -33476,6 +33673,105 @@ impl Interpreter {
         Ok(None)
     }
 
+    fn non_evaluating_struct_array_2d_type(
+        &self,
+        expr: &Expr,
+        target: &Array2DFieldTarget,
+        row: &Expr,
+        column: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<DeclType> {
+        if let Some((elem_type, _, _)) = self.named_scalar_reverse_row_target(target, row)? {
+            self.validate_array_subscript(column)?;
+            if let Some(value) = match expr {
+                Expr::StructArray2DSet { value, .. }
+                | Expr::StructArray2DCompoundSet { value, .. } => Some(value.as_ref()),
+                _ => None,
+            } {
+                let value_type = self.non_evaluating_generic_selection_type(value, aliases)?;
+                self.validate_non_evaluating_assignment_type_with_aliases(
+                    &DeclType::Scalar(elem_type),
+                    &value_type,
+                    value,
+                    aliases,
+                )?;
+                if let Expr::StructArray2DCompoundSet { op, .. } = expr {
+                    Self::validate_non_evaluating_compound_assignment_type(
+                        &DeclType::Scalar(elem_type),
+                        &value_type,
+                        *op,
+                    )?;
+                }
+            }
+            return Ok(DeclType::Scalar(elem_type));
+        }
+        if !matches!(expr, Expr::StructArray2DGet { .. }) {
+            self.validate_non_evaluating_indexed_field_mutable(expr, aliases)?;
+        }
+        for index in [row, column] {
+            if !matches!(
+                self.non_evaluating_generic_selection_type(index, aliases)?,
+                DeclType::Scalar(CType::Bool | CType::Int | CType::Char)
+            ) {
+                return Err(CustError::new("array subscript requires an integer value"));
+            }
+        }
+        if let Array2DFieldTarget::Direct { name, fields } = target
+            && fields.is_empty()
+        {
+            let type_name = match self.find_variable(name) {
+                Some(Value::StructArray { type_name, .. }) => type_name.clone(),
+                Some(_) => {
+                    return Err(CustError::new(format!(
+                        "variable '{name}' is not a struct array"
+                    )));
+                }
+                None => return Err(CustError::new(format!("undefined variable '{name}'"))),
+            };
+            if let Some(value) = match expr {
+                Expr::StructArray2DSet { value, .. }
+                | Expr::StructArray2DCompoundSet { value, .. } => Some(value.as_ref()),
+                _ => None,
+            } {
+                let value_type = self.non_evaluating_generic_selection_type(value, aliases)?;
+                self.validate_non_evaluating_assignment_type_with_aliases(
+                    &DeclType::Struct(type_name.clone()),
+                    &value_type,
+                    value,
+                    aliases,
+                )?;
+            }
+            return Ok(DeclType::Struct(type_name));
+        }
+        if let Some(elem_type) =
+            self.non_evaluating_two_dimensional_struct_field_element_type(target, aliases)?
+        {
+            let value = match expr {
+                Expr::StructArray2DSet { value, .. }
+                | Expr::StructArray2DCompoundSet { value, .. } => Some(value.as_ref()),
+                _ => None,
+            };
+            if let Some(value) = value {
+                let value_type = self.non_evaluating_generic_selection_type(value, aliases)?;
+                self.validate_non_evaluating_assignment_type_with_aliases(
+                    &DeclType::Scalar(elem_type),
+                    &value_type,
+                    value,
+                    aliases,
+                )?;
+                if let Expr::StructArray2DCompoundSet { op, .. } = expr {
+                    Self::validate_non_evaluating_compound_assignment_type(
+                        &DeclType::Scalar(elem_type),
+                        &value_type,
+                        *op,
+                    )?;
+                }
+            }
+            return Ok(DeclType::Scalar(elem_type));
+        }
+        Ok(DeclType::Scalar(CType::Int))
+    }
+
     fn non_evaluating_generic_selection_type_with_consumer_at_depth(
         &self,
         expr: &Expr,
@@ -33803,6 +34099,7 @@ impl Interpreter {
             Expr::AddressOfStructField { .. }
             | Expr::AddressOfStructElementField { .. }
             | Expr::AddressOfStructArrayField { .. }
+            | Expr::AddressOfStructArray2D { .. }
             | Expr::AddressOfStructElementArrayField { .. }
             | Expr::AddressOfStructPtrField { .. }
             | Expr::AddressOfStructPtrArrayField { .. }
@@ -34420,44 +34717,13 @@ impl Interpreter {
                 column,
                 ..
             } => {
-                if !matches!(expr, Expr::StructArray2DGet { .. }) {
-                    self.validate_non_evaluating_indexed_field_mutable(expr, aliases)?;
-                }
-                for index in [row.as_ref(), column.as_ref()] {
-                    if !matches!(
-                        self.non_evaluating_generic_selection_type(index, aliases)?,
-                        DeclType::Scalar(CType::Bool | CType::Int | CType::Char)
-                    ) {
-                        return Err(CustError::new("array subscript requires an integer value"));
-                    }
-                }
-                if let Some(elem_type) =
-                    self.non_evaluating_two_dimensional_struct_field_element_type(target, aliases)?
-                {
-                    let value = match expr {
-                        Expr::StructArray2DSet { value, .. }
-                        | Expr::StructArray2DCompoundSet { value, .. } => Some(value.as_ref()),
-                        _ => None,
-                    };
-                    if let Some(value) = value {
-                        let value_type =
-                            self.non_evaluating_generic_selection_type(value, aliases)?;
-                        self.validate_non_evaluating_assignment_type_with_aliases(
-                            &DeclType::Scalar(elem_type),
-                            &value_type,
-                            value,
-                            aliases,
-                        )?;
-                        if let Expr::StructArray2DCompoundSet { op, .. } = expr {
-                            Self::validate_non_evaluating_compound_assignment_type(
-                                &DeclType::Scalar(elem_type),
-                                &value_type,
-                                *op,
-                            )?;
-                        }
-                    }
-                    return Ok(DeclType::Scalar(elem_type));
-                }
+                return self.non_evaluating_struct_array_2d_type(
+                    expr,
+                    target,
+                    row.as_ref(),
+                    column.as_ref(),
+                    aliases,
+                );
             }
             Expr::Array2DGet { name, row, column }
             | Expr::Array2DSet {
@@ -37077,6 +37343,7 @@ impl Interpreter {
                         type_name,
                         elements,
                         read_only,
+                        ..
                     } => (
                         false,
                         Some(DeclType::Pointer {
@@ -43257,6 +43524,13 @@ impl Interpreter {
                 self.validate_non_evaluating_storage_name(name)?;
                 self.validate_nested_string_intrinsic_calls(index)?;
             }
+            Expr::AddressOfStructArray2D {
+                name, row, column, ..
+            } => {
+                self.validate_non_evaluating_storage_name(name)?;
+                self.validate_nested_string_intrinsic_calls(row)?;
+                self.validate_nested_string_intrinsic_calls(column)?;
+            }
             Expr::ArrayGet { name, index } => {
                 if !(self.identifier_resolves_to_enum_constant(name)
                     && self.array2d_reverse_computed_row_parts(expr).is_some())
@@ -44195,6 +44469,9 @@ impl Interpreter {
             | Expr::StructPtrSet { .. }
             | Expr::StructElementGet { .. }
             | Expr::ArraySet { .. }
+            | Expr::StructArray2DGet { .. }
+            | Expr::StructArray2DSet { .. }
+            | Expr::StructArray2DCompoundSet { .. }
             | Expr::StructArrayGet { .. }
             | Expr::StructArraySet { .. }
             | Expr::StructElementArrayGet { .. }
@@ -45180,6 +45457,7 @@ impl Interpreter {
             }
             Expr::AddressOfArray { .. }
             | Expr::AddressOfStructArrayField { .. }
+            | Expr::AddressOfStructArray2D { .. }
             | Expr::AddressOfStructElementArrayField { .. }
             | Expr::AddressOfStructPtrArrayField { .. } => {
                 "taking the address of a pointer output array element is not supported"
@@ -46859,6 +47137,15 @@ impl Interpreter {
                     self.direct_struct_array_field_points_to_const(name, fields)
                 }
             }
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                ..
+            } if fields.is_empty() => match self.find_variable(name) {
+                Some(Value::StructArray { read_only, .. }) => {
+                    *read_only || self.is_const_variable(name)
+                }
+                _ => false,
+            },
             Expr::StructElementGet {
                 name,
                 index,
@@ -53404,7 +53691,33 @@ impl Interpreter {
             type_name: type_name.to_string(),
             elements,
             read_only,
+            dimensions: None,
         })
+    }
+
+    fn make_struct_array_value_with_dimensions(
+        &mut self,
+        type_name: &str,
+        len: usize,
+        init: &[StructArrayInitializer],
+        read_only: bool,
+        check_static_row_pointer_array: bool,
+        dimensions: Option<(usize, usize)>,
+    ) -> CustResult<Value> {
+        let mut value = self.make_struct_array_value(
+            type_name,
+            len,
+            init,
+            read_only,
+            check_static_row_pointer_array,
+        )?;
+        if let Value::StructArray {
+            dimensions: stored, ..
+        } = &mut value
+        {
+            *stored = dimensions.map(Box::new);
+        }
+        Ok(value)
     }
 
     fn make_aggregate_array_compound_literal(
@@ -55626,6 +55939,69 @@ impl Interpreter {
         Ok(index)
     }
 
+    fn checked_struct_array_2d_index(
+        &mut self,
+        name: &str,
+        row: &Expr,
+        column: &Expr,
+    ) -> CustResult<usize> {
+        let row_value = self.eval_array_subscript(row)?;
+        let column_value = self.eval_array_subscript(column)?;
+        let (rows, columns) = match self.find_variable(name) {
+            Some(Value::StructArray {
+                dimensions: Some(dimensions),
+                ..
+            }) => **dimensions,
+            Some(Value::StructArray { .. }) => {
+                return Err(CustError::new(format!(
+                    "array '{name}' is not two-dimensional"
+                )));
+            }
+            Some(_) => {
+                return Err(CustError::new(format!(
+                    "variable '{name}' is not a struct array"
+                )));
+            }
+            None => return Err(CustError::new(format!("undefined variable '{name}'"))),
+        };
+        let row = usize::try_from(row_value)
+            .ok()
+            .filter(|row| *row < rows)
+            .ok_or_else(|| {
+                CustError::new(format!(
+                    "struct array '{name}' row index {row_value} out of bounds for length {rows}"
+                ))
+            })?;
+        let column = usize::try_from(column_value)
+            .ok()
+            .filter(|column| *column < columns)
+            .ok_or_else(|| {
+                CustError::new(format!(
+                    "struct array '{name}' column index {column_value} out of bounds for length {columns}"
+                ))
+            })?;
+        row.checked_mul(columns)
+            .and_then(|index| index.checked_add(column))
+            .ok_or_else(|| CustError::new("struct array index overflow"))
+    }
+
+    fn find_struct_array_2d_element_pointer(
+        &mut self,
+        name: &str,
+        row: &Expr,
+        column: &Expr,
+    ) -> CustResult<PointerValue> {
+        let index = self.checked_struct_array_2d_index(name, row, column)?;
+        let scope_id = self
+            .find_variable_scope_id(name)
+            .ok_or_else(|| CustError::new(format!("undefined variable '{name}'")))?;
+        Ok(PointerValue::StructElement {
+            scope_id,
+            name: name.to_string(),
+            index,
+        })
+    }
+
     fn indexed_struct_pointer(
         &mut self,
         name: &str,
@@ -57111,6 +57487,44 @@ impl Interpreter {
         )
     }
 
+    fn eval_struct_array_2d_assignment_expr(
+        &mut self,
+        name: &str,
+        row: &Expr,
+        column: &Expr,
+        rhs: &Expr,
+    ) -> CustResult<ReturnValue> {
+        let pointer = self.find_struct_array_2d_element_pointer(name, row, column)?;
+        self.ensure_struct_pointer_target_mutable(&pointer)?;
+        let (rhs_type, rhs_fields) = match self.eval_struct_expr(rhs)? {
+            ReturnValue::Struct { type_name, fields } => (type_name, fields),
+            ReturnValue::Scalar(_)
+            | ReturnValue::Pointer { .. }
+            | ReturnValue::PointerOutput(_) => {
+                return Err(CustError::new("struct assignment requires struct value"));
+            }
+        };
+        let struct_types = self.struct_types.clone();
+        let (target_type, target_fields) = self.find_struct_pointer_fields_mut(&pointer)?;
+        if target_type != rhs_type {
+            return Err(CustError::new(format!(
+                "cannot assign struct '{}' to struct '{}'",
+                Self::aggregate_label_from(&struct_types, &rhs_type),
+                Self::aggregate_label_from(&struct_types, &target_type)
+            )));
+        }
+        if target_fields.values().any(StructFieldValue::contains_const) {
+            return Err(CustError::new(format!(
+                "cannot assign to struct '{target_type}' with const fields"
+            )));
+        }
+        StructFieldValue::copy_assign_fields(target_fields, &rhs_fields)?;
+        Ok(ReturnValue::Struct {
+            type_name: rhs_type,
+            fields: rhs_fields,
+        })
+    }
+
     fn eval_struct_index_assignment_expr(
         &mut self,
         name: &str,
@@ -57168,6 +57582,7 @@ impl Interpreter {
                 type_name,
                 elements,
                 read_only,
+                ..
             }) if *type_name == rhs_type => {
                 if *read_only {
                     return Err(CustError::new(format!(
@@ -57639,6 +58054,19 @@ impl Interpreter {
                         owner: None,
                         index,
                     })
+                }
+            }
+            Expr::AddressOfStructArray2D {
+                name,
+                row,
+                column,
+                fields,
+            } => {
+                let pointer = self.find_struct_array_2d_element_pointer(name, row, column)?;
+                if fields.is_empty() {
+                    Ok(pointer)
+                } else {
+                    self.find_struct_pointer_field_pointer(&pointer, fields)
                 }
             }
             Expr::AddressOfStructField { name, fields } => {
@@ -58816,6 +59244,10 @@ impl Interpreter {
             | Expr::StructPtrArrayGet { .. }
             | Expr::StructFieldArrayElementGet { .. }
             | Expr::StructElementArrayGet { .. } => true,
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Direct { fields, .. },
+                ..
+            } if fields.is_empty() => true,
             Expr::Deref(pointer) => matches!(
                 self.pointer_expr_pointee_type(pointer),
                 Ok(Some(PointeeType::Struct(_)))
@@ -58911,6 +59343,13 @@ impl Interpreter {
             Expr::ArrayGet { name, index } => {
                 self.indexed_struct_element_pointer(name, index).map(Some)
             }
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                row,
+                column,
+            } if fields.is_empty() => self
+                .find_struct_array_2d_element_pointer(name, row, column)
+                .map(Some),
             Expr::StructGet { name, fields } => {
                 self.find_struct_field_pointer(name, fields).map(Some)
             }
@@ -60575,6 +61014,7 @@ impl Interpreter {
             | Expr::AddressOfStructField { .. }
             | Expr::AddressOfStructElementField { .. }
             | Expr::AddressOfStructArrayField { .. }
+            | Expr::AddressOfStructArray2D { .. }
             | Expr::AddressOfStructElementArrayField { .. }
             | Expr::AddressOfStructPtrField { .. }
             | Expr::AddressOfStructPtrArrayField { .. }
@@ -62679,6 +63119,7 @@ impl Interpreter {
             | Expr::AddressOfStructField { .. }
             | Expr::AddressOfStructElementField { .. }
             | Expr::AddressOfStructArrayField { .. }
+            | Expr::AddressOfStructArray2D { .. }
             | Expr::AddressOfStructElementArrayField { .. }
             | Expr::AddressOfStructPtrField { .. }
             | Expr::AddressOfStructPtrArrayField { .. }
@@ -63229,6 +63670,7 @@ impl Interpreter {
                                     .map(StructFieldValue::deep_clone_fields)
                                     .collect(),
                                 read_only: *is_const,
+                                dimensions: None,
                             },
                         );
                         if function_result {
@@ -63521,6 +63963,21 @@ impl Interpreter {
             return Ok(elem_type.size());
         }
         if let Array2DFieldTarget::Direct { name, fields } = target
+            && fields.is_empty()
+            && let Some(Value::StructArray {
+                type_name,
+                dimensions: Some(_),
+                ..
+            }) = self.find_variable(name)
+        {
+            return self
+                .struct_types
+                .get(type_name)
+                .map(|struct_type| struct_type.size(&self.struct_types))
+                .transpose()?
+                .ok_or_else(|| CustError::new(format!("undefined struct type '{type_name}'")));
+        }
+        if let Array2DFieldTarget::Direct { name, fields } = target
             && let Some(Value::Struct { type_name, .. }) = self.find_variable(name)
             && self
                 .aggregate_row_pointer_columns(type_name, fields)
@@ -63556,6 +64013,40 @@ impl Interpreter {
             Some((StructFieldType::Array2D(elem_type, _, _), _, _)) => Ok(elem_type.size()),
             Some(_) => Err(CustError::new("array field is not two-dimensional")),
             None => Err(CustError::new("undefined two-dimensional array field")),
+        }
+    }
+
+    fn validate_non_evaluating_two_dimensional_struct_assignment(
+        &self,
+        target: &Array2DFieldTarget,
+        row: &Expr,
+        column: &Expr,
+        value: &Expr,
+        op: Option<CompoundOp>,
+    ) -> CustResult<()> {
+        let target_expr = Expr::StructArray2DGet {
+            target: target.clone(),
+            row: Box::new(row.clone()),
+            column: Box::new(column.clone()),
+        };
+        let target_type = self.non_evaluating_generic_selection_type(&target_expr, &[])?;
+        let value_type = self.non_evaluating_generic_selection_type(value, &[])?;
+        if let (DeclType::Struct(expected), DeclType::Struct(actual)) = (&target_type, &value_type)
+            && expected != actual
+        {
+            return Err(CustError::new(format!(
+                "cannot assign struct '{}' to struct '{}'",
+                self.aggregate_label(actual),
+                self.aggregate_label(expected)
+            )));
+        }
+        match op {
+            Some(op) => Self::validate_non_evaluating_compound_assignment_type(
+                &target_type,
+                &value_type,
+                op,
+            ),
+            None => self.validate_non_evaluating_assignment_type(&target_type, &value_type, value),
         }
     }
 
@@ -64727,6 +65218,24 @@ impl Interpreter {
                     fields,
                     index,
                 } => {
+                    if fields.is_empty()
+                        && let Some(Value::StructArray {
+                            type_name,
+                            dimensions: Some(dimensions),
+                            ..
+                        }) = self.find_variable(name)
+                    {
+                        self.validate_array_subscript(index)?;
+                        let element_size = self
+                            .struct_types
+                            .get(type_name)
+                            .map(|struct_type| struct_type.size(&self.struct_types))
+                            .transpose()?
+                            .ok_or_else(|| {
+                                CustError::new(format!("undefined struct type '{type_name}'"))
+                            })?;
+                        return checked_array_size(element_size, dimensions.1);
+                    }
                     let reverse_size =
                         self.sizeof_scalar_field_reverse_subscript(name, fields, index)?;
                     if reverse_size.is_none() {
@@ -64975,6 +65484,9 @@ impl Interpreter {
                         self.validate_array_subscript(row)?;
                     }
                     self.validate_array_subscript(column)?;
+                    self.validate_non_evaluating_two_dimensional_struct_assignment(
+                        target, row, column, value, None,
+                    )?;
                     self.validate_non_evaluating_assignment_value(value, None)?;
                     self.validate_non_evaluating_double_assignment(expr, value, None)?;
                     self.ensure_two_dimensional_reverse_row_target_mutable(target, row)?;
@@ -64992,6 +65504,13 @@ impl Interpreter {
                         self.validate_array_subscript(row)?;
                     }
                     self.validate_array_subscript(column)?;
+                    self.validate_non_evaluating_two_dimensional_struct_assignment(
+                        target,
+                        row,
+                        column,
+                        value,
+                        Some(*op),
+                    )?;
                     self.validate_non_evaluating_assignment_value(value, Some(*op))?;
                     self.validate_non_evaluating_double_assignment(expr, value, Some(*op))?;
                     if self.expr_is_double_value(expr) {
@@ -65039,6 +65558,11 @@ impl Interpreter {
                         }
                         None => self.validate_array_subscript(index)?,
                     }
+                    Ok(POINTER_SIZE)
+                }
+                Expr::AddressOfStructArray2D { row, column, .. } => {
+                    self.sizeof_expr(row)?;
+                    self.sizeof_expr(column)?;
                     Ok(POINTER_SIZE)
                 }
                 Expr::AddressOfArray { name, index }
@@ -66270,6 +66794,24 @@ impl Interpreter {
 
     fn aggregate_expr_type_name(&self, expr: &Expr) -> CustResult<String> {
         match expr {
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                ..
+            }
+            | Expr::StructArray2DSet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                ..
+            }
+            | Expr::StructArray2DCompoundSet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                ..
+            } if fields.is_empty() => match self.find_variable(name) {
+                Some(Value::StructArray { type_name, .. }) => Ok(type_name.clone()),
+                Some(_) => Err(CustError::new(format!(
+                    "variable '{name}' is not a struct array"
+                ))),
+                None => Err(CustError::new(format!("undefined variable '{name}'"))),
+            },
             Expr::GenericSelection { .. } => {
                 self.aggregate_expr_type_name(self.selected_generic_association(expr)?)
             }
@@ -67435,6 +67977,21 @@ impl Interpreter {
                 Ok(Self::increment_result(current, updated, prefix))
             }
             Expr::AggregateFieldGet { aggregate, fields } => {
+                if let Some((pointer, ty, is_const)) =
+                    self.direct_struct_array_2d_field_pointer(aggregate, fields)?
+                {
+                    if is_const {
+                        return Err(CustError::new(format!(
+                            "cannot assign to const struct field '{}'",
+                            Self::field_path_label(fields)
+                        )));
+                    }
+                    let current = self.read_struct_pointer_field(&pointer, fields)?;
+                    let updated = Self::apply_typed_increment_op(current, ty, op);
+                    self.assign_struct_pointer_field(&pointer, fields, updated)?;
+                    let updated = self.read_struct_pointer_field(&pointer, fields)?;
+                    return Ok(Self::increment_result(current, updated, prefix));
+                }
                 if let Some((pointer, ty)) =
                     self.eval_wrapped_aggregate_lvalue_scalar_field_pointer(aggregate, fields)?
                 {
@@ -68132,6 +68689,26 @@ impl Interpreter {
                         Err(CustError::new("expected struct expression"))
                     }
                 }
+            }
+            Expr::StructArray2DSet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                row,
+                column,
+                value,
+            } if fields.is_empty() => {
+                self.eval_struct_array_2d_assignment_expr(name, row, column, value)
+            }
+            Expr::StructArray2DGet {
+                target: Array2DFieldTarget::Direct { name, fields },
+                row,
+                column,
+            } if fields.is_empty() => {
+                let pointer = self.find_struct_array_2d_element_pointer(name, row, column)?;
+                let (type_name, fields) = self.find_struct_pointer_fields(&pointer)?;
+                Ok(ReturnValue::Struct {
+                    type_name,
+                    fields: StructFieldValue::deep_clone_fields(fields),
+                })
             }
             Expr::ArrayGet { name, index } => {
                 if let Some((type_name, fields)) = self.indexed_struct_pointer_value(name, index)? {
@@ -68939,6 +69516,10 @@ impl Interpreter {
             | Expr::StringGet { index, .. } => {
                 self.validate_static_aggregate_output_expr(index, aliases)?;
             }
+            Expr::AddressOfStructArray2D { row, column, .. } => {
+                self.validate_static_aggregate_output_expr(row, aliases)?;
+                self.validate_static_aggregate_output_expr(column, aliases)?;
+            }
             Expr::ArrayLiteral { init, .. } => {
                 for initializer in init {
                     match initializer {
@@ -69517,12 +70098,19 @@ impl Interpreter {
                 len,
                 init,
                 is_const,
+                dimensions,
                 ..
             } => {
                 let check_static =
                     row_pointer_array_type_parts(&self.struct_types, type_name).is_some();
-                let value =
-                    self.make_struct_array_value(type_name, *len, init, *is_const, check_static)?;
+                let value = self.make_struct_array_value_with_dimensions(
+                    type_name,
+                    *len,
+                    init,
+                    *is_const,
+                    check_static,
+                    dimensions.as_deref().copied(),
+                )?;
                 if let Value::StructArray { elements, .. } = &value {
                     for fields in elements {
                         self.ensure_static_aggregate_pointer_storage(fields)?;
@@ -70079,6 +70667,7 @@ impl Interpreter {
                 len,
                 init,
                 is_const,
+                dimensions,
             } => {
                 if self.current_scope_has_identifier(name) {
                     return Err(CustError::new(format!(
@@ -70093,8 +70682,14 @@ impl Interpreter {
                         self.make_struct_array_value(type_name, *len, &[], *is_const, false)?;
                     self.current_scope_mut().insert(name.clone(), binding);
                 }
-                let value =
-                    self.make_struct_array_value(type_name, *len, init, *is_const, check_static)?;
+                let value = self.make_struct_array_value_with_dimensions(
+                    type_name,
+                    *len,
+                    init,
+                    *is_const,
+                    check_static,
+                    dimensions.as_deref().copied(),
+                )?;
                 self.current_scope_mut().insert(name.clone(), value);
                 if *is_const {
                     self.mark_current_variable_const(name);
@@ -70597,6 +71192,7 @@ impl Interpreter {
                     type_name,
                     len,
                     is_const,
+                    dimensions,
                     ..
                 } => Stmt::StructArrayDecl {
                     name: name.clone(),
@@ -70604,6 +71200,7 @@ impl Interpreter {
                     len: *len,
                     is_const: *is_const,
                     init: Vec::new(),
+                    dimensions: dimensions.clone(),
                 },
                 // Nested blocks have their own scope and cannot supply bindings to a label.
                 _ => continue,
@@ -70905,12 +71502,60 @@ impl Interpreter {
         result
     }
 
+    fn direct_struct_array_2d_field_pointer(
+        &mut self,
+        aggregate: &Expr,
+        fields: &[String],
+    ) -> CustResult<Option<(PointerValue, CType, bool)>> {
+        let Expr::StructArray2DGet {
+            target:
+                Array2DFieldTarget::Direct {
+                    name,
+                    fields: element_fields,
+                },
+            row,
+            column,
+        } = aggregate
+        else {
+            return Ok(None);
+        };
+        if !element_fields.is_empty() {
+            return Ok(None);
+        }
+        let pointer = self.find_struct_array_2d_element_pointer(name, row, column)?;
+        let (type_name, field_map) = self.find_struct_pointer_fields(&pointer)?;
+        let (_, field_value) = Self::nested_field_value(&type_name, field_map, fields)?;
+        let StructFieldValue::Scalar { ty, is_const, .. } = field_value else {
+            return Ok(None);
+        };
+        let array_is_const = match self.find_variable(name) {
+            Some(Value::StructArray { read_only, .. }) => {
+                *read_only || self.is_const_variable(name)
+            }
+            _ => false,
+        };
+        Ok(Some((pointer, *ty, *is_const || array_is_const)))
+    }
+
     fn eval_aggregate_field_set(
         &mut self,
         aggregate: &Expr,
         fields: &[String],
         value: &Expr,
     ) -> CustResult<i64> {
+        if let Some((pointer, ty, is_const)) =
+            self.direct_struct_array_2d_field_pointer(aggregate, fields)?
+        {
+            if is_const {
+                return Err(CustError::new(format!(
+                    "cannot assign to const struct field '{}'",
+                    Self::field_path_label(fields)
+                )));
+            }
+            let value = self.eval_scalar_conversion(ty, value)?;
+            self.assign_struct_pointer_field(&pointer, fields, value)?;
+            return self.read_struct_pointer_field(&pointer, fields);
+        }
         if let Some((pointer, ty)) =
             self.eval_wrapped_aggregate_lvalue_scalar_field_pointer(aggregate, fields)?
         {
@@ -70935,6 +71580,20 @@ impl Interpreter {
         op: CompoundOp,
         value: &Expr,
     ) -> CustResult<i64> {
+        if let Some((pointer, ty, is_const)) =
+            self.direct_struct_array_2d_field_pointer(aggregate, fields)?
+        {
+            if is_const {
+                return Err(CustError::new(format!(
+                    "cannot assign to const struct field '{}'",
+                    Self::field_path_label(fields)
+                )));
+            }
+            let current = self.read_struct_pointer_field(&pointer, fields)?;
+            let result = self.eval_scalar_compound_result(current, ty, op, value)?;
+            self.assign_struct_pointer_field(&pointer, fields, result)?;
+            return self.read_struct_pointer_field(&pointer, fields);
+        }
         if let Some((pointer, ty)) =
             self.eval_wrapped_aggregate_lvalue_scalar_field_pointer(aggregate, fields)?
         {
@@ -71092,6 +71751,7 @@ impl Interpreter {
             | Expr::AddressOfStructField { .. }
             | Expr::AddressOfStructElementField { .. }
             | Expr::AddressOfStructArrayField { .. }
+            | Expr::AddressOfStructArray2D { .. }
             | Expr::AddressOfStructElementArrayField { .. }
             | Expr::AddressOfStructPtrField { .. }
             | Expr::AddressOfStructPtrArrayField { .. }

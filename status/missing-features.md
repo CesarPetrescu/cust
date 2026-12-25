@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Direct two-dimensional aggregate objects completed
+
+Direct `struct Pair values[2][2]` and `union Num values[2][2]` objects now
+support nested positional initialization, partial-row zero filling, element and
+field mutation, whole-element assignment, addresses, calls, nested members, and
+non-evaluating `sizeof`. The new fixture is registered in `c_compat`; 11 focused
+regressions cover shadowing and non-evaluation. Pointer-to-row returns, row
+pointers into these aggregate objects, designated row designators, and arrays
+with more than two dimensions remain explicit exclusions.
+
 ## 2026-12-25 — Fixed-array typedef pointer objects and parameters completed
 
 Added support for array-typedef-plus-star declarations such as

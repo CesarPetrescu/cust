@@ -4,6 +4,23 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-25) — Direct two-dimensional aggregate objects
+
+Enabled direct fixed 2D `struct`/`union` arrays with nested positional
+initializers, element/field access, whole-element copy assignment, compound
+mutation, addresses, by-value calls, nested members, static-local dimensions,
+shadowing, checked bounds, and non-evaluating `sizeof`. Added 11 focused
+regressions and a warning-free native C11 fixture. The focused suite, `c_compat`,
+and the complete host/Docker gate pass; Docker runtime output is `10`.
+
+### Next recommended semantic slice
+
+Investigate direct fixed 2D aggregate-object row-pointer parameters or returns,
+reusing the existing row-pointer identity and caller-owned storage. Require
+explicit ownership, lifetime, const, width, bounds, and non-evaluating `sizeof`
+acceptance tests; recursive pointer derivatives and general multi-level pointers
+remain separate exclusions.
+
 ### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters
 
 Enabled `typedef int Row[2]; Row *row;` for file/local objects, declaration
@@ -65,15 +82,6 @@ execution, caller-owned row-slot reassignment, const/owner/lifetime checks, and
 non-evaluating `sizeof`; GCC, Clang, the focused suite, and `c_compat` pass. The
 existing generic representation already supported these types, so this was
 conformance coverage closure without a production change.
-
-### Next recommended semantic slice
-
-Investigate two-dimensional arrays of aggregate objects (for example
-`struct Pair values[2][2]`) with a bounded representation design. Require explicit
-ownership, aggregate copy, row-address, bounds, and non-evaluating `sizeof`
-acceptance tests before implementation; do not approximate them with scalar or
-by-value pointer storage. Pointer-to-row returns and recursive pointer derivatives
-remain separate exclusions.
 
 ### Completed (2026-12-24) — Typedef-derived row-pointer array objects
 

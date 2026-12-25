@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-25
 
+## 2026-12-25 — Direct two-dimensional aggregate objects
+
+Enabled direct fixed two-dimensional `struct`/`union` arrays with positional
+nested row initializers, element/field reads and writes, whole-element copy
+assignment, compound mutation, addresses, by-value calls, nested members, and
+static-local dimension propagation. Added lexical dimension metadata with
+shadowing, checked row/column indexing, aggregate copy isolation, and
+non-evaluating `sizeof` type/assignment validation. Added 11 focused regressions
+and a warning-free native C11 fixture. Focused tests, `c_compat`, formatting,
+Clippy, the full host suite, both Docker test runs, and the Docker runtime all
+pass; the Docker example returns `10`.
+
 ## 2026-12-25 — Fixed-array typedef pointer objects and parameters
 
 Enabled `typedef int Row[2]; Row *row;` for file/local objects, declaration

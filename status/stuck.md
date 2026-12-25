@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for direct two-dimensional aggregate
+  objects. The preserved continuation tree was verified at the base SHA, the
+  final diff was reviewed directly, and the complete host/Docker gate passes.
+  Independent delegation tooling was unavailable; this is a review-process
+  limitation, not a product blocker.
+
 - No Cust implementation blocker remains for fixed-array typedef pointer objects
   or adjusted parameters. Independent delegation tooling was unavailable in this
   runtime; the final diff was reviewed directly, and focused tests, related
