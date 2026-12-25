@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Adjusted row-pointer-array parameters completed
+
+Direct and typedef-derived arrays of row pointers now adjust to caller-owned
+pointer-to-slot parameters with row width, pointee constness, slot constness,
+bounds/lifetime, forwarding, and non-evaluating `sizeof` preserved. Added 27
+focused regressions and a native C11 fixture. The next bounded candidate is
+scalar-type coverage for these adjusted parameters (`double`, `char`, and
+`_Bool`), with ABI-independent native-oracle checks and any resulting metadata
+fixes; adjusted returns and recursive pointer derivatives remain excluded.
+
 ## 2026-12-25 — Char/_Bool typedef row-pointer arrays completed
 
 Added execution and native-oracle coverage for `char` and `_Bool` row-pointer

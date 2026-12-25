@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-25
 
+## 2026-12-25 — Adjusted row-pointer-array parameters
+
+Enabled C array adjustment for direct and typedef-derived arrays of pointers to
+fixed rows, such as `int (*rows[2])[2]` and `RowPtr rows[2]`. Parameters now
+reuse the hidden row-pointer-array slot metadata without copying caller storage
+or manufacturing host addresses. Added execution, forwarding, slot mutation,
+const qualification, prototype, bounds/lifetime, and non-evaluating `sizeof`
+coverage, plus a warning-free native C11 compatibility fixture. The focused
+27-test suite, complete Cargo/Docker gate, and compiler-oracle harness pass.
+
 ## 2026-12-25 — Char/_Bool typedef row-pointer-array conformance
 
 Closed the remaining scalar-element coverage for typedef-derived row-pointer

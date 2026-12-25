@@ -10134,6 +10134,9 @@ impl Parser {
                 _ => None,
             };
             let mut explicit_row_pointer_param = None;
+            let mut row_pointer_array_param_type = None;
+            let mut array_parameter_const = false;
+            let mut array_parameter_is_qualified = false;
             if matches!(decl_type, DeclType::Scalar(_))
                 && self.check(&Token::LParen)
                 && matches!(self.peek_next(), Token::Star)
@@ -10145,10 +10148,22 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 self.expect(Token::Star)?;
                 let pointer_is_const = self.consume_type_qualifiers();
-                let name = if allow_unnamed && self.check(&Token::RParen) {
+                let name = if allow_unnamed
+                    && (self.check(&Token::RParen) || self.check(&Token::LBracket))
+                {
                     format!("__cust_prototype_param_{}", params.len())
                 } else {
                     self.parse_declarator_name("row pointer parameter name after '*'")?
+                };
+                let row_array_present = if self.matches(&Token::LBracket) {
+                    let (pointer_slot_const, pointer_slot_is_qualified) =
+                        self.parse_array_parameter_length_and_qualifiers()?;
+                    self.expect_closing_bracket_after("row pointer parameter array length")?;
+                    array_parameter_const = pointer_slot_const;
+                    array_parameter_is_qualified = pointer_slot_is_qualified;
+                    true
+                } else {
+                    false
                 };
                 self.expect_closing_paren_after("two-dimensional row pointer parameter")?;
                 self.expect(Token::LBracket)?;
@@ -10161,7 +10176,16 @@ impl Parser {
                         self.peek_located(),
                     ));
                 }
-                array_2d_param_type = Some((*elem_type, columns));
+                if row_array_present {
+                    row_pointer_array_param_type = Some(self.make_row_pointer_array_type(
+                        *elem_type,
+                        columns,
+                        pointer_is_const,
+                        leading_const,
+                    ));
+                } else {
+                    array_2d_param_type = Some((*elem_type, columns));
+                }
                 explicit_row_pointer_param = Some((name, pointer_is_const));
             }
             let has_explicit_star = self.matches(&Token::Star);
@@ -10270,6 +10294,7 @@ impl Parser {
                 ));
             }
             let is_pointer = has_explicit_star
+                || row_pointer_array_param_type.is_some()
                 || matches!(
                     decl_type,
                     DeclType::Pointer { .. }
@@ -10344,8 +10369,37 @@ impl Parser {
                     }
                 }
             };
-            let mut array_parameter_const = false;
-            let mut array_parameter_is_qualified = false;
+            if row_pointer_array_param_type.is_none()
+                && matches!(decl_type, DeclType::Array2DPointer { .. })
+                && self.check(&Token::LBracket)
+            {
+                self.expect(Token::LBracket)?;
+                (array_parameter_const, array_parameter_is_qualified) =
+                    self.parse_array_parameter_length_and_qualifiers()?;
+                self.expect_closing_bracket_after("row pointer array parameter length")?;
+                if self.check(&Token::LBracket) {
+                    return Err(Self::error_at(
+                        "row pointer array parameters with more than two dimensions are not supported"
+                            .to_string(),
+                        self.peek_located(),
+                    ));
+                }
+                let DeclType::Array2DPointer {
+                    elem_type,
+                    columns,
+                    points_to_const,
+                } = &decl_type
+                else {
+                    unreachable!("row pointer array parameter alias has row metadata")
+                };
+                row_pointer_array_param_type = Some(self.make_row_pointer_array_type(
+                    *elem_type,
+                    *columns,
+                    leading_const,
+                    *points_to_const,
+                ));
+                array_2d_param_type = None;
+            }
             let kind = if pointer_output_pointee.is_some() {
                 if self.check(&Token::LBracket) {
                     return Err(Self::error_at(
@@ -10411,7 +10465,12 @@ impl Parser {
             } else {
                 ParamKind::Scalar
             };
-            let (is_const, points_to_const) = if matches!(kind, ParamKind::Pointer) {
+            let (is_const, points_to_const) = if let Some(type_name) = &row_pointer_array_param_type
+            {
+                let slot = row_pointer_array_type_parts(&self.struct_types, type_name)
+                    .expect("hidden row pointer array metadata");
+                (array_parameter_const, slot.slot_is_const)
+            } else if matches!(kind, ParamKind::Pointer) {
                 if has_explicit_star {
                     (post_star_const, leading_const)
                 } else if matches!(decl_type, DeclType::Array(_, _)) {
@@ -10436,9 +10495,13 @@ impl Parser {
             } else {
                 (leading_const, false)
             };
-            let param_type = array_2d_param_type
-                .map(|(ty, columns)| ParamType::Array2D(ty, columns))
-                .unwrap_or_else(|| Self::decl_type_to_param_type(&decl_type));
+            let param_type = if let Some(type_name) = row_pointer_array_param_type {
+                ParamType::Struct(type_name)
+            } else {
+                array_2d_param_type
+                    .map(|(ty, columns)| ParamType::Array2D(ty, columns))
+                    .unwrap_or_else(|| Self::decl_type_to_param_type(&decl_type))
+            };
             params.push(Param {
                 ty: param_type,
                 name,
@@ -19192,6 +19255,18 @@ impl Parser {
                     let expr = Self::compound_assignment_target_expr(target, value, op, &operator)?;
                     return Ok(self.with_pending_inline_enum_decl(Stmt::Expr(expr)));
                 }
+                if self
+                    .row_pointer_array_pointer_type_name_for_name(&name)
+                    .is_some()
+                {
+                    let target = Self::row_pointer_array_slot(Expr::Binary(
+                        Box::new(Expr::Var(name.clone())),
+                        BinaryOp::Subscript,
+                        Box::new(index),
+                    ));
+                    let expr = Self::compound_assignment_target_expr(target, value, op, &operator)?;
+                    return Ok(self.with_pending_inline_enum_decl(Stmt::Expr(expr)));
+                }
                 if let Some(field) = row_pointer_field {
                     return Ok(self.with_pending_inline_enum_decl(Stmt::Expr(
                         Expr::StructElementCompoundSet {
@@ -19223,6 +19298,18 @@ impl Parser {
                     Box::new(index),
                     BinaryOp::Subscript,
                     Box::new(Expr::Var(name)),
+                ));
+                let expr = Self::assignment_target_expr(target, value, &equals)?;
+                return Ok(self.with_pending_inline_enum_decl(Stmt::Expr(expr)));
+            }
+            if self
+                .row_pointer_array_pointer_type_name_for_name(&name)
+                .is_some()
+            {
+                let target = Self::row_pointer_array_slot(Expr::Binary(
+                    Box::new(Expr::Var(name.clone())),
+                    BinaryOp::Subscript,
+                    Box::new(index),
                 ));
                 let expr = Self::assignment_target_expr(target, value, &equals)?;
                 return Ok(self.with_pending_inline_enum_decl(Stmt::Expr(expr)));
@@ -22665,6 +22752,16 @@ impl Parser {
         is_const: bool,
         points_to_const: bool,
     ) -> String {
+        if let Some((existing_name, _)) = self.struct_types.iter().find_map(|(name, _)| {
+            let parts = row_pointer_array_type_parts(&self.struct_types, name)?;
+            (parts.elem_type == elem_type
+                && parts.columns == columns
+                && parts.slot_is_const == is_const
+                && parts.points_to_const == points_to_const)
+                .then(|| (name.clone(), ()))
+        }) {
+            return existing_name;
+        }
         let type_id = self.next_aggregate_type_id;
         self.next_aggregate_type_id += 1;
         let type_name = format!("{ROW_POINTER_ARRAY_TYPE_PREFIX}{type_id}");
@@ -22784,7 +22881,29 @@ impl Parser {
             .then(|| ROW_POINTER_ARRAY_FIELD.to_string())
     }
 
+    fn row_pointer_array_pointer_type_name_for_name(&self, name: &str) -> Option<String> {
+        let (declared_type, _, _) = self
+            .object_type_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name))?;
+        let DeclType::Pointer {
+            pointee: PointeeType::Struct(type_name),
+            ..
+        } = declared_type
+        else {
+            return None;
+        };
+        self.row_pointer_array_element_type_is_hidden(type_name)
+            .then(|| type_name.clone())
+    }
+
     fn row_pointer_array_expr_type_name(&self, expr: &Expr) -> Option<String> {
+        if let Expr::Var(name) = expr
+            && let Some(type_name) = self.row_pointer_array_pointer_type_name_for_name(name)
+        {
+            return Some(type_name);
+        }
         self.pointer_expr_aggregate_type_name(expr)
             .filter(|type_name| self.row_pointer_array_element_type_is_hidden(type_name))
     }
@@ -22876,6 +22995,12 @@ impl Parser {
             | Expr::AddressOfArray { .. } => {
                 Ok(self.row_pointer_array_expr_type_name(expr).is_some())
             }
+            Expr::Assign { .. } | Expr::CompoundAssign { .. } | Expr::Increment { .. } => {
+                Ok(self.row_pointer_array_expr_type_name(expr).is_some())
+            }
+            Expr::Var(name) => Ok(self
+                .row_pointer_array_pointer_type_name_for_name(name)
+                .is_some()),
             _ => Ok(false),
         }
     }
@@ -23330,6 +23455,16 @@ impl Parser {
                 Box::new(index),
                 BinaryOp::Subscript,
                 Box::new(Expr::Var(name)),
+            )));
+        }
+        if self
+            .row_pointer_array_pointer_type_name_for_name(&name)
+            .is_some()
+        {
+            return Ok(Self::row_pointer_array_slot(Expr::Binary(
+                Box::new(Expr::Var(name)),
+                BinaryOp::Subscript,
+                Box::new(index),
             )));
         }
         if let Some(field) = self.row_pointer_array_field_for_name(&name) {
@@ -25900,6 +26035,20 @@ impl Interpreter {
                             return Err(CustError::new("internal pointer parameter type mismatch"));
                         }
                     };
+                    let expected_row_pointer_array = match &param.ty {
+                        ParamType::Struct(type_name) => {
+                            row_pointer_array_type_parts(&self.struct_types, type_name)
+                        }
+                        _ => None,
+                    };
+                    if let Some(expected) = expected_row_pointer_array
+                        && let Some(PointeeType::Struct(actual_name)) =
+                            self.pointer_expr_pointee_type(arg_expr)?
+                        && let Some(actual) =
+                            row_pointer_array_type_parts(&self.struct_types, &actual_name)
+                    {
+                        self.validate_row_pointer_array_argument_parts(expected, actual)?;
+                    }
                     self.ensure_pointer_conversion_preserves_const(
                         param.points_to_const,
                         arg_expr,
@@ -25911,10 +26060,15 @@ impl Interpreter {
                     let pointer = self.eval_pointer(arg_expr)?;
                     let pointer = self.coerce_object_byte_pointer(&ty, pointer)?;
                     self.ensure_pointer_type_matches(&ty, &pointer)?;
+                    let points_to_const = if let Some(expected) = expected_row_pointer_array {
+                        expected.slot_is_const
+                    } else {
+                        param.points_to_const
+                    };
                     Value::Pointer {
                         pointer,
                         ty,
-                        points_to_const: param.points_to_const,
+                        points_to_const,
                     }
                 }
                 ParamKind::CharacterPointerOutput => {
@@ -32268,6 +32422,16 @@ impl Interpreter {
                     points_to_const: value_points_to_const,
                 },
             ) => {
+                if let (PointeeType::Struct(expected_name), PointeeType::Struct(actual_name)) =
+                    (pointee, value_pointee)
+                    && let (Some(expected), Some(actual)) = (
+                        row_pointer_array_type_parts(&self.struct_types, expected_name),
+                        row_pointer_array_type_parts(&self.struct_types, actual_name),
+                    )
+                {
+                    self.validate_row_pointer_array_argument_parts(expected, actual)?;
+                    return Ok(());
+                }
                 self.ensure_pointer_conversion_type_matches(pointee, value_pointee)?;
                 if *value_points_to_const && !points_to_const {
                     return Err(CustError::new(
@@ -43610,6 +43774,22 @@ impl Interpreter {
                 ParamType::Struct(expected),
                 DeclType::Pointer {
                     pointee: PointeeType::Struct(actual),
+                    ..
+                },
+            ) if row_pointer_array_type_parts(&self.struct_types, expected).is_some()
+                && row_pointer_array_type_parts(&self.struct_types, &actual).is_some() =>
+            {
+                let expected = row_pointer_array_type_parts(&self.struct_types, expected)
+                    .expect("hidden row pointer array metadata");
+                let actual = row_pointer_array_type_parts(&self.struct_types, &actual)
+                    .expect("hidden row pointer array metadata");
+                self.validate_row_pointer_array_argument_parts(expected, actual)?;
+            }
+            (
+                ParamKind::Pointer,
+                ParamType::Struct(expected),
+                DeclType::Pointer {
+                    pointee: PointeeType::Struct(actual),
                     points_to_const,
                 },
             ) if expected == &actual && (expected_points_to_const || !points_to_const) => {}
@@ -47341,6 +47521,12 @@ impl Interpreter {
             Some(Value::StructArray { type_name, .. })
                 if row_pointer_array_type_parts(&self.struct_types, type_name).is_some() =>
             {
+                Some(type_name.clone())
+            }
+            Some(Value::Pointer {
+                ty: PointeeType::Struct(type_name),
+                ..
+            }) if row_pointer_array_type_parts(&self.struct_types, type_name).is_some() => {
                 Some(type_name.clone())
             }
             _ => None,
@@ -52106,6 +52292,17 @@ impl Interpreter {
         expected: &PointeeType,
         expr: &Expr,
     ) -> CustResult<()> {
+        if let Some(actual) = self.pointer_expr_pointee_type(expr)?
+            && let (PointeeType::Struct(expected_name), PointeeType::Struct(actual_name)) =
+                (expected, &actual)
+            && let (Some(expected), Some(actual)) = (
+                row_pointer_array_type_parts(&self.struct_types, expected_name),
+                row_pointer_array_type_parts(&self.struct_types, actual_name),
+            )
+        {
+            self.validate_row_pointer_array_argument_parts(expected, actual)?;
+            return Ok(());
+        }
         // Row pointers carry a column count outside `PointeeType`; reject
         // conversions to ordinary typed pointers before evaluating operands,
         // while retaining Cust's qualification-preserving `void *` conversion.
@@ -52136,6 +52333,27 @@ impl Interpreter {
         }
         if let Some(actual) = self.pointer_expr_pointee_type(expr)? {
             self.ensure_pointer_conversion_type_matches(expected, &actual)?;
+        }
+        Ok(())
+    }
+
+    fn validate_row_pointer_array_argument_parts(
+        &self,
+        expected: RowPointerArraySlot,
+        actual: RowPointerArraySlot,
+    ) -> CustResult<()> {
+        if expected.elem_type != actual.elem_type || expected.columns != actual.columns {
+            return Err(CustError::new("incompatible row pointer array row type"));
+        }
+        if expected.points_to_const != actual.points_to_const {
+            return Err(CustError::new(
+                "incompatible row pointer array pointee qualification",
+            ));
+        }
+        if actual.slot_is_const && !expected.slot_is_const {
+            return Err(CustError::new(
+                "cannot discard const qualifier from pointer target",
+            ));
         }
         Ok(())
     }
@@ -63547,6 +63765,7 @@ impl Interpreter {
             Ok(())
         };
         match target {
+            Expr::Var(name) => self.ensure_variable_mutable(name)?,
             Expr::StructGet { name, fields }
             | Expr::StructSet { name, fields, .. }
             | Expr::StructCompoundSet { name, fields, .. }

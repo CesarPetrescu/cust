@@ -4,6 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-25) — Adjusted row-pointer-array parameters
+
+Enabled direct and typedef-derived arrays of row pointers as adjusted function
+parameters. The implementation reuses hidden slot metadata and caller-owned
+storage, preserves row width, pointee/slot constness, forwarding, bounds and
+lifetime checks, and supports non-evaluating `sizeof`. Added 27 focused
+regressions and a warning-free native C11 compatibility fixture. Focused and
+compiler-oracle suites pass.
+
 ### Completed (2026-12-25) — Char/_Bool typedef row-pointer arrays
 
 Added focused execution and warning-free native C11 coverage for `char` and
@@ -40,11 +49,11 @@ two-dimensional boundary, and recursive pointer derivatives remain excluded.
 
 ### Next recommended semantic slice
 
-Design adjusted parameters for arrays of row pointers only with an explicit
-pointer-to-row-pointer representation, owner/lifetime rules, and width/const
-acceptance tests. Do not substitute by-value hidden-array copies or host
-addresses; shapes above the fixed two-dimensional boundary and recursive
-pointer derivatives remain excluded.
+Extend the adjusted row-pointer-array parameter slice to `double`, `char`, and
+`_Bool`, with execution, const/owner/lifetime, non-evaluation, and
+ABI-independent native-oracle acceptance tests. Adjusted returns, shapes above
+the fixed two-dimensional boundary, and recursive pointer derivatives remain
+excluded.
 
 ### Completed (2026-12-24) — Typedef-derived row-pointer array objects
 

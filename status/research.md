@@ -2,6 +2,18 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Adjusted row-pointer-array parameter representation
+
+- Reused the hidden row-pointer-array metadata as the adjusted parameter's
+  pointer-to-slot type; no host addresses or by-value hidden-array copies are
+  used. Direct and alias-spelled declarations share structural metadata so
+  matching prototypes agree.
+- Kept bracket qualifiers on the adjusted parameter object distinct from
+  post-star/alias slot constness and pointee constness. Argument conversion
+  validates row element type/width and qualification before evaluation.
+- The earlier note that this representation was outside the safe subset is
+  superseded by this implementation and its focused/native-oracle verification.
+
 ## 2026-12-25 — Char/_Bool row-pointer-array oracle
 
 - The native C11 compiler requires braces around each aggregate-field array
