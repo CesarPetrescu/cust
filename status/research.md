@@ -2,6 +2,17 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Direct 2D aggregate row designators
+
+- C11 row designators select the flattened row base, and a following positional
+  initializer resumes at the next row. The implementation reuses the existing
+  `StructArrayInitializer::Designated` storage path and checks designator indexes
+  through the shared bounded designator parser.
+- A native `cc -std=c11 -Wall -Wextra -Werror` oracle compiled and ran the new
+  fixture with exit status 0. Chained `[row][column]` designators and aggregate
+  row-pointer parameters remain outside this slice. See
+  `references/cust-direct-two-dimensional-aggregate-row-designators.md`.
+
 ## 2026-12-25 — Direct 2D aggregate representation and review
 
 - Reused `Value::StructArray` storage with optional row/column dimensions and

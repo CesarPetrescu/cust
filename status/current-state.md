@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-25
 
+## 2026-12-25 — Designated rows in direct 2D aggregate arrays
+
+Added C designator support for direct fixed 2D `struct`/`union` array
+initializers, including `[row] = { ... }`, subsequent positional rows, nested
+element designators, zero filling, and checked row bounds. The parser flattens
+selected rows into the existing element storage without changing pointer or
+ownership semantics. Added three focused regressions and a warning-free native
+C11 fixture. Focused tests, `c_compat`, native execution, formatting, Clippy,
+the full host suite, both Docker checks, and the Docker runtime pass.
+
 ## 2026-12-25 — Direct two-dimensional aggregate objects
 
 Enabled direct fixed two-dimensional `struct`/`union` arrays with positional

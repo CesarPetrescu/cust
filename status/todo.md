@@ -4,6 +4,14 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-25) — Designated rows in direct 2D aggregate arrays
+
+Added `[row] = { ... }` initialization for direct fixed 2D `struct`/`union`
+arrays, positional continuation after designators, nested element designators,
+zero filling, and checked row bounds. Added three focused regressions and a
+warning-free native C11 fixture. The focused suite, `c_compat`, native oracle,
+and complete host/Docker gate pass.
+
 ### Completed (2026-12-25) — Direct two-dimensional aggregate objects
 
 Enabled direct fixed 2D `struct`/`union` arrays with nested positional
@@ -15,11 +23,11 @@ and the complete host/Docker gate pass; Docker runtime output is `10`.
 
 ### Next recommended semantic slice
 
-Investigate direct fixed 2D aggregate-object row-pointer parameters or returns,
-reusing the existing row-pointer identity and caller-owned storage. Require
-explicit ownership, lifetime, const, width, bounds, and non-evaluating `sizeof`
-acceptance tests; recursive pointer derivatives and general multi-level pointers
-remain separate exclusions.
+Implement chained `[row][column]` designators for direct fixed 2D aggregate
+arrays, reusing flattened element indices and preserving source-order
+initialization and positional continuation. Require valid/invalid bounds and
+native-oracle coverage; aggregate row-pointer parameters/returns still need an
+explicit aggregate-row identity design before implementation.
 
 ### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters
 

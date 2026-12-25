@@ -14443,21 +14443,25 @@ impl Parser {
         self.reject_missing_declaration_initializer_expr("struct array declaration")?;
         self.expect_opening_brace_after("struct array initializer")?;
         let mut values = Vec::new();
-        let mut row = 0usize;
+        let mut next_row = 0usize;
         while !self.check(&Token::RBrace) {
-            if row == rows {
+            if next_row == rows {
                 let token = self.peek_located().clone();
                 return Err(Self::error_at(
                     format!("too many initializers for struct array '{name}'"),
                     &token,
                 ));
             }
-            if self.check(&Token::LBracket) {
-                return Err(Self::error_at(
-                    "two-dimensional struct array row designators are not supported".to_string(),
-                    self.peek_located(),
-                ));
-            }
+            let row = if self.check(&Token::LBracket) {
+                let index = self.parse_array_designator_index_with_context(
+                    &format!("struct array '{name}' rows"),
+                    rows,
+                )?;
+                self.expect_assign_after("struct array row designator")?;
+                index
+            } else {
+                next_row
+            };
             let row_init = self.parse_struct_array_initializer(name, type_name, columns)?;
             let mut next_positional_index = 0usize;
             for initializer in row_init {
@@ -14485,7 +14489,7 @@ impl Parser {
                     }
                 }
             }
-            row += 1;
+            next_row = row + 1;
             if self.matches(&Token::Comma) {
                 if self.check(&Token::RBrace) {
                     break;

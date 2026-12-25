@@ -176,6 +176,54 @@ int main(void) {
 }
 
 #[test]
+fn direct_two_dimensional_struct_array_supports_designated_rows() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[3][2] = {
+        [1] = {{5, 6}, {7, 8}},
+        {{1, 2}, {3, 4}}
+    };
+    return values[0][0].x + values[0][1].y
+        + values[1][0].x + values[1][1].y
+        + values[2][0].x + values[2][1].y - 18;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_union_array_supports_nested_designated_initializers() {
+    let source = r#"
+union Num { int value; };
+int main(void) {
+    union Num values[2][3] = {
+        [1] = { [0] = {4}, {5}, {9} }
+    };
+    return values[0][0].value + values[0][1].value + values[0][2].value
+        + values[1][0].value + values[1][1].value + values[1][2].value - 18;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_row_designator_bounds_are_checked() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][2] = { [2] = {{1, 2}} };
+    return 0;
+}
+"#;
+    let error = interpret(source).unwrap_err().to_string();
+    assert!(
+        error.contains("array designator index 2 out of bounds"),
+        "{error}"
+    );
+}
+
+#[test]
 fn tracked_scalar_output_field_arrays_unevaluated_callee_reads_and_decay() {
     let mut failures = Vec::new();
     for route in [

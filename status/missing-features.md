@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Designated rows in direct 2D aggregate arrays completed
+
+Direct `struct`/`union` arrays with fixed two dimensions now accept row
+designators such as `[1] = {{...}}`, including positional continuation after a
+designated row and nested element designators. Row bounds are checked, omitted
+elements remain zero-filled, and the existing flattened storage preserves
+initialization order. Added focused struct, union, and invalid-index coverage
+plus a registered native C11 fixture. Aggregate row-pointer parameters/returns
+and chained `[row][column]` designators remain separate exclusions.
+
 ## 2026-12-25 — Direct two-dimensional aggregate objects completed
 
 Direct `struct Pair values[2][2]` and `union Num values[2][2]` objects now
@@ -9,8 +19,8 @@ support nested positional initialization, partial-row zero filling, element and
 field mutation, whole-element assignment, addresses, calls, nested members, and
 non-evaluating `sizeof`. The new fixture is registered in `c_compat`; 11 focused
 regressions cover shadowing and non-evaluation. Pointer-to-row returns, row
-pointers into these aggregate objects, designated row designators, and arrays
-with more than two dimensions remain explicit exclusions.
+pointers into these aggregate objects, and arrays with more than two dimensions
+remain explicit exclusions; designated rows are covered above.
 
 ## 2026-12-25 — Fixed-array typedef pointer objects and parameters completed
 
