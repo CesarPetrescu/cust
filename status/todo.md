@@ -47,13 +47,21 @@ focused regressions and a warning-free native C11 fixture. The complete
 Cargo/Docker gate passes. Adjusted parameters/returns, shapes above the fixed
 two-dimensional boundary, and recursive pointer derivatives remain excluded.
 
+### Completed (2026-12-25) — Scalar adjusted row-pointer-array parameters
+
+Added six focused regressions and a registered warning-free C11 fixture for
+`double`, `char`, and `_Bool` adjusted row-pointer-array parameters. Covered
+execution, caller-owned row-slot reassignment, const/owner/lifetime checks, and
+non-evaluating `sizeof`; GCC, Clang, the focused suite, and `c_compat` pass. The
+existing generic representation already supported these types, so this was
+conformance coverage closure without a production change.
+
 ### Next recommended semantic slice
 
-Extend the adjusted row-pointer-array parameter slice to `double`, `char`, and
-`_Bool`, with execution, const/owner/lifetime, non-evaluation, and
-ABI-independent native-oracle acceptance tests. Adjusted returns, shapes above
-the fixed two-dimensional boundary, and recursive pointer derivatives remain
-excluded.
+Perform a stage-1 inventory of adjusted row-pointer-array return representations.
+Require a concrete valid C shape and a safe caller-owned storage design before
+implementation; shapes above the fixed two-dimensional boundary and recursive
+pointer derivatives remain excluded.
 
 ### Completed (2026-12-24) — Typedef-derived row-pointer array objects
 

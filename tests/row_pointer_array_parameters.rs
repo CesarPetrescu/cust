@@ -1,6 +1,74 @@
 use cust::interpret;
 
 #[test]
+fn adjusted_scalar_row_pointer_array_parameters_preserve_pointee_const() {
+    let program = r#"
+        int write_double(const double (*rows[1])[2]) {
+            rows[0][0][0] = 9.0;
+            return 0;
+        }
+        int main(void) {
+            double values[1][2] = {{1.5, 2.5}};
+            const double (*rows[1])[2] = {values};
+            return write_double(rows);
+        }
+    "#;
+
+    assert_eq!(
+        interpret(program).unwrap_err().to_string(),
+        "cannot assign through pointer to const"
+    );
+}
+
+#[test]
+fn adjusted_scalar_row_pointer_array_parameters_reject_expired_rows() {
+    let program = r#"
+        int read_char(char (*rows[1])[2]) {
+            return rows[0][0][0];
+        }
+        int main(void) {
+            char (*rows[1])[2];
+            {
+                char chars[1][2] = {{7, 8}};
+                rows[0] = chars;
+            }
+            return read_char(rows);
+        }
+    "#;
+
+    let error = interpret(program).unwrap_err().to_string();
+    assert!(error.contains("scope"), "unexpected error: {error}");
+}
+
+#[test]
+fn adjusted_scalar_row_pointer_array_parameter_sizeof_is_non_evaluating() {
+    let program = r#"
+        int probe(
+            double (*double_rows[1])[2],
+            char (*char_rows[1])[2],
+            _Bool (*bool_rows[1])[2]
+        ) {
+            int marker = 0;
+            if (sizeof(double_rows[marker++][0][marker++]) != sizeof(double)) return 1;
+            if (sizeof(char_rows[marker++][0][marker++]) != sizeof(char)) return 2;
+            if (sizeof(bool_rows[marker++][0][marker++]) != sizeof(_Bool)) return 3;
+            return marker;
+        }
+        int main(void) {
+            double doubles[1][2] = {{1.5, 2.5}};
+            char chars[1][2] = {{3, 4}};
+            _Bool flags[1][2] = {{0, 1}};
+            double (*double_rows[1])[2] = {doubles};
+            char (*char_rows[1])[2] = {chars};
+            _Bool (*bool_rows[1])[2] = {flags};
+            return probe(double_rows, char_rows, bool_rows);
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
 fn adjusted_direct_row_pointer_array_parameter_decays_to_pointer() {
     let program = r#"
         int read_rows(int (*rows[2])[2]) {
@@ -14,6 +82,64 @@ fn adjusted_direct_row_pointer_array_parameter_decays_to_pointer() {
     "#;
 
     assert_eq!(interpret(program), Ok(4));
+}
+
+#[test]
+fn adjusted_direct_double_row_pointer_array_parameter_decays_to_pointer() {
+    let program = r#"
+        int read_rows(double (*rows[2])[2]) {
+            return rows[1][0][1] == 4.5 ? 0 : 1;
+        }
+        int main(void) {
+            double values[2][2] = {{1.5, 2.5}, {3.5, 4.5}};
+            double (*rows[2])[2] = {values, values + 1};
+            return read_rows(rows);
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn adjusted_typedef_char_row_pointer_array_parameter_assigns_and_writes_rows() {
+    let program = r#"
+        typedef char (*CharRowPtr)[2];
+        int write_char(CharRowPtr rows[1], char values[1][2]) {
+            rows[0] = values;
+            rows[0][0][1] = 'Z';
+            return values[0][1] == 'Z' ? 0 : 1;
+        }
+        int main(void) {
+            char chars[1][2] = {{'a', 'b'}};
+            char other[1][2] = {{'x', 'y'}};
+            CharRowPtr rows[1] = {other};
+            if (write_char(rows, chars) != 0) return 1;
+            return rows[0] == chars ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn adjusted_typedef_bool_row_pointer_array_parameter_normalizes_writes() {
+    let program = r#"
+        typedef _Bool (*BoolRowPtr)[2];
+        int write_bool(BoolRowPtr rows[1], _Bool values[1][2]) {
+            rows[0] = values;
+            rows[0][0][0] = 7;
+            return values[0][0] == 1 ? 0 : 1;
+        }
+        int main(void) {
+            _Bool flags[1][2] = {{0, 1}};
+            _Bool other[1][2] = {{1, 0}};
+            BoolRowPtr rows[1] = {other};
+            if (write_bool(rows, flags) != 0) return 1;
+            return rows[0] == flags ? 0 : 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(0));
 }
 
 #[test]

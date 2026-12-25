@@ -4,6 +4,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for scalar adjusted row-pointer-array
+  parameter conformance. Independent Codex review found a test-quality gap in
+  the first `char`/`_Bool` slot-reassignment fixtures; the fixtures now start
+  with different rows and verify caller-owned slot changes. The revised focused
+  suite, GCC/Clang oracle checks, and `c_compat` pass. Full Cargo/Docker gate
+  results are recorded in the run report.
+
 - No Cust implementation blocker remains for adjusted row-pointer-array
   parameters. Independent delegated review tooling was unavailable in this
   runtime; the preserved diff was reviewed directly, with focused regressions,

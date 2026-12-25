@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Scalar adjusted row-pointer-array parameters completed
+
+Added six focused regressions and a registered native C11 fixture covering
+`double`, `char`, and `_Bool` adjusted row-pointer-array parameters. Execution,
+caller-owned slot reassignment, const/lifetime checks, and non-evaluation pass;
+GCC and Clang both compile the fixture cleanly under `-Wall -Wextra -Werror`.
+This was conformance coverage closure because the existing generic metadata
+already handled these scalar types; no production change was needed. Adjusted
+returns and recursive pointer derivatives remain excluded.
+
 ## 2026-12-25 — Adjusted row-pointer-array parameters completed
 
 Direct and typedef-derived arrays of row pointers now adjust to caller-owned

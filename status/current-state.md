@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-25
 
+## 2026-12-25 — Scalar adjusted row-pointer-array parameter conformance
+
+Closed the `double`, `char`, and `_Bool` coverage for adjusted row-pointer-array
+parameters. Direct and typedef-derived parameters now have focused execution,
+row-slot reassignment, const-pointee, expired-owner, and non-evaluating `sizeof`
+regressions. The new warning-free C11 fixture passes GCC and Clang with exit 0;
+the complete compiler-oracle harness and all 33 focused parameter tests pass.
+The existing generic hidden-slot representation required no production change.
+Adjusted returns and recursive pointer derivatives remain excluded.
+
 ## 2026-12-25 — Adjusted row-pointer-array parameters
 
 Enabled C array adjustment for direct and typedef-derived arrays of pointers to

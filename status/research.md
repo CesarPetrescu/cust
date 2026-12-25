@@ -2,6 +2,20 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Scalar adjusted parameter oracle and review
+
+- The existing `RowPointerArraySlot` metadata is scalar-type generic; direct
+  `double` and typedef `char`/`_Bool` adjusted parameters passed without a
+  production change. Added ABI-independent `sizeof` relationships and native
+  GCC/Clang C11 checks rather than host-size assumptions.
+- Clang rejects side-effecting expressions inside `sizeof` under
+  `-Wunevaluated-expression -Werror`; the registered oracle fixture uses
+  side-effect-free size checks, while the interpreter-only regression proves
+  marker side effects do not run.
+- Independent review required row-slot reassignment tests to begin with a
+  different row and verify the caller's slot afterward; the revised fixtures
+  do so and pass.
+
 ## 2026-12-25 — Adjusted row-pointer-array parameter representation
 
 - Reused the hidden row-pointer-array metadata as the adjusted parameter's
