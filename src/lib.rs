@@ -13488,6 +13488,15 @@ impl Parser {
         context: &str,
         len: usize,
     ) -> CustResult<usize> {
+        self.parse_array_designator_index_with_context_inner(context, len, true)
+    }
+
+    fn parse_array_designator_index_with_context_inner(
+        &mut self,
+        context: &str,
+        len: usize,
+        reject_multidimensional: bool,
+    ) -> CustResult<usize> {
         self.expect(Token::LBracket)?;
         if self.check(&Token::RBracket) {
             let found = self.advance();
@@ -13550,7 +13559,9 @@ impl Parser {
             ));
         }
         self.expect_closing_bracket_after("array designator")?;
-        self.reject_multidimensional_array_designator()?;
+        if reject_multidimensional {
+            self.reject_multidimensional_array_designator()?;
+        }
         if index >= len {
             return Err(CustError::new(format!(
                 "array designator index {index} out of bounds for {context}"
@@ -14444,52 +14455,112 @@ impl Parser {
         self.expect_opening_brace_after("struct array initializer")?;
         let mut values = Vec::new();
         let mut next_row = 0usize;
+        let mut next_element = None;
+        let mut element_continuation_row = None;
         while !self.check(&Token::RBrace) {
-            if next_row == rows {
+            let element_count = rows
+                .checked_mul(columns)
+                .ok_or_else(|| CustError::new("struct array size overflow"))?;
+            if next_element.is_none() && next_row == rows {
                 let token = self.peek_located().clone();
                 return Err(Self::error_at(
                     format!("too many initializers for struct array '{name}'"),
                     &token,
                 ));
             }
-            let row = if self.check(&Token::LBracket) {
-                let index = self.parse_array_designator_index_with_context(
-                    &format!("struct array '{name}' rows"),
-                    rows,
-                )?;
-                self.expect_assign_after("struct array row designator")?;
-                index
+            if next_element == Some(element_count) && !self.check(&Token::LBracket) {
+                let token = self.peek_located().clone();
+                return Err(Self::error_at(
+                    format!("too many initializers for struct array '{name}'"),
+                    &token,
+                ));
+            }
+            if next_element.is_some() && !self.check(&Token::LBracket) {
+                let index = next_element.take().expect("element cursor is present");
+                let element = self.parse_struct_initializer(type_name)?;
+                values.push(StructArrayInitializer::Designated {
+                    index,
+                    value: element,
+                    replaces_whole_element: !self
+                        .row_pointer_array_element_type_is_hidden(type_name),
+                });
+                let row = index / columns;
+                let column = index % columns;
+                next_element = if element_continuation_row == Some(row) && column + 1 < columns {
+                    Some(index + 1)
+                } else {
+                    element_continuation_row = None;
+                    let next_index = (row + 1) * columns;
+                    Some(if next_index < element_count {
+                        next_index
+                    } else {
+                        element_count
+                    })
+                };
             } else {
-                next_row
-            };
-            let row_init = self.parse_struct_array_initializer(name, type_name, columns)?;
-            let mut next_positional_index = 0usize;
-            for initializer in row_init {
-                match initializer {
-                    StructArrayInitializer::Element(element) => {
+                element_continuation_row = None;
+                next_element = None;
+                let row = if self.check(&Token::LBracket) {
+                    let row = self.parse_array_designator_index_with_context_inner(
+                        &format!("struct array '{name}' rows"),
+                        rows,
+                        false,
+                    )?;
+                    if self.check(&Token::LBracket) {
+                        let column = self.parse_array_designator_index_with_context(
+                            &format!("struct array '{name}' columns"),
+                            columns,
+                        )?;
+                        self.expect_assign_after("struct array element designator")?;
+                        let element = self.parse_struct_initializer(type_name)?;
+                        let index = row * columns + column;
                         values.push(StructArrayInitializer::Designated {
-                            index: row * columns + next_positional_index,
+                            index,
                             value: element,
                             replaces_whole_element: !self
                                 .row_pointer_array_element_type_is_hidden(type_name),
                         });
-                        next_positional_index += 1;
+                        element_continuation_row = Some(row);
+                        next_element = Some(index + 1);
+                        None
+                    } else {
+                        self.expect_assign_after("struct array row designator")?;
+                        Some(row)
                     }
-                    StructArrayInitializer::Designated {
-                        index,
-                        value,
-                        replaces_whole_element,
-                    } => {
-                        values.push(StructArrayInitializer::Designated {
-                            index: row * columns + index,
-                            value,
-                            replaces_whole_element,
-                        });
-                        next_positional_index = index + 1;
+                } else {
+                    Some(next_row)
+                };
+                if let Some(row) = row {
+                    let row_init = self.parse_struct_array_initializer(name, type_name, columns)?;
+                    let mut next_positional_index = 0usize;
+                    for initializer in row_init {
+                        match initializer {
+                            StructArrayInitializer::Element(element) => {
+                                values.push(StructArrayInitializer::Designated {
+                                    index: row * columns + next_positional_index,
+                                    value: element,
+                                    replaces_whole_element: !self
+                                        .row_pointer_array_element_type_is_hidden(type_name),
+                                });
+                                next_positional_index += 1;
+                            }
+                            StructArrayInitializer::Designated {
+                                index,
+                                value,
+                                replaces_whole_element,
+                            } => {
+                                values.push(StructArrayInitializer::Designated {
+                                    index: row * columns + index,
+                                    value,
+                                    replaces_whole_element,
+                                });
+                                next_positional_index = index + 1;
+                            }
+                        }
                     }
+                    next_row = row + 1;
                 }
             }
-            next_row = row + 1;
             if self.matches(&Token::Comma) {
                 if self.check(&Token::RBrace) {
                     break;

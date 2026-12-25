@@ -4,6 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-25) — Chained element designators in direct 2D aggregate arrays
+
+Added `[row][column] = { ... }` for direct fixed 2D `struct`/`union` arrays,
+including flattened element storage, checked bounds, nested field designators,
+zero filling, and C-compatible positional continuation. Explicit designators
+reset continuation; later rows advance at column zero. Added focused valid and
+invalid regressions plus warning-free native C11 fixture coverage. The focused
+suite, `c_compat`, native oracle, and complete host/Docker gate pass.
+
 ### Completed (2026-12-25) — Designated rows in direct 2D aggregate arrays
 
 Added `[row] = { ... }` initialization for direct fixed 2D `struct`/`union`
@@ -23,11 +32,11 @@ and the complete host/Docker gate pass; Docker runtime output is `10`.
 
 ### Next recommended semantic slice
 
-Implement chained `[row][column]` designators for direct fixed 2D aggregate
-arrays, reusing flattened element indices and preserving source-order
-initialization and positional continuation. Require valid/invalid bounds and
-native-oracle coverage; aggregate row-pointer parameters/returns still need an
-explicit aggregate-row identity design before implementation.
+Design aggregate row-pointer parameters and returns for direct fixed 2D
+`struct`/`union` arrays. First define an explicit aggregate-row identity that
+preserves element type, owner/path, bounds, constness, and lifetime through
+calls; then add valid/invalid focused tests and a warning-free native fixture.
+Chained `[row][column]` designators are now complete.
 
 ### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters
 

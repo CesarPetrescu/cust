@@ -2,15 +2,30 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Chained 2D aggregate element designators
+
+- A chained `[row][column]` designator selects one flattened aggregate element;
+  it does not create a new pointer or host-address representation. Row and
+  column indexes use the existing bounded designator parser, and a third `[` is
+  still diagnosed as an unsupported multidimensional designator.
+- Native C11 oracle probing showed that positional continuation after an
+  element designator fills the selected row's remaining elements, then column
+  zero of each later row. The parser tracks that state explicitly and resets it
+  on explicit row/element designators. The warning-free fixture uses explicit
+  element designators so `-Wall -Wextra -Werror` remains clean.
+- Focused RED/GREEN regressions cover struct/union values, bounds, third-
+  dimension rejection, continuation placement, and row-designator reset. The
+  complete host/Docker gate passes.
+
 ## 2026-12-25 — Direct 2D aggregate row designators
 
 - C11 row designators select the flattened row base, and a following positional
   initializer resumes at the next row. The implementation reuses the existing
   `StructArrayInitializer::Designated` storage path and checks designator indexes
   through the shared bounded designator parser.
-- A native `cc -std=c11 -Wall -Wextra -Werror` oracle compiled and ran the new
-  fixture with exit status 0. Chained `[row][column]` designators and aggregate
-  row-pointer parameters remain outside this slice. See
+- A native `cc -std=c11 -Wall -Wextra -Werror` oracle compiled and ran the
+  fixture with exit status 0. Aggregate row-pointer parameters remain outside
+  this slice. See
   `references/cust-direct-two-dimensional-aggregate-row-designators.md`.
 
 ## 2026-12-25 — Direct 2D aggregate representation and review

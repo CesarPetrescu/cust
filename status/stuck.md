@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for chained element designators in
+  direct 2D aggregate arrays. The final diff was reviewed directly because
+  independent delegation tooling was unavailable; focused RED/GREEN tests,
+  native oracle execution, and the complete host/Docker gate pass.
+
 - No Cust implementation blocker remains for designated rows in direct 2D
   aggregate arrays. The final diff was reviewed directly because independent
   delegation tooling was unavailable; focused RED/GREEN tests, native oracle

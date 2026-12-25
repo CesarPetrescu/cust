@@ -193,6 +193,28 @@ int main(void) {
 }
 
 #[test]
+fn direct_two_dimensional_struct_array_supports_chained_element_designators() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[2][3] = {
+        [0][1] = {5, 6},
+        {7, 8},
+        {9, 10},
+        [1][1] = {11, 12}
+    };
+    return values[0][0].x + values[0][0].y
+        + values[0][1].x + values[0][1].y
+        + values[0][2].x + values[0][2].y
+        + values[1][0].x + values[1][0].y
+        + values[1][1].x + values[1][1].y
+        + values[1][2].x + values[1][2].y - 68;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
 fn direct_two_dimensional_union_array_supports_nested_designated_initializers() {
     let source = r#"
 union Num { int value; };
@@ -219,6 +241,103 @@ int main(void) {
     let error = interpret(source).unwrap_err().to_string();
     assert!(
         error.contains("array designator index 2 out of bounds"),
+        "{error}"
+    );
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_positional_continuation_skips_later_row_tail() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[3][3] = {
+        [0][1] = {5, 6},
+        {7, 8},
+        {9, 10},
+        {11, 12}
+    };
+    if (values[0][1].x != 5 || values[0][1].y != 6) return 1;
+    if (values[0][2].x != 7 || values[0][2].y != 8) return 2;
+    if (values[1][0].x != 9 || values[1][0].y != 10) return 3;
+    if (values[1][1].x != 0 || values[1][1].y != 0) return 4;
+    if (values[1][2].x != 0 || values[1][2].y != 0) return 5;
+    if (values[2][0].x != 11 || values[2][0].y != 12) return 6;
+    if (values[2][1].x != 0 || values[2][1].y != 0) return 7;
+    if (values[2][2].x != 0 || values[2][2].y != 0) return 8;
+    return 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_row_designator_resets_element_continuation() {
+    let source = r#"
+struct Pair { int x; int y; };
+int main(void) {
+    struct Pair values[3][2] = {
+        [0][1] = {1, 2},
+        [1] = {{3, 4}, {5, 6}},
+        {{7, 8}}
+    };
+    return values[0][1].x + values[0][1].y
+        + values[1][0].x + values[1][0].y
+        + values[1][1].x + values[1][1].y
+        + values[2][0].x + values[2][0].y - 36;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_union_array_supports_chained_element_designators() {
+    let source = r#"
+union Num { int value; };
+int main(void) {
+    union Num values[2][2] = {
+        [1][0] = { .value = 4 },
+        {5},
+        [0][1] = {6}
+    };
+    return values[0][0].value + values[0][1].value
+        + values[1][0].value + values[1][1].value - 15;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_chained_designator_bounds_are_checked() {
+    for (designator, expected) in [
+        (
+            "[2][0]",
+            "array designator index 2 out of bounds for struct array 'values' rows",
+        ),
+        (
+            "[0][2]",
+            "array designator index 2 out of bounds for struct array 'values' columns",
+        ),
+    ] {
+        let source = format!(
+            "struct Pair {{ int x; }}; int main(void) {{ struct Pair values[2][2] = {{ {designator} = {{1}} }}; return 0; }}"
+        );
+        let error = interpret(&source).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn direct_two_dimensional_struct_array_rejects_third_designator_dimension() {
+    let source = r#"
+struct Pair { int x; };
+int main(void) {
+    struct Pair values[2][2] = { [0][0][0] = {1} };
+    return 0;
+}
+"#;
+    let error = interpret(source).unwrap_err().to_string();
+    assert!(
+        error.contains("multidimensional array designators are not supported"),
         "{error}"
     );
 }

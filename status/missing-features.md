@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Chained element designators in direct 2D aggregate arrays completed
+
+Direct fixed 2D `struct`/`union` arrays now accept `[row][column]` element
+designators with nested aggregate initializers, checked bounds, zero filling,
+and source-order positional continuation. Later rows advance at column zero;
+explicit designators reset the continuation cursor. The third dimension and
+aggregate row-pointer parameters/returns remain excluded. Focused regressions,
+the registered native C11 fixture, and the complete host/Docker gate pass.
+
 ## 2026-12-25 — Designated rows in direct 2D aggregate arrays completed
 
 Direct `struct`/`union` arrays with fixed two dimensions now accept row
@@ -10,7 +19,7 @@ designated row and nested element designators. Row bounds are checked, omitted
 elements remain zero-filled, and the existing flattened storage preserves
 initialization order. Added focused struct, union, and invalid-index coverage
 plus a registered native C11 fixture. Aggregate row-pointer parameters/returns
-and chained `[row][column]` designators remain separate exclusions.
+and dimensions above two remain separate exclusions.
 
 ## 2026-12-25 — Direct two-dimensional aggregate objects completed
 

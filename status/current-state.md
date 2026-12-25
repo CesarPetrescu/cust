@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-25
 
+## 2026-12-25 — Chained element designators in direct 2D aggregate arrays
+
+Added `[row][column] = { ... }` initialization for direct fixed 2D `struct` and
+`union` arrays. The parser flattens the selected element into existing storage,
+checks row/column bounds, preserves zero filling and nested field designators,
+and implements C's positional continuation after an element designator: the
+selected row's remaining elements are followed by column zero of later rows.
+Explicit row/element designators reset continuation correctly; a third designator
+dimension remains rejected. Added focused valid/invalid regressions and extended
+the warning-free native C11 fixture. Focused tests, `c_compat`, native execution,
+formatting, Clippy, the full host suite, both Docker checks, and the Docker
+runtime all pass.
+
 ## 2026-12-25 — Designated rows in direct 2D aggregate arrays
 
 Added C designator support for direct fixed 2D `struct`/`union` array
