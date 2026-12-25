@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for fixed-array typedef pointer objects
+  or adjusted parameters. Independent delegation tooling was unavailable in this
+  runtime; the final diff was reviewed directly, and focused tests, related
+  row-pointer suites, native oracle checks, and the complete host/Docker gate pass.
+  This is a review-process limitation, not a product blocker.
+
 - No Cust implementation blocker remains for scalar adjusted row-pointer-array
   parameter conformance. Independent Codex review found a test-quality gap in
   the first `char`/`_Bool` slot-reassignment fixtures; the fixtures now start

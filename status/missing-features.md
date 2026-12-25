@@ -2,6 +2,18 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Fixed-array typedef pointer objects and parameters completed
+
+Added support for array-typedef-plus-star declarations such as
+`typedef int Row[2]; Row *row;`, including file/local objects, declaration lists,
+adjusted parameters, and prototypes. Existing interpreter-owned row storage,
+bounds/lifetime checks, and non-evaluating `sizeof` are reused. Fourteen focused
+regressions and a native C11 fixture cover scalar types, const slot versus
+pointee behavior, writes, incompatible widths, and expired owners. The complete
+host/Docker gate passes. Pointer-to-row returns, aggregate fields, and deeper
+pointer derivatives remain excluded; the next candidate is 2D aggregate object
+storage with an explicit representation design.
+
 ## 2026-12-25 — Scalar adjusted row-pointer-array parameters completed
 
 Added six focused regressions and a registered native C11 fixture covering

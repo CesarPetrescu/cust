@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Fixed-array typedef pointer alias review
+
+- `typedef int Row[2]; Row *row;` is a pointer to a fixed row, not a general
+  `T **`. Lower it to existing row-pointer object metadata and the existing
+  adjusted `Array2D` parameter kind; do not add host-address storage.
+- Keep post-star `const` on the pointer slot separate from leading/alias `const`
+  on row elements. Parameter binding initially conflated these channels; focused
+  RED tests caught both directions and the metadata mapping now passes.
+- The native fixture uses global row storage to avoid GCC's dangling-pointer
+  warning when a local row escapes to a file-scope pointer. Its `sizeof` checks
+  are ABI-independent, and side-effecting non-evaluation remains interpreter-only.
+- Independent delegation tooling was unavailable; the final diff was reviewed
+  directly, with focused tests, related row-pointer suites, native oracle checks,
+  and the complete host/Docker gate as evidence.
+
 ## 2026-12-25 — Scalar adjusted parameter oracle and review
 
 - The existing `RowPointerArraySlot` metadata is scalar-type generic; direct

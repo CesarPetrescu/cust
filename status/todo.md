@@ -4,6 +4,16 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters
+
+Enabled `typedef int Row[2]; Row *row;` for file/local objects, declaration
+lists, adjusted parameters, and matching prototypes. Reused existing row-pointer
+metadata and caller-owned storage; preserved distinct slot/pointee constness,
+bounds/lifetime checks, and non-evaluating `sizeof`. Added 14 focused regressions
+and a warning-free native C11 fixture. Focused, compiler-oracle, host, and Docker
+verification pass. Returns, aggregate fields, and deeper derivatives remain
+excluded.
+
 ### Completed (2026-12-25) — Adjusted row-pointer-array parameters
 
 Enabled direct and typedef-derived arrays of row pointers as adjusted function
@@ -58,10 +68,12 @@ conformance coverage closure without a production change.
 
 ### Next recommended semantic slice
 
-Perform a stage-1 inventory of adjusted row-pointer-array return representations.
-Require a concrete valid C shape and a safe caller-owned storage design before
-implementation; shapes above the fixed two-dimensional boundary and recursive
-pointer derivatives remain excluded.
+Investigate two-dimensional arrays of aggregate objects (for example
+`struct Pair values[2][2]`) with a bounded representation design. Require explicit
+ownership, aggregate copy, row-address, bounds, and non-evaluating `sizeof`
+acceptance tests before implementation; do not approximate them with scalar or
+by-value pointer storage. Pointer-to-row returns and recursive pointer derivatives
+remain separate exclusions.
 
 ### Completed (2026-12-24) — Typedef-derived row-pointer array objects
 

@@ -10127,12 +10127,13 @@ impl Parser {
                 } => Some((*elem_type, *columns)),
                 _ => None,
             };
-            let row_pointer_alias_points_to_const = match &decl_type {
+            let mut row_pointer_alias_points_to_const = match &decl_type {
                 DeclType::Array2DPointer {
                     points_to_const, ..
                 } => Some(*points_to_const),
                 _ => None,
             };
+            let mut row_pointer_array_alias_slot_const = None;
             let mut explicit_row_pointer_param = None;
             let mut row_pointer_array_param_type = None;
             let mut array_parameter_const = false;
@@ -10188,7 +10189,7 @@ impl Parser {
                 }
                 explicit_row_pointer_param = Some((name, pointer_is_const));
             }
-            let has_explicit_star = self.matches(&Token::Star);
+            let mut has_explicit_star = self.matches(&Token::Star);
             let post_star_qualifier = if has_explicit_star {
                 self.leading_type_qualifier_token()
             } else {
@@ -10196,6 +10197,14 @@ impl Parser {
             };
             let post_star_is_qualified = post_star_qualifier.is_some();
             let post_star_const = has_explicit_star && self.consume_type_qualifiers();
+            if has_explicit_star
+                && let DeclType::Array(PointeeType::Scalar(elem_type), columns) = &decl_type
+            {
+                array_2d_param_type = Some((*elem_type, *columns));
+                row_pointer_alias_points_to_const = Some(leading_const);
+                row_pointer_array_alias_slot_const = Some(post_star_const);
+                has_explicit_star = false;
+            }
             if matches!(decl_type, DeclType::Void) && !has_explicit_star {
                 return Err(Self::error_at(
                     "void parameter lists must be empty".to_string(),
@@ -10481,7 +10490,9 @@ impl Parser {
                     (array_parameter_const, leading_const)
                 }
             } else if matches!(kind, ParamKind::Array2D) {
-                if let Some(points_to_const) = row_pointer_alias_points_to_const {
+                if let Some(slot_const) = row_pointer_array_alias_slot_const {
+                    (slot_const, leading_const)
+                } else if let Some(points_to_const) = row_pointer_alias_points_to_const {
                     (leading_const, points_to_const)
                 } else {
                     (
@@ -11617,6 +11628,35 @@ impl Parser {
         if has_explicit_star
             && let Some((elem_type, columns)) = row_array_alias
             && matches!(self.peek(), Token::Ident(_))
+            && !matches!(
+                self.tokens.get(self.pos + 1).map(|token| &token.kind),
+                Some(Token::LBracket)
+            )
+        {
+            let name = self.parse_declarator_name("row pointer name after '*'")?;
+            let stmt = self.parse_two_dimensional_row_pointer_alias_decl_tail(
+                name,
+                elem_type,
+                columns,
+                post_star_const,
+                leading_const,
+            )?;
+            if require_semi && self.matches(&Token::Comma) {
+                return self.parse_declarator_list_tail_with_base_qualifier(
+                    stmt,
+                    decl_type,
+                    leading_const,
+                    declaration_base_qualifier,
+                );
+            }
+            if require_semi {
+                self.expect_semicolon_after("two-dimensional row pointer declaration")?;
+            }
+            return Ok(stmt);
+        }
+        if has_explicit_star
+            && let Some((elem_type, columns)) = row_array_alias
+            && matches!(self.peek(), Token::Ident(_))
             && matches!(
                 self.tokens.get(self.pos + 1).map(|token| &token.kind),
                 Some(Token::LBracket)
@@ -12544,6 +12584,23 @@ impl Parser {
             None
         };
         let post_star_const = has_explicit_star && self.consume_type_qualifiers();
+        if has_explicit_star
+            && let DeclType::Array(PointeeType::Scalar(elem_type), columns) = &base_type
+            && matches!(self.peek(), Token::Ident(_))
+            && !matches!(
+                self.tokens.get(self.pos + 1).map(|token| &token.kind),
+                Some(Token::LBracket)
+            )
+        {
+            let name = self.parse_declarator_name("row pointer name after '*'")?;
+            return self.parse_two_dimensional_row_pointer_alias_decl_tail(
+                name,
+                *elem_type,
+                *columns,
+                post_star_const,
+                leading_const,
+            );
+        }
         let pointer_output_pointee = match &base_type {
             DeclType::Scalar(pointee) if has_explicit_star && self.check(&Token::Star) => {
                 Some((*pointee, true))

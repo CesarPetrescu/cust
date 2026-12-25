@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-25
 
+## 2026-12-25 — Fixed-array typedef pointer objects and parameters
+
+Enabled `typedef int Row[2]; Row *row;` for file/local objects, declaration
+lists, adjusted parameters, and matching prototypes. The parser reuses the
+existing row-pointer and adjusted-array metadata without host addresses. Explicit
+post-star constness now remains distinct from leading/alias pointee constness,
+including parameter binding. Added 14 focused regressions for scalar row types,
+row access, writes, bounds/lifetime, const channels, and non-evaluating `sizeof`,
+plus a warning-free native C11 fixture. The focused suite, compiler-oracle
+harness, and complete host/Docker gate pass. Pointer-to-row returns, aggregate
+fields, and deeper pointer derivatives remain excluded.
+
 ## 2026-12-25 — Scalar adjusted row-pointer-array parameter conformance
 
 Closed the `double`, `char`, and `_Bool` coverage for adjusted row-pointer-array
