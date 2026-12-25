@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-25 — Char/_Bool typedef row-pointer arrays completed
+
+Added execution and native-oracle coverage for `char` and `_Bool` row-pointer
+arrays through direct declarators and typedef-derived file/local objects and
+aggregate fields. Declaration lists, designated initializers, row writes, and
+ABI-independent size relationships pass. Adjusted parameters remain excluded
+because their C decay requires a pointer-to-row-pointer representation; no
+unsafe copy or host-address workaround was introduced.
+
 ## 2026-12-25 — Parenthesized row-pointer-array declaration lists completed
 
 Direct lists such as `int (*rows[2])[2] = {values}, (*other[1])[2] = {other_values};`

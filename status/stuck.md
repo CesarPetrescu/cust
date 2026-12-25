@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains. The char/_Bool row-pointer-array
+  conformance run passed formatting, strict Clippy, all host tests, both Docker
+  commands, and the native compiler oracle. Delegated review tooling was
+  unavailable; diff-level review and the native oracle were used instead. This
+  is a review-process limitation, not a product blocker.
+
 - No Cust implementation blocker remains. The parenthesized row-pointer-array
   declaration-list run passed the complete host and Docker gate and the native
   compiler oracle. Delegated review tooling was unavailable in this runtime; a diff-level review

@@ -4,6 +4,14 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-25) — Char/_Bool typedef row-pointer arrays
+
+Added focused execution and warning-free native C11 coverage for `char` and
+`_Bool` row-pointer arrays through direct declarators and typedef-derived
+file/local objects and aggregate fields. Declaration lists, designated
+initializers, row writes, and ABI-independent `sizeof` relationships pass.
+This was conformance closure; no production code change was required.
+
 ### Completed (2026-12-24) — Typedef-derived row-pointer array aggregate fields
 
 Enabled alias-spelled row-pointer array fields with per-element width, owner,
@@ -32,10 +40,11 @@ two-dimensional boundary, and recursive pointer derivatives remain excluded.
 
 ### Next recommended semantic slice
 
-Extend the same row-pointer metadata through adjusted parameters or returns for
-parenthesized row-pointer-array declarators, with explicit owner/lifetime and
-width/const acceptance tests. Keep shapes above the fixed two-dimensional
-boundary and recursive pointer derivatives excluded.
+Design adjusted parameters for arrays of row pointers only with an explicit
+pointer-to-row-pointer representation, owner/lifetime rules, and width/const
+acceptance tests. Do not substitute by-value hidden-array copies or host
+addresses; shapes above the fixed two-dimensional boundary and recursive
+pointer derivatives remain excluded.
 
 ### Completed (2026-12-24) — Typedef-derived row-pointer array objects
 

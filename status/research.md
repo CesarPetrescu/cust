@@ -2,6 +2,16 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-25 — Char/_Bool row-pointer-array oracle
+
+- The native C11 compiler requires braces around each aggregate-field array
+  initializer under `-Wall -Wextra -Werror`; the fixture uses
+  `{{chars, chars + 1}, {flags, flags + 1}}`. The initial unbraced form was an
+  oracle warning, not a Cust defect, and was corrected before rerunning.
+- Adjusted parameters for arrays of row pointers decay to pointers to row
+  pointers. That representation is outside the current safe subset and was not
+  approximated with by-value storage or host addresses.
+
 ## 2026-12-25 — Parenthesized row-pointer-array declaration lists
 
 - Reuse the existing hidden row-pointer-array representation and the ordinary

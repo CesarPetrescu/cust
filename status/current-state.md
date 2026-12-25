@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-25
 
+## 2026-12-25 — Char/_Bool typedef row-pointer-array conformance
+
+Closed the remaining scalar-element coverage for typedef-derived row-pointer
+arrays. Direct and alias-spelled file/local objects and aggregate fields now
+have focused execution coverage for `char` and `_Bool`, including declaration
+lists, designated initializers, row writes, and ABI-independent `sizeof`
+relationships. The warning-free native C11 fixture and complete compiler-oracle
+harness pass. No production code change was needed; adjusted parameters and
+recursive pointer derivatives remain excluded.
+
 ## 2026-12-25 — Parenthesized row-pointer-array declaration lists
 
 Enabled direct comma-separated arrays of pointers to fixed rows, reusing the
