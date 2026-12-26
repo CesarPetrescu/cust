@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-26 — Two-dimensional aggregate type queries
+
+- `sizeof`/`_Alignof` type names already had scalar `Array2D` metadata but the
+  aggregate parser stopped after one bracket. The shared aggregate length helper
+  now returns row/column dimensions and preserves third-dimension and
+  pointer-to-array diagnostics.
+- Added `SizeOfType::AggregateArray2D(PointeeType, rows, columns)` and reused
+  recursive `PointeeType` size/alignment calculation, including anonymous
+  aggregate internal types. No runtime object or pointer representation changed.
+- Native C11 oracle: `cc -std=c11 -Wall -Wextra -Werror` compiles the registered
+  fixture and exits 0; assertions use `sizeof(T[R][C]) == R*C*sizeof(T)` and
+  `_Alignof(T[R][C]) == _Alignof(T)` rather than host layout assumptions.
+
 ## 2026-12-26 — Whole-object bounded memory for direct 2D aggregate arrays
 
 - Reused `PointerValue::StructElement` for a whole direct 2D aggregate object

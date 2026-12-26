@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-26 — Two-dimensional aggregate type queries completed
+
+Direct named and anonymous `struct`/`union` fixed `[rows][columns]` type names
+now support `sizeof` and `_Alignof`, including constant-expression dimensions.
+Focused valid/invalid regressions and a warning-free native C11 fixture cover
+the slice. Higher dimensions, pointer-to-array suffixes, casts, and
+typedef-declarator composition remain separate boundaries.
+
 ## 2026-12-26 — Whole-object bounded memory for direct 2D aggregate arrays completed
 
 Direct fixed 2D `struct` and `union` array objects now support whole-object

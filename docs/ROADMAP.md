@@ -8,6 +8,16 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: two-dimensional aggregate type queries
+
+Direct named and anonymous `struct`/`union` fixed `[rows][columns]` type names
+now work in `sizeof` and `_Alignof`, including constant-expression dimensions.
+The implementation reuses recursive aggregate size/alignment metadata and does
+not introduce runtime storage or host addresses. Higher dimensions, pointer-to-
+array suffixes, casts, and typedef-declarator composition remain separate
+boundaries. Focused valid/invalid tests and a warning-free native C11 fixture
+cover the slice.
+
 ## First investigation: `double` pointer-to-row typedefs (completed)
 
 The previously rejected `typedef double (*Row)[2];` over an existing fixed two-dimensional `double` object is now supported:

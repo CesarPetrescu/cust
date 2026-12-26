@@ -4,6 +4,14 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-26) — Two-dimensional aggregate type queries
+
+Added `sizeof` and `_Alignof` for direct named and anonymous `struct`/`union`
+fixed `[rows][columns]` type names, with constant-expression dimensions and
+recursive aggregate size/alignment metadata. Added three focused regressions
+and a registered warning-free native C11 fixture. Higher dimensions, pointer-
+to-array suffixes, casts, and typedef-declarator composition remain excluded.
+
 ### Completed (2026-12-26) — Whole-object bounded memory for direct 2D aggregate arrays
 
 Added whole-object `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` support

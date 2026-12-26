@@ -1,6 +1,48 @@
 use cust::{format_tokens, interpret};
 
 #[test]
+fn two_dimensional_aggregate_type_queries_support_sizeof_and_alignof() {
+    let source = r#"
+struct Pair { int x; int y; };
+union Num { int value; };
+enum { ROWS = 2, COLUMNS = 3 };
+int main(void) {
+    if (sizeof(struct Pair[ROWS][COLUMNS]) != ROWS * COLUMNS * sizeof(struct Pair)) return 1;
+    if (_Alignof(struct Pair[ROWS][COLUMNS]) != _Alignof(struct Pair)) return 2;
+    if (sizeof(union Num[2][3]) != 6 * sizeof(union Num)) return 3;
+    if (sizeof(struct { int x; }[2][3]) != 6 * sizeof(struct { int x; })) return 4;
+    if (_Alignof(struct { int x; }[2][3]) != _Alignof(struct { int x; })) return 5;
+    return 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn two_dimensional_aggregate_type_queries_reject_deeper_and_pointer_suffixes() {
+    let cases = [
+        (
+            "struct Pair { int x; int y; };\nint main(void) { return sizeof(struct Pair[2][3][4]); }\n",
+            "multidimensional sizeof array types are not supported at line 2, column 49",
+        ),
+        (
+            "struct Pair { int x; int y; };\nint main(void) { return _Alignof(struct Pair[2][3]*); }\n",
+            "pointer-to-array _Alignof types are not supported at line 2, column 51",
+        ),
+    ];
+
+    for (source, expected) in cases {
+        assert_eq!(interpret(source).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
+fn two_dimensional_aggregate_type_queries_match_compiler_oracle_fixture() {
+    let source = include_str!("fixtures/compat/valid/two_dimensional_aggregate_type_queries.c");
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
 fn supports_direct_two_dimensional_struct_array_objects() {
     let source = r#"
 struct Pair { int x; int y; };

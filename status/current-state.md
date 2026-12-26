@@ -4,6 +4,15 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-26
 
+## 2026-12-26 — Two-dimensional aggregate type queries
+
+Added `sizeof` and `_Alignof` support for direct named and anonymous `struct`/
+`union` fixed `[rows][columns]` type names. Constant-expression dimensions use
+the existing array-length parser; recursive aggregate size/alignment metadata
+preserves ABI-independent relationships. Higher dimensions, pointer-to-array
+suffixes, casts, and typedef-declarator composition remain excluded. Added
+focused valid/invalid regressions and a registered native C11 fixture.
+
 ## 2026-12-26 — Whole-object bounded memory for direct 2D aggregate arrays
 
 Enabled `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` to operate on

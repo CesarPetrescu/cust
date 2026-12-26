@@ -1316,6 +1316,7 @@ enum SizeOfType {
     Pointer,
     Array(PointeeType, usize),
     Array2D(CType, usize, usize),
+    AggregateArray2D(PointeeType, usize, usize),
 }
 
 // All lexical and runtime array object sizes use the same signed size domain.
@@ -1365,6 +1366,10 @@ impl SizeOfType {
             SizeOfType::Array2D(element_type, rows, columns) => {
                 checked_array_size(checked_array_size(element_type.size(), *columns)?, *rows)
             }
+            SizeOfType::AggregateArray2D(element_type, rows, columns) => {
+                let element_size = element_type.size_inner(struct_types, visiting, depth)?;
+                checked_array_size(checked_array_size(element_size, *columns)?, *rows)
+            }
         }
     }
 
@@ -1405,6 +1410,9 @@ impl SizeOfType {
                 element_type.alignment_inner(struct_types, visiting, depth)
             }
             SizeOfType::Array2D(element_type, _, _) => Ok(element_type.alignment()),
+            SizeOfType::AggregateArray2D(element_type, _, _) => {
+                element_type.alignment_inner(struct_types, visiting, depth)
+            }
         }
     }
 }
@@ -22356,9 +22364,14 @@ impl Parser {
                 self.reject_function_type_suffix(&format!("function {operator} types"))?;
                 return Ok(SizeOfType::Pointer);
             }
-            if let Some(len) = self.parse_sizeof_array_type_len(operator)? {
+            if let Some((rows, columns)) = self.parse_sizeof_array_type_len(operator)? {
                 self.reject_function_type_suffix(&format!("function {operator} types"))?;
-                return Ok(SizeOfType::Array(PointeeType::Struct(type_name), len));
+                return Ok(match columns {
+                    Some(columns) => {
+                        SizeOfType::AggregateArray2D(PointeeType::Struct(type_name), rows, columns)
+                    }
+                    None => SizeOfType::Array(PointeeType::Struct(type_name), rows),
+                });
             }
             let struct_type = self.struct_types.get(&type_name).cloned().ok_or_else(|| {
                 CustError::new(format!("undefined anonymous aggregate type '{type_name}'"))
@@ -22452,9 +22465,16 @@ impl Parser {
                     }
                     self.reject_function_type_suffix(&format!("function {operator} types"))?;
                     Ok(SizeOfType::Pointer)
-                } else if let Some(len) = self.parse_sizeof_array_type_len(operator)? {
+                } else if let Some((rows, columns)) = self.parse_sizeof_array_type_len(operator)? {
                     self.reject_function_type_suffix(&format!("function {operator} types"))?;
-                    Ok(SizeOfType::Array(PointeeType::Struct(type_name), len))
+                    match columns {
+                        Some(columns) => Ok(SizeOfType::AggregateArray2D(
+                            PointeeType::Struct(type_name),
+                            rows,
+                            columns,
+                        )),
+                        None => Ok(SizeOfType::Array(PointeeType::Struct(type_name), rows)),
+                    }
                 } else {
                     Ok(SizeOfType::Struct(type_name))
                 }
@@ -22522,17 +22542,32 @@ impl Parser {
         Ok(())
     }
 
-    fn parse_sizeof_array_type_len(&mut self, operator: &str) -> CustResult<Option<usize>> {
+    fn parse_sizeof_array_type_len(
+        &mut self,
+        operator: &str,
+    ) -> CustResult<Option<(usize, Option<usize>)>> {
         if !self.matches(&Token::LBracket) {
             return Ok(None);
         }
-        let len = self.expect_array_len()?;
+        let rows = self.expect_array_len()?;
         self.expect_closing_bracket_after(&format!("{operator} array type"))?;
         if self.check(&Token::LBracket) {
-            return Err(Self::error_at(
-                format!("multidimensional {operator} array types are not supported"),
-                self.peek_located(),
-            ));
+            self.advance();
+            let columns = self.expect_array_len()?;
+            self.expect_closing_bracket_after(&format!("{operator} second array dimension"))?;
+            if self.check(&Token::LBracket) {
+                return Err(Self::error_at(
+                    format!("multidimensional {operator} array types are not supported"),
+                    self.peek_located(),
+                ));
+            }
+            if self.check(&Token::Star) {
+                return Err(Self::error_at(
+                    format!("pointer-to-array {operator} types are not supported"),
+                    self.peek_located(),
+                ));
+            }
+            return Ok(Some((rows, Some(columns))));
         }
         if self.check(&Token::Star) {
             return Err(Self::error_at(
@@ -22540,7 +22575,7 @@ impl Parser {
                 self.peek_located(),
             ));
         }
-        Ok(Some(len))
+        Ok(Some((rows, None)))
     }
 
     fn visible_scalar_object(&self, name: &str) -> bool {
