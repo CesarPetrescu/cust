@@ -4,6 +4,18 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-26) — Whole-object bounded memory for direct 2D aggregate arrays
+
+Added whole-object `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` support
+for direct fixed 2D `struct` and `union` arrays. The change is limited to the
+existing bounded-memory pointer path and its non-evaluating validators; it
+does not enable general `&object` expressions or aggregate row-pointer
+parameters/returns. Added a registered native C11 fixture plus focused valid
+and invalid regressions for structs, unions, bounds, overlap, constness, and
+non-evaluation. The focused suite, native oracle, full Cargo suite, strict
+Clippy, formatting, and both Docker checks pass. See
+`references/cust-bounded-memory-two-dimensional-aggregate-object-bytes.md`.
+
 ### Completed (2026-12-25) — Chained element designators in direct 2D aggregate arrays
 
 Added `[row][column] = { ... }` for direct fixed 2D `struct`/`union` arrays,

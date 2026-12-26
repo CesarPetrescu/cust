@@ -2,6 +2,18 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-26 — Whole-object bounded memory for direct 2D aggregate arrays completed
+
+Direct fixed 2D `struct` and `union` array objects now support whole-object
+byte operations through the five existing bounded memory intrinsics. Runtime
+and non-evaluating paths reuse whole-struct layout and pointer ownership
+checks; bounds, overlap, const destinations, const fields, and expired owners
+remain protected. A registered C11 fixture and focused regressions cover
+struct/union objects, return identity, and `sizeof` non-evaluation. The focused
+suite, native oracle, full Cargo suite, strict Clippy, formatting, and both
+Docker checks pass. General `&object` expressions and aggregate row-pointer
+parameters/returns remain explicit exclusions.
+
 ## 2026-12-25 — Chained element designators in direct 2D aggregate arrays completed
 
 Direct fixed 2D `struct`/`union` arrays now accept `[row][column]` element

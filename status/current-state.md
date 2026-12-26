@@ -2,7 +2,19 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-25
+Last updated: 2026-12-26
+
+## 2026-12-26 — Whole-object bounded memory for direct 2D aggregate arrays
+
+Enabled `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` to operate on
+direct fixed 2D `struct` and `union` array objects through their whole-object
+addresses. The implementation reuses the existing first-element pointer and
+whole-struct byte layout, preserving bounds, overlap, const, const-field, and
+lifetime checks. Non-evaluating `sizeof` calls use the same supported shape.
+Added a registered native C11 fixture and focused valid/invalid regressions.
+The focused suite, native oracle, `cargo test`, strict Clippy, formatting, and
+both Docker checks pass. General `&object` pointer expressions and aggregate
+row-pointer parameters or returns remain outside this slice.
 
 ## 2026-12-25 — Chained element designators in direct 2D aggregate arrays
 

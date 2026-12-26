@@ -4,6 +4,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for whole-object bounded memory on
+  direct 2D aggregate arrays. The final diff was reviewed directly because
+  independent delegation tooling was unavailable; focused RED/GREEN tests,
+  native oracle execution, and the complete host/Docker gate pass. Aggregate
+  row-pointer parameters/returns are a separate unfinished semantic slice, not
+  a blocker for this bounded-memory change.
+
 - No Cust implementation blocker remains for chained element designators in
   direct 2D aggregate arrays. The final diff was reviewed directly because
   independent delegation tooling was unavailable; focused RED/GREEN tests,

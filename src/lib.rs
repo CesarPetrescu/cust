@@ -28553,6 +28553,21 @@ impl Interpreter {
     }
 
     fn eval_memory_object_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
+        if let Expr::AddressOf(name) = expr
+            && matches!(
+                self.find_variable(name),
+                Some(Value::StructArray {
+                    dimensions: Some(_),
+                    ..
+                })
+            )
+        {
+            return self.find_struct_array_2d_element_pointer(
+                name,
+                &Expr::Number(0),
+                &Expr::Number(0),
+            );
+        }
         let pointer = self.eval_pointer(expr)?;
         if let Expr::Var(name) = expr
             && matches!(
@@ -42863,6 +42878,16 @@ impl Interpreter {
         argument: usize,
         expr: &Expr,
     ) -> CustResult<()> {
+        if let Expr::AddressOf(object_name) = expr
+            && let Some(Value::StructArray {
+                type_name,
+                dimensions: Some(_),
+                ..
+            }) = self.find_variable(object_name)
+        {
+            self.validate_whole_struct_memory_layout(name, argument, type_name)?;
+            return Ok(());
+        }
         let current_pointer = self.non_evaluating_current_pointer_value(expr);
         if let Some(pointer) = &current_pointer
             && let Some(storage) = self.memory_explicit_row_pointer_storage(expr, pointer)?
@@ -43927,7 +43952,24 @@ impl Interpreter {
                 }
                 continue;
             }
-            let actual_type = self.validated_generic_selection_type(argument)?;
+            let actual_type =
+                if matches!(name, "memcpy" | "memmove" | "memset" | "memcmp" | "memchr")
+                    && matches!(expected_type, ParamType::Void)
+                    && matches!(argument, Expr::AddressOf(object_name) if matches!(
+                        self.find_variable(object_name),
+                        Some(Value::StructArray {
+                            dimensions: Some(_),
+                            ..
+                        })
+                    ))
+                {
+                    DeclType::Pointer {
+                        pointee: PointeeType::Void,
+                        points_to_const: self.pointer_expr_points_to_const(argument),
+                    }
+                } else {
+                    self.validated_generic_selection_type(argument)?
+                };
             self.validate_function_argument_decl_type(
                 *expected_kind,
                 expected_type,

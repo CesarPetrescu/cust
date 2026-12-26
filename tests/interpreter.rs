@@ -27625,6 +27625,73 @@ fn bounded_memory_intrinsics_support_whole_struct_object_bytes() {
 }
 
 #[test]
+fn bounded_memory_intrinsics_support_whole_two_dimensional_aggregate_objects() {
+    let program = include_str!(
+        "fixtures/compat/valid/bounded_memory_whole_two_dimensional_aggregate_objects.c"
+    );
+
+    assert_eq!(interpret(program).unwrap(), 0);
+}
+
+#[test]
+fn whole_two_dimensional_aggregate_object_bytes_preserve_safety_boundaries() {
+    let cases = [
+        (
+            r#"
+                void *memset(void *, int, unsigned long int);
+                struct Pair { int x; int y; };
+                int main(void) {
+                    struct Pair value[2][2] = {{{1}}};
+                    memset(&value, 0, sizeof(value) + 1);
+                    return 0;
+                }
+            "#,
+            "destination argument 1 to function 'memset' requires 65 bytes, but only 64 bytes are available",
+        ),
+        (
+            r#"
+                void *memset(void *, int, unsigned long int);
+                struct Pair { int x; int y; };
+                int main(void) {
+                    const struct Pair value[2][2] = {{{1}}};
+                    memset(&value, 0, sizeof(value));
+                    return 0;
+                }
+            "#,
+            "cannot discard const qualifier from pointer target",
+        ),
+        (
+            r#"
+                void *memcpy(void *, const void *, unsigned long int);
+                struct Pair { int x; int y; };
+                int main(void) {
+                    struct Pair value[2][2] = {{{1}}};
+                    memcpy(&value, &value, sizeof(value));
+                    return 0;
+                }
+            "#,
+            "overlapping source and destination ranges passed to function 'memcpy'",
+        ),
+        (
+            r#"
+                void *memset(void *, int, unsigned long int);
+                struct Pair { int x; const int y; };
+                int main(void) {
+                    struct Pair value[2][2] = {{{1, 2}}};
+                    memset(&value, 0, sizeof(value));
+                    return 0;
+                }
+            "#,
+            "cannot assign to const struct field 'y'",
+        ),
+    ];
+
+    for (program, expected) in cases {
+        assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
 fn whole_struct_object_bytes_support_double_fields() {
     let program = r#"
         void *memcpy(void *, const void *, unsigned long int);

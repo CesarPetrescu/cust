@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-26 — Whole-object bounded memory for direct 2D aggregate arrays
+
+- Reused `PointerValue::StructElement` for a whole direct 2D aggregate object
+  only inside `eval_memory_object_pointer`; ordinary `&object` expressions stay
+  unsupported. The existing whole-struct layout validation supplies bounds,
+  const-field, and unsupported-storage diagnostics rather than introducing a
+  new byte representation.
+- Added matching non-evaluating memory validation and contextual `void *`
+  argument typing for `memcpy`, `memmove`, `memset`, `memcmp`, and `memchr`, so
+  `sizeof` calls neither execute nor fall through to `_Generic` inference.
+- Native C11 `cc -std=c11 -Wall -Wextra -Werror` is the external oracle. The
+  registered fixture covers struct/union objects and all five intrinsics;
+  focused negative tests cover bounds, overlap, const roots, and const fields.
+  See `references/cust-bounded-memory-two-dimensional-aggregate-object-bytes.md`.
+
 ## 2026-12-25 — Chained 2D aggregate element designators
 
 - A chained `[row][column]` designator selects one flattened aggregate element;
