@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-26 — Direct 2D aggregate row decay
+
+- Selected rows use a dedicated `PointerValue::StructArray2DRowElement` carrying
+  the flattened element index plus `row_start`/`row_end`; ordinary struct-element
+  pointers and row pointers compare and subtract by the same flattened identity.
+- Row bounds are checked before pointer arithmetic, dereference, scalar field
+  addresses, and embedded-array field decay. One-past formation is allowed, but
+  one-past field access is rejected through a shared guard.
+- Const and owner lifetime reuse the existing direct aggregate-array metadata;
+  no host addresses or native ABI layout assumptions are introduced.
+- Native oracle: `cc -std=c11 -Wall -Wextra -Werror` compiles the registered
+  fixture and returns `18`, matching Cust. The focused suite has 16 passing
+  regressions; formatting, strict Clippy, full Cargo tests, and both Docker
+  checks pass.
+
 ## 2026-12-26 — Two-dimensional aggregate type queries
 
 - `sizeof`/`_Alignof` type names already had scalar `Array2D` metadata but the

@@ -4,6 +4,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for direct 2D aggregate row decay.
+  The preserved continuation tree was verified at the base SHA, the final diff
+  was reviewed directly because independent delegation tooling was unavailable,
+  and focused RED/GREEN tests, native oracle checks, and the complete host/Docker
+  gate pass. One-past field-address and nested-field boundary regressions are
+  included; aggregate row-pointer returns remain a separate semantic slice.
+
 - No Cust implementation blocker remains for two-dimensional aggregate type
   queries. The final diff was reviewed directly because independent delegation
   tooling was unavailable; focused RED/GREEN tests and the native oracle pass.

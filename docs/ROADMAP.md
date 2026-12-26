@@ -8,6 +8,19 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: direct 2D aggregate row decay
+
+Direct fixed `struct`/`union` `[rows][columns]` objects now decay a selected row
+such as `values[row]` to a bounded pointer to the aggregate element type. The
+slice covers initialization and forwarding to `struct T *` parameters, scalar
+and embedded-array field access, bounded memory intrinsics, const/lifetime
+checks, flattened pointer identity, pointer arithmetic/subtraction, and valid
+one-past-row formation without dereference. Row boundaries remain enforced for
+field addresses and nested field decay; general row-pointer arrays, deeper
+pointer derivatives, and unrelated aggregate row-pointer returns remain separate
+boundaries. Added focused valid/invalid regressions and a warning-free native
+C11 fixture; the complete host and Docker gate passes.
+
 ## Completed semantic slice: two-dimensional aggregate type queries
 
 Direct named and anonymous `struct`/`union` fixed `[rows][columns]` type names

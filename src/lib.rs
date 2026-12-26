@@ -25281,6 +25281,13 @@ enum PointerValue {
         name: String,
         index: usize,
     },
+    StructArray2DRowElement {
+        scope_id: usize,
+        name: String,
+        index: usize,
+        row_start: usize,
+        row_end: usize,
+    },
     StructFieldElement {
         scope_id: usize,
         name: String,
@@ -26985,6 +26992,7 @@ impl Interpreter {
             PointerValue::Null
             | PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. }
             | PointerValue::Array2DRow { .. }
@@ -27408,6 +27416,7 @@ impl Interpreter {
             PointerValue::Null
             | PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. }
             | PointerValue::Array2DRow { .. }
@@ -27737,6 +27746,7 @@ impl Interpreter {
             PointerValue::Null
             | PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. }
             | PointerValue::Array2DRow { .. }
@@ -28342,6 +28352,7 @@ impl Interpreter {
     fn memory_pointer_has_struct_array_owner(pointer: &PointerValue) -> bool {
         match pointer {
             PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. } => true,
             PointerValue::StructField {
@@ -29161,6 +29172,7 @@ impl Interpreter {
             PointerValue::Null
             | PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. }
             | PointerValue::Array2DRow { .. }
@@ -29495,6 +29507,33 @@ impl Interpreter {
                 match value {
                     Some(Value::StructArray { elements, .. }) => {
                         Ok(elements.len().saturating_sub(*index))
+                    }
+                    _ => Err(CustError::new(format!(
+                        "pointer to out-of-scope variable '{name}'"
+                    ))),
+                }
+            }
+            PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                row_end,
+                ..
+            } => {
+                if !self.live_scope_ids.contains(scope_id) {
+                    return Err(CustError::new(format!(
+                        "pointer to out-of-scope variable '{name}'"
+                    )));
+                }
+                let value = self
+                    .scopes
+                    .iter()
+                    .find(|scope| scope.id == *scope_id)
+                    .and_then(|scope| scope.values.get(name))
+                    .or_else(|| self.static_value_by_scope(*scope_id, name));
+                match value {
+                    Some(Value::StructArray { elements, .. }) => {
+                        Ok(elements.len().min(*row_end).saturating_sub(*index))
                     }
                     _ => Err(CustError::new(format!(
                         "pointer to out-of-scope variable '{name}'"
@@ -30131,6 +30170,12 @@ impl Interpreter {
                 scope_id,
                 name,
                 index,
+            }
+            | PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                ..
             } => {
                 let (identity, _, root_offset) =
                     self.whole_struct_root_identity(*scope_id, name, Some(*index))?;
@@ -43155,6 +43200,7 @@ impl Interpreter {
                 PointerValue::Null
                 | PointerValue::Struct { .. }
                 | PointerValue::StructElement { .. }
+                | PointerValue::StructArray2DRowElement { .. }
                 | PointerValue::StructFieldElement { .. }
                 | PointerValue::NestedStructArrayElement { .. }
                 | PointerValue::Array2DRow { .. }
@@ -43197,6 +43243,7 @@ impl Interpreter {
             PointerValue::Null
             | PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. }
             | PointerValue::Array2DRow { .. }
@@ -46966,6 +47013,7 @@ impl Interpreter {
             PointerValue::Scalar { scope_id, .. }
             | PointerValue::Struct { scope_id, .. }
             | PointerValue::StructElement { scope_id, .. }
+            | PointerValue::StructArray2DRowElement { scope_id, .. }
             | PointerValue::StructFieldElement { scope_id, .. }
             | PointerValue::StructField { scope_id, .. } => {
                 self.scope_has_static_storage(*scope_id)
@@ -47442,6 +47490,27 @@ impl Interpreter {
         }
     }
 
+    fn direct_struct_array_2d_row<'a>(&self, expr: &'a Expr) -> Option<(&'a str, &'a Expr)> {
+        let Expr::StructArrayGet {
+            name,
+            fields,
+            index,
+        } = expr
+        else {
+            return None;
+        };
+        if !fields.is_empty() {
+            return None;
+        }
+        match self.find_variable(name) {
+            Some(Value::StructArray {
+                dimensions: Some(_),
+                ..
+            }) => Some((name, index)),
+            _ => None,
+        }
+    }
+
     fn pointer_expr_pointee_type(&self, expr: &Expr) -> CustResult<Option<PointeeType>> {
         if let Expr::StructArrayGet {
             name,
@@ -47455,6 +47524,11 @@ impl Interpreter {
             };
             if let Some((elem_type, _, _)) = self.named_scalar_reverse_row_target(&target, index)? {
                 return Ok(Some(PointeeType::Scalar(elem_type)));
+            }
+            if let Some((name, _)) = self.direct_struct_array_2d_row(expr)
+                && let Some(Value::StructArray { type_name, .. }) = self.find_variable(name)
+            {
+                return Ok(Some(PointeeType::Struct(type_name.clone())));
             }
         }
         match expr {
@@ -48751,6 +48825,12 @@ impl Interpreter {
                 scope_id,
                 name,
                 index,
+            }
+            | PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                ..
             } => (
                 UnionPointerAggregateRoot::Runtime {
                     scope_id: *scope_id,
@@ -51368,6 +51448,12 @@ impl Interpreter {
             {
                 return self.pointer_expr_points_to_const(index);
             }
+            if let Some((name, _)) = self.direct_struct_array_2d_row(expr) {
+                return match self.find_variable(name) {
+                    Some(Value::StructArray { read_only, .. }) => *read_only,
+                    _ => false,
+                };
+            }
         }
         match expr {
             Expr::GenericSelection { .. } => self
@@ -52133,11 +52219,8 @@ impl Interpreter {
                     ))),
                 }
             }
-            PointerValue::StructElement {
-                scope_id,
-                name,
-                index: _,
-            } => {
+            PointerValue::StructElement { scope_id, name, .. }
+            | PointerValue::StructArray2DRowElement { scope_id, name, .. } => {
                 let value = self
                     .scopes
                     .iter()
@@ -53238,7 +53321,8 @@ impl Interpreter {
                 || self.static_locals.values().any(|storage| {
                     storage.scope_id == *scope_id && storage.name == *name && storage.is_const
                 })),
-            PointerValue::StructElement { scope_id, name, .. } => {
+            PointerValue::StructElement { scope_id, name, .. }
+            | PointerValue::StructArray2DRowElement { scope_id, name, .. } => {
                 let value = self
                     .scopes
                     .iter()
@@ -55885,15 +55969,38 @@ impl Interpreter {
         }
     }
 
+    fn ensure_struct_array_2d_row_pointer_in_bounds(pointer: &PointerValue) -> CustResult<()> {
+        if let PointerValue::StructArray2DRowElement {
+            index,
+            row_start,
+            row_end,
+            ..
+        } = pointer
+            && index >= row_end
+        {
+            return Err(CustError::new(format!(
+                "two-dimensional aggregate row pointer index {index} out of bounds for row {row_start}..{row_end}"
+            )));
+        }
+        Ok(())
+    }
+
     fn struct_pointer_source(
         pointer: &PointerValue,
     ) -> CustResult<Option<(usize, String, Option<usize>)>> {
+        Self::ensure_struct_array_2d_row_pointer_in_bounds(pointer)?;
         match pointer {
             PointerValue::Struct { scope_id, name } => Ok(Some((*scope_id, name.clone(), None))),
             PointerValue::StructElement {
                 scope_id,
                 name,
                 index,
+            }
+            | PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                ..
             } => Ok(Some((*scope_id, name.clone(), Some(*index)))),
             PointerValue::StructField { .. }
             | PointerValue::StructFieldElement { .. }
@@ -56154,6 +56261,39 @@ impl Interpreter {
         })
     }
 
+    fn find_struct_array_2d_row_element_pointer(
+        &mut self,
+        name: &str,
+        row: &Expr,
+    ) -> CustResult<PointerValue> {
+        let row_start = self.checked_struct_array_2d_index(name, row, &Expr::Number(0))?;
+        let scope_id = self
+            .find_variable_scope_id(name)
+            .ok_or_else(|| CustError::new(format!("undefined variable '{name}'")))?;
+        let columns = match self.find_variable(name) {
+            Some(Value::StructArray {
+                dimensions: Some(dimensions),
+                ..
+            }) => dimensions.1,
+            _ => {
+                return Err(CustError::new(format!(
+                    "array '{name}' is not two-dimensional"
+                )));
+            }
+        };
+        let row_end = row_start
+            .checked_add(columns)
+            .ok_or_else(|| CustError::new("struct array row bound overflow"))?;
+        self.struct_array_pointer_at(scope_id, name, row_start as i64)?;
+        Ok(PointerValue::StructArray2DRowElement {
+            scope_id,
+            name: name.to_string(),
+            index: row_start,
+            row_start,
+            row_end,
+        })
+    }
+
     fn indexed_struct_pointer(
         &mut self,
         name: &str,
@@ -56165,6 +56305,7 @@ impl Interpreter {
                 | PointerValue::StructField { .. }
                 | PointerValue::StructFieldElementField { .. }
                 | PointerValue::StructElement { .. }
+                | PointerValue::StructArray2DRowElement { .. }
                 | PointerValue::StructFieldElement { .. }
                 | PointerValue::NestedStructArrayElement { .. } => Ok(Some(pointer)),
                 _ => Err(CustError::new(
@@ -56193,6 +56334,7 @@ impl Interpreter {
         let pointer = self.offset_array_pointer(&pointer, index_value)?;
         match pointer {
             PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. } => Ok(Some(pointer)),
             _ => Err(CustError::new("struct pointer is not indexable")),
@@ -56403,6 +56545,7 @@ impl Interpreter {
         pointer: &PointerValue,
         fields: &[String],
     ) -> CustResult<PointerValue> {
+        Self::ensure_struct_array_2d_row_pointer_in_bounds(pointer)?;
         let (scope_id, name, element_index, field_path) = match pointer {
             PointerValue::Struct { scope_id, name } => {
                 (*scope_id, name.clone(), None, fields.to_vec())
@@ -56411,6 +56554,12 @@ impl Interpreter {
                 scope_id,
                 name,
                 index,
+            }
+            | PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                ..
             } => (*scope_id, name.clone(), Some(*index), fields.to_vec()),
             PointerValue::StructField {
                 scope_id,
@@ -57022,6 +57171,18 @@ impl Interpreter {
         &self,
         pointer: &PointerValue,
     ) -> CustResult<(String, &HashMap<String, StructFieldValue>)> {
+        if let PointerValue::StructArray2DRowElement {
+            index,
+            row_start,
+            row_end,
+            ..
+        } = pointer
+            && index >= row_end
+        {
+            return Err(CustError::new(format!(
+                "two-dimensional aggregate row pointer index {index} out of bounds for row {row_start}..{row_end}"
+            )));
+        }
         match pointer {
             PointerValue::Null => Err(CustError::new("null pointer dereference")),
             PointerValue::Struct { scope_id, name } => {
@@ -57047,6 +57208,12 @@ impl Interpreter {
                 scope_id,
                 name,
                 index,
+            }
+            | PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                ..
             } => {
                 if !self.live_scope_ids.contains(scope_id) {
                     return Err(CustError::new(format!(
@@ -57121,6 +57288,18 @@ impl Interpreter {
         &mut self,
         pointer: &PointerValue,
     ) -> CustResult<(String, &mut HashMap<String, StructFieldValue>)> {
+        if let PointerValue::StructArray2DRowElement {
+            index,
+            row_start,
+            row_end,
+            ..
+        } = pointer
+            && index >= row_end
+        {
+            return Err(CustError::new(format!(
+                "two-dimensional aggregate row pointer index {index} out of bounds for row {row_start}..{row_end}"
+            )));
+        }
         match pointer {
             PointerValue::Null => Err(CustError::new("null pointer dereference")),
             PointerValue::Struct { scope_id, name } => {
@@ -57150,6 +57329,12 @@ impl Interpreter {
                 scope_id,
                 name,
                 index,
+            }
+            | PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                ..
             } => {
                 if !self.live_scope_ids.contains(scope_id) {
                     return Err(CustError::new(format!(
@@ -58015,6 +58200,13 @@ impl Interpreter {
                 .eval_selected_generic(expr, |interpreter, selected| {
                     interpreter.eval_pointer(selected)
                 }),
+            Expr::StructArrayGet {
+                name,
+                fields,
+                index,
+            } if fields.is_empty() && self.direct_struct_array_2d_row(expr).is_some() => {
+                self.find_struct_array_2d_row_element_pointer(name, index)
+            }
             Expr::ArrayGet { .. }
             | Expr::StructArrayGet { .. }
             | Expr::StructElementArrayGet { .. }
@@ -59888,6 +60080,28 @@ impl Interpreter {
                 })?;
                 self.struct_array_pointer_at(*scope_id, name, index)
             }
+            PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                row_start,
+                row_end,
+            } => {
+                let candidate = (*index as i64).checked_add(offset).ok_or_else(|| {
+                    CustError::new("array pointer index overflow during pointer arithmetic")
+                })?;
+                if candidate < *row_start as i64 || candidate > *row_end as i64 {
+                    return Err(CustError::new(format!(
+                        "two-dimensional aggregate row pointer index {candidate} out of bounds for row {row_start}..{row_end}"
+                    )));
+                }
+                let index = usize::try_from(candidate).map_err(|_| {
+                    CustError::new("array pointer index overflow during pointer arithmetic")
+                })?;
+                self.struct_array_2d_row_element_pointer_at(
+                    *scope_id, name, index, *row_start, *row_end,
+                )
+            }
             PointerValue::StructFieldElement {
                 scope_id,
                 name,
@@ -60172,6 +60386,50 @@ impl Interpreter {
         })
     }
 
+    fn struct_array_2d_row_element_pointer_at(
+        &self,
+        scope_id: usize,
+        name: &str,
+        index: usize,
+        row_start: usize,
+        row_end: usize,
+    ) -> CustResult<PointerValue> {
+        if !self.live_scope_ids.contains(&scope_id) {
+            return Err(CustError::new(format!(
+                "pointer to out-of-scope variable '{name}'"
+            )));
+        }
+        let value = self
+            .scopes
+            .iter()
+            .find(|scope| scope.id == scope_id)
+            .and_then(|scope| scope.values.get(name))
+            .or_else(|| self.static_value_by_scope(scope_id, name));
+        let len = match value {
+            Some(Value::StructArray { elements, .. }) => elements.len(),
+            _ => {
+                return Err(CustError::new(format!(
+                    "pointer to out-of-scope variable '{name}'"
+                )));
+            }
+        };
+        if row_start >= row_end || row_end > len || index > row_end {
+            return Err(CustError::new(format!(
+                "two-dimensional aggregate row pointer index {index} out of bounds for row {row_start}..{row_end}"
+            )));
+        }
+        if index < row_end {
+            self.struct_array_pointer_at(scope_id, name, index as i64)?;
+        }
+        Ok(PointerValue::StructArray2DRowElement {
+            scope_id,
+            name: name.to_string(),
+            index,
+            row_start,
+            row_end,
+        })
+    }
+
     fn struct_array_pointer_at(
         &self,
         scope_id: usize,
@@ -60266,6 +60524,7 @@ impl Interpreter {
             }
             PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. } => {
                 Err(CustError::new("struct pointer used as scalar"))
@@ -60360,6 +60619,7 @@ impl Interpreter {
             )),
             PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. } => {
                 Err(CustError::new("struct pointer used as scalar"))
@@ -60544,6 +60804,7 @@ impl Interpreter {
             }
             PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. } => {
                 Err(CustError::new("struct pointer is not indexable"))
@@ -61156,7 +61417,8 @@ impl Interpreter {
             | Expr::StructArrayGet { .. }
             | Expr::StructElementArrayGet { .. }
             | Expr::StructPtrArrayGet { .. }
-                if self.array2d_indexed_row_pointer_required(expr) =>
+                if self.array2d_indexed_row_pointer_required(expr)
+                    || self.direct_struct_array_2d_row(expr).is_some() =>
             {
                 true
             }
@@ -61363,6 +61625,46 @@ impl Interpreter {
                     scope_id: right_scope,
                     name: right_name,
                     index: right_index,
+                },
+            ) => left_scope == right_scope && left_name == right_name && left_index == right_index,
+            (
+                PointerValue::StructArray2DRowElement {
+                    scope_id: left_scope,
+                    name: left_name,
+                    index: left_index,
+                    ..
+                },
+                PointerValue::StructArray2DRowElement {
+                    scope_id: right_scope,
+                    name: right_name,
+                    index: right_index,
+                    ..
+                },
+            ) => left_scope == right_scope && left_name == right_name && left_index == right_index,
+            (
+                PointerValue::StructArray2DRowElement {
+                    scope_id: left_scope,
+                    name: left_name,
+                    index: left_index,
+                    ..
+                },
+                PointerValue::StructElement {
+                    scope_id: right_scope,
+                    name: right_name,
+                    index: right_index,
+                },
+            )
+            | (
+                PointerValue::StructElement {
+                    scope_id: left_scope,
+                    name: left_name,
+                    index: left_index,
+                },
+                PointerValue::StructArray2DRowElement {
+                    scope_id: right_scope,
+                    name: right_name,
+                    index: right_index,
+                    ..
                 },
             ) => left_scope == right_scope && left_name == right_name && left_index == right_index,
             (
@@ -61578,6 +61880,7 @@ impl Interpreter {
             PointerValue::Scalar { .. }
             | PointerValue::Struct { .. }
             | PointerValue::StructElement { .. }
+            | PointerValue::StructArray2DRowElement { .. }
             | PointerValue::StructFieldElement { .. }
             | PointerValue::NestedStructArrayElement { .. }
             | PointerValue::StructField { .. }
@@ -61617,9 +61920,57 @@ impl Interpreter {
         Ok(result as i64)
     }
 
+    fn flattened_struct_array_pointer_position(
+        &self,
+        pointer: &PointerValue,
+    ) -> CustResult<Option<(usize, String, usize)>> {
+        match pointer {
+            PointerValue::StructElement {
+                scope_id,
+                name,
+                index,
+            } => {
+                self.struct_array_pointer_at(*scope_id, name, *index as i64)?;
+                Ok(Some((*scope_id, name.clone(), *index)))
+            }
+            PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                row_start,
+                row_end,
+            } => {
+                self.struct_array_2d_row_element_pointer_at(
+                    *scope_id, name, *index, *row_start, *row_end,
+                )?;
+                Ok(Some((*scope_id, name.clone(), *index)))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn pointer_difference(&self, left: &PointerValue, right: &PointerValue) -> CustResult<i64> {
         self.ensure_pointer_value_live(left)?;
         self.ensure_pointer_value_live(right)?;
+        let left_struct_position = self.flattened_struct_array_pointer_position(left)?;
+        let right_struct_position = self.flattened_struct_array_pointer_position(right)?;
+        if left_struct_position.is_some() || right_struct_position.is_some() {
+            let (
+                Some((left_scope, left_name, left_index)),
+                Some((right_scope, right_name, right_index)),
+            ) = (left_struct_position, right_struct_position)
+            else {
+                return Err(CustError::new(
+                    "cannot subtract pointers to different arrays",
+                ));
+            };
+            if left_scope != right_scope || left_name != right_name {
+                return Err(CustError::new(
+                    "cannot subtract pointers to different arrays",
+                ));
+            }
+            return Ok(left_index as i64 - right_index as i64);
+        }
         if matches!(left, PointerValue::ObjectByte { .. })
             || matches!(right, PointerValue::ObjectByte { .. })
         {
@@ -61737,32 +62088,6 @@ impl Interpreter {
             | (_, PointerValue::StructFieldElement { .. }) => Err(CustError::new(
                 "cannot subtract pointers to different arrays",
             )),
-            (
-                PointerValue::StructElement {
-                    scope_id: left_scope,
-                    name: left_name,
-                    index: left_index,
-                },
-                PointerValue::StructElement {
-                    scope_id: right_scope,
-                    name: right_name,
-                    index: right_index,
-                },
-            ) => {
-                if left_scope != right_scope || left_name != right_name {
-                    return Err(CustError::new(
-                        "cannot subtract pointers to different arrays",
-                    ));
-                }
-                self.struct_array_pointer_at(*left_scope, left_name, *left_index as i64)?;
-                self.struct_array_pointer_at(*right_scope, right_name, *right_index as i64)?;
-                Ok(*left_index as i64 - *right_index as i64)
-            }
-            (PointerValue::StructElement { .. }, _) | (_, PointerValue::StructElement { .. }) => {
-                Err(CustError::new(
-                    "cannot subtract pointers to different arrays",
-                ))
-            }
             _ => {
                 let (left_array, left_index) = Self::array_pointer_index(left)?;
                 let (right_array, right_index) = Self::array_pointer_index(right)?;

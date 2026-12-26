@@ -2,6 +2,18 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-26 — Direct 2D aggregate row decay completed
+
+Selected rows of direct fixed `struct`/`union` `[rows][columns]` arrays now
+decay to bounded aggregate-element pointers. The slice includes parameter
+forwarding, scalar and embedded-array field access, bounded memory intrinsics,
+const/lifetime handling, flattened identity, pointer arithmetic/subtraction,
+and checked one-past formation. One-past field access and cross-row access are
+rejected. General row-pointer arrays, deeper derivatives, and aggregate
+row-pointer returns remain separate work. Sixteen focused regressions and a
+registered warning-free native C11 fixture cover the slice; the complete
+host/Docker gate passes.
+
 ## 2026-12-26 — Two-dimensional aggregate type queries completed
 
 Direct named and anonymous `struct`/`union` fixed `[rows][columns]` type names

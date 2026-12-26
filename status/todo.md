@@ -50,13 +50,22 @@ shadowing, checked bounds, and non-evaluating `sizeof`. Added 11 focused
 regressions and a warning-free native C11 fixture. The focused suite, `c_compat`,
 and the complete host/Docker gate pass; Docker runtime output is `10`.
 
+### Completed (2026-12-26) — Direct two-dimensional aggregate row decay
+
+Added bounded row decay for direct fixed `struct`/`union` `[rows][columns]`
+arrays, including `struct T *` initialization and parameters, field access,
+bounded memory intrinsics, const/lifetime checks, flattened identity, pointer
+arithmetic/subtraction, and checked one-past formation. Added 16 focused
+regressions and a registered warning-free native C11 fixture. The complete
+host/Docker gate passes. General row-pointer arrays, deeper derivatives, and
+aggregate row-pointer returns remain outside this slice.
+
 ### Next recommended semantic slice
 
-Design aggregate row-pointer parameters and returns for direct fixed 2D
-`struct`/`union` arrays. First define an explicit aggregate-row identity that
-preserves element type, owner/path, bounds, constness, and lifetime through
-calls; then add valid/invalid focused tests and a warning-free native fixture.
-Chained `[row][column]` designators are now complete.
+Add direct aggregate row-pointer returns for fixed 2D `struct`/`union` arrays,
+such as `return values[row];`, with explicit owner/path, constness, lifetime,
+and bounds acceptance tests. Keep row-pointer arrays and deeper derivatives
+excluded until their own focused slices are defined.
 
 ### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters
 

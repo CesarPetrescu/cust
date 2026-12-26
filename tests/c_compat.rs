@@ -140,6 +140,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/aggregate_pointer_declaration_lists.c",
     "tests/fixtures/compat/valid/aggregate_array_element_assignment.c",
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_objects.c",
+    "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_row_decay.c",
     "tests/fixtures/compat/valid/two_dimensional_aggregate_type_queries.c",
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_designators.c",
     "tests/fixtures/compat/valid/aggregate_assignment_expressions.c",

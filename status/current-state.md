@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-26
 
+## 2026-12-26 — Direct 2D aggregate row decay
+
+Added bounded decay of selected rows from direct fixed `struct`/`union`
+`[rows][columns]` arrays to aggregate-element pointers. Supported rows can
+initialize or forward to `struct T *` parameters, access scalar and embedded
+array fields, use bounded memory intrinsics, and participate in flattened
+pointer identity and arithmetic. Const/lifetime checks, row-boundary rejection,
+one-past formation, and one-past dereference rejection are covered. Added 16
+focused regressions and a registered native C11 fixture. Formatting, strict
+Clippy, full Cargo tests, and both Docker checks pass.
+
 ## 2026-12-26 — Two-dimensional aggregate type queries
 
 Added `sizeof` and `_Alignof` support for direct named and anonymous `struct`/
