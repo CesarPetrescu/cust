@@ -4,6 +4,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for typedef-backed aggregate
+  row-pointer returns. The continuation tree was verified at the base SHA and
+  the final diff was reviewed directly because independent delegation tooling
+  was unavailable. The 256 KiB stack regression was fixed by extracting
+  non-evaluating call-type analysis into a non-inlined helper; focused tests,
+  `c_compat`, and the complete host/Docker gate pass.
+
 - No Cust implementation blocker remains for typedef-backed aggregate row
   pointers. The continuation tree was verified at the base SHA, the final diff
   was reviewed directly because independent delegation tooling was unavailable,

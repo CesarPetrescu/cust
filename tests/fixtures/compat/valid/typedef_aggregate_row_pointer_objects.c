@@ -3,13 +3,17 @@ typedef struct Pair Row[2];
 
 int read_row(Row *);
 
+Row *returned_row(Row *row) {
+    return row;
+}
+
 int read_row(Row *row) {
-    return row[0][1].y;
+    return returned_row(row)[0][1].y;
 }
 
 int write_row(Row *row) {
-    row[0][0].x = 9;
-    return row[0][0].x;
+    returned_row(row)[0][0].x = 9;
+    return returned_row(row)[0][0].x;
 }
 
 int main(void) {

@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-27 — Typedef-backed aggregate row-pointer returns
+
+- Return metadata is carried separately from the ordinary pointer return type so
+  `Row *get_row(void)` retains the aggregate type, row width, and pointee
+  constness through evaluation and forwarding. Runtime values reuse checked
+  `StructArray2DRowElement` metadata; no host addresses are created.
+- Non-evaluating call-type analysis was extracted into a `#[inline(never)]`
+  helper after the depth regression overflowed the 256 KiB host stack. This
+  keeps recursive generic-selection/aggregate-field analysis bounded without
+  changing `MAX_CALL_DEPTH`; the regression and all 38 focused tests pass.
+- The registered native C11 fixture and `c_compat` pass. Formatting, strict
+  Clippy, full Cargo tests, and both Docker checks also pass.
+
 ## 2026-12-26 — Typedef-backed aggregate row pointers
 
 - `typedef struct T Row[C]; Row *row;` uses flattened aggregate storage plus

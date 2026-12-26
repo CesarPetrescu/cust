@@ -2,14 +2,26 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-27 — Typedef-backed aggregate row-pointer returns completed
+
+`typedef struct T Row[C]; Row *get_row(void)` now supports direct fixed 2D
+aggregate returns, prototypes, forwarding, direct subscripting, selected-row
+decay, row arithmetic, dereference decay, and non-evaluating `sizeof`, while
+preserving row width, owner/path identity, const qualification, bounds, and
+lifetime checks. Direct pointer-to-array returns and deeper derivatives remain
+rejected. Focused return regressions and the registered native C11 fixture pass
+with the complete host/Docker gate. General row-pointer arrays and aggregate
+fields remain separate slices.
+
 ## 2026-12-26 — Typedef-backed aggregate row pointers completed
 
 `typedef struct T Row[C]; Row *row;` now supports direct fixed 2D aggregate
 objects and parameters with row arithmetic, field access/mutation, forwarding,
 const/lifetime enforcement, row-unit subtraction, and non-evaluating `sizeof`.
 Seventeen focused regressions and a registered native C11 fixture pass with the
-complete host/Docker gate. General row-pointer arrays, aggregate fields,
-deeper derivatives, and aggregate row-pointer returns remain separate slices.
+complete host/Docker gate. General row-pointer arrays and aggregate fields
+remain separate slices; aggregate row-pointer returns are completed in the
+2026-12-27 entry above.
 
 ## 2026-12-26 — Typedef-backed 2D aggregate objects completed
 

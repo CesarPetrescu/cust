@@ -96,13 +96,24 @@ regressions and a registered warning-free native C11 fixture. The complete
 host/Docker gate passes. General row-pointer arrays, deeper derivatives, and
 aggregate row-pointer returns remain outside this slice.
 
+### Completed (2026-12-27) — Typedef-backed aggregate row-pointer returns
+
+Enabled `typedef struct T Row[C]; Row *get_row(void)` for direct fixed 2D
+aggregate returns, including prototypes, forwarding, direct subscripting,
+selected-row decay, row arithmetic, dereference decay, and non-evaluating
+`sizeof`. Row width, owner/path identity, pointer-slot versus pointee
+constness, bounds, and caller lifetime are preserved; direct pointer-to-array
+returns and deeper derivatives remain rejected. Added focused valid/invalid
+regressions and expanded the registered native C11 fixture. The 256 KiB
+call-depth regression is preserved by a non-inlined non-evaluating call-type
+helper. Formatting, strict Clippy, full Cargo tests, `c_compat`, and both Docker
+checks pass.
+
 ### Next recommended semantic slice
 
-Add typedef-backed aggregate row-pointer returns for direct fixed 2D
-`struct`/`union` arrays. Preserve row width, owner/path identity, pointer-slot
-versus pointee constness, and caller lifetime through return and forwarding;
-add focused valid/invalid tests and an ABI-independent native fixture. Keep
-general row-pointer arrays, aggregate fields, and deeper derivatives excluded
+Evaluate bounded arrays of row-pointer fields, with per-element width, owner,
+const, bounds, lifetime, and non-evaluation acceptance tests. Keep general
+row-pointer arrays, aggregate-field returns, and deeper derivatives excluded
 until separate slices are defined.
 
 ### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters

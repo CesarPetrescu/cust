@@ -1145,6 +1145,7 @@ impl StructTypeDef {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Function {
     return_type: ReturnType,
+    aggregate_row_return: Option<Box<AggregateRowPointerReturn>>,
     params: Vec<Param>,
     body: Rc<Vec<Stmt>>,
 }
@@ -1152,6 +1153,7 @@ struct Function {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FunctionSignature {
     return_type: ReturnType,
+    aggregate_row_return: Option<Box<AggregateRowPointerReturn>>,
     params: Vec<ParamSignature>,
 }
 
@@ -1166,6 +1168,13 @@ struct ParamSignature {
 enum TopLevelFunction {
     Definition(Function),
     Prototype(FunctionSignature),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AggregateRowPointerReturn {
+    type_name: String,
+    columns: usize,
+    points_to_const: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1457,6 +1466,7 @@ impl FunctionSignature {
     fn new(return_type: ReturnType, params: &[Param]) -> Self {
         Self {
             return_type,
+            aggregate_row_return: None,
             params: params
                 .iter()
                 .map(|param| ParamSignature {
@@ -1468,8 +1478,19 @@ impl FunctionSignature {
         }
     }
 
+    fn with_aggregate_row_return(
+        mut self,
+        aggregate_row_return: Option<Box<AggregateRowPointerReturn>>,
+    ) -> Self {
+        self.aggregate_row_return = aggregate_row_return;
+        self
+    }
+
+    #[inline(never)]
     fn from_function(function: &Function) -> Self {
-        Self::new(function.return_type.clone(), &function.params)
+        let mut signature = Self::new(function.return_type.clone(), &function.params);
+        signature.aggregate_row_return = function.aggregate_row_return.clone();
+        signature
     }
 }
 
@@ -9610,7 +9631,8 @@ impl Parser {
         &mut self,
     ) -> CustResult<(String, TopLevelFunction, Option<Stmt>, bool)> {
         self.pending_inline_enum_constants = None;
-        let (mut return_type, leading_return_const) = self.parse_function_return_type()?;
+        let (mut return_type, leading_return_const, aggregate_row_return) =
+            self.parse_function_return_type()?;
         let inline_return_enum_decl = self.take_pending_inline_enum_decl();
         let mut function_name_token = self.peek_located().clone();
         let row_pointer_return = self.check(&Token::LParen)
@@ -9679,12 +9701,16 @@ impl Parser {
             }
             self.function_signature_scopes.last_mut().unwrap().insert(
                 name.clone(),
-                FunctionSignature::new(return_type.clone(), &params),
+                FunctionSignature::new(return_type.clone(), &params)
+                    .with_aggregate_row_return(aggregate_row_return.clone()),
             );
             if self.matches(&Token::Semi) {
                 return Ok((
                     name,
-                    TopLevelFunction::Prototype(FunctionSignature::new(return_type, &params)),
+                    TopLevelFunction::Prototype(
+                        FunctionSignature::new(return_type, &params)
+                            .with_aggregate_row_return(aggregate_row_return),
+                    ),
                     inline_return_enum_decl,
                     explicit_void_parameters,
                 ));
@@ -9773,6 +9799,7 @@ impl Parser {
                 name,
                 TopLevelFunction::Definition(Function {
                     return_type,
+                    aggregate_row_return,
                     params,
                     body: Rc::new(body),
                 }),
@@ -9856,7 +9883,9 @@ impl Parser {
         false
     }
 
-    fn parse_function_return_type(&mut self) -> CustResult<(ReturnType, bool)> {
+    fn parse_function_return_type(
+        &mut self,
+    ) -> CustResult<(ReturnType, bool, Option<Box<AggregateRowPointerReturn>>)> {
         if self.check(&Token::Void) {
             self.advance();
             self.reject_leading_restrict_qualifier()?;
@@ -9875,9 +9904,10 @@ impl Parser {
                         points_to_const,
                     },
                     false,
+                    None,
                 ));
             }
-            return Ok((ReturnType::Void, false));
+            return Ok((ReturnType::Void, false, None));
         }
         let return_type_start = self.pos;
         let return_type_token = self.peek_located().clone();
@@ -9921,6 +9951,27 @@ impl Parser {
                     _ => None,
                 });
         if self.matches(&Token::Star) {
+            if let DeclType::Array(PointeeType::Struct(type_name), columns) = &decl_type {
+                self.consume_type_qualifiers();
+                if self.check(&Token::Star) {
+                    return Err(Self::error_at(
+                        "pointer-to-pointer return types are not supported".to_string(),
+                        self.peek_located(),
+                    ));
+                }
+                return Ok((
+                    ReturnType::Pointer {
+                        ty: PointeeType::Struct(type_name.clone()),
+                        points_to_const: leading_const,
+                    },
+                    false,
+                    Some(Box::new(AggregateRowPointerReturn {
+                        type_name: type_name.clone(),
+                        columns: *columns,
+                        points_to_const: leading_const,
+                    })),
+                ));
+            }
             if matches!(
                 decl_type,
                 DeclType::Array(_, _) | DeclType::Array2D(_, _, _)
@@ -9977,7 +10028,7 @@ impl Parser {
                         self.peek_located(),
                     ));
                 }
-                return Ok((ReturnType::PointerOutput(pointee), false));
+                return Ok((ReturnType::PointerOutput(pointee), false, None));
             }
             if matches!(
                 decl_type,
@@ -9997,6 +10048,7 @@ impl Parser {
                     points_to_const: leading_const,
                 },
                 false,
+                None,
             ));
         }
         if let DeclType::Pointer {
@@ -10010,6 +10062,7 @@ impl Parser {
                     points_to_const,
                 },
                 false,
+                None,
             ));
         }
         if let DeclType::PointerOutput(pointee) = decl_type {
@@ -10028,7 +10081,7 @@ impl Parser {
                         .unwrap_or(&return_type_alias_token),
                 ));
             }
-            return Ok((ReturnType::PointerOutput(pointee), false));
+            return Ok((ReturnType::PointerOutput(pointee), false, None));
         }
         if matches!(
             decl_type,
@@ -10039,7 +10092,11 @@ impl Parser {
                 self.previous(),
             ));
         }
-        Ok((Self::decl_type_to_return_type(decl_type), leading_const))
+        Ok((
+            Self::decl_type_to_return_type(decl_type),
+            leading_const,
+            None,
+        ))
     }
 
     fn anonymous_aggregate_parameter_token(&self) -> Option<&LocatedToken> {
@@ -24965,7 +25022,7 @@ struct Interpreter {
     explicit_void_parameter_prototypes: HashSet<String>,
     struct_types: HashMap<String, StructTypeDef>,
     call_depth: usize,
-    return_type_stack: Vec<ReturnType>,
+    return_type_stack: Vec<(ReturnType, Option<Box<AggregateRowPointerReturn>>)>,
     max_loop_iterations: Option<usize>,
     loop_iterations: usize,
     next_compound_literal_id: usize,
@@ -26911,7 +26968,10 @@ impl Interpreter {
             })
             .collect::<Vec<_>>();
         self.call_depth += 1;
-        self.return_type_stack.push(function.return_type.clone());
+        self.return_type_stack.push((
+            function.return_type.clone(),
+            function.aggregate_row_return.clone(),
+        ));
         self.push_scope_with_values_and_consts(param_scope, const_params);
         self.scopes
             .last_mut()
@@ -26957,7 +27017,11 @@ impl Interpreter {
         *self.double_expression_type_cache.borrow_mut() = caller_double_expression_type_cache;
         let result = match execution {
             Ok(ExecFlow::Return(value)) => {
-                self.validate_return_value(name, &function.return_type, value)
+                if let Some(metadata) = function.aggregate_row_return.as_deref() {
+                    self.validate_aggregate_row_pointer_return(name, metadata, value)
+                } else {
+                    self.validate_return_value(name, &function.return_type, value)
+                }
             }
             Ok(ExecFlow::None) => match &function.return_type {
                 ReturnType::Scalar(_) => Err(CustError::new(format!(
@@ -27000,6 +27064,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![ParamSignature {
                 ty: ParamType::Scalar(CType::Int),
@@ -27015,6 +27080,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Void,
             params: vec![ParamSignature {
                 ty: ParamType::Scalar(CType::Int),
@@ -27075,6 +27141,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Void,
             params: Vec::new(),
         };
@@ -27107,10 +27174,12 @@ impl Interpreter {
     fn has_random_prototype(&self, name: &str) -> bool {
         let expected = match name {
             "rand" => FunctionSignature {
+                aggregate_row_return: None,
                 return_type: ReturnType::Scalar(CType::Int),
                 params: Vec::new(),
             },
             "srand" => FunctionSignature {
+                aggregate_row_return: None,
                 return_type: ReturnType::Void,
                 params: vec![ParamSignature {
                     ty: ParamType::Scalar(CType::Int),
@@ -27201,6 +27270,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![ParamSignature {
                 ty: ParamType::Scalar(CType::Int),
@@ -27300,6 +27370,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![ParamSignature {
                 ty: ParamType::Scalar(CType::Char),
@@ -27449,6 +27520,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![
                 ParamSignature {
@@ -27680,6 +27752,7 @@ impl Interpreter {
             points_to_const: true,
         };
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![character_pointer.clone(), character_pointer],
         };
@@ -27851,6 +27924,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![
                 ParamSignature {
@@ -28012,6 +28086,7 @@ impl Interpreter {
             points_to_const: true,
         };
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![
                 character_pointer.clone(),
@@ -28143,6 +28218,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![ParamSignature {
                 ty: ParamType::Scalar(CType::Char),
@@ -28182,6 +28258,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Pointer {
                 ty: PointeeType::Scalar(CType::Char),
                 points_to_const: false,
@@ -28330,6 +28407,7 @@ impl Interpreter {
             points_to_const: true,
         };
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Pointer {
                 ty: PointeeType::Scalar(CType::Char),
                 points_to_const: false,
@@ -28390,6 +28468,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Pointer {
                 ty: PointeeType::Scalar(CType::Char),
                 points_to_const: false,
@@ -28565,6 +28644,7 @@ impl Interpreter {
             });
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Pointer {
                 ty: PointeeType::Scalar(CType::Char),
                 points_to_const: false,
@@ -28579,6 +28659,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Pointer {
                 ty: PointeeType::Void,
                 points_to_const: false,
@@ -28609,6 +28690,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Pointer {
                 ty: PointeeType::Void,
                 points_to_const: false,
@@ -31222,6 +31304,7 @@ impl Interpreter {
             return false;
         }
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Pointer {
                 ty: PointeeType::Void,
                 points_to_const: false,
@@ -31334,6 +31417,7 @@ impl Interpreter {
             points_to_const: true,
         };
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![
                 input.clone(),
@@ -34915,136 +34999,7 @@ impl Interpreter {
                     .map(|(_, ty)| ty);
             }
             Expr::Call { name, args } => {
-                let signature = self
-                    .functions
-                    .get(name)
-                    .map(FunctionSignature::from_function)
-                    .or_else(|| self.prototypes.get(name).cloned())
-                    .ok_or_else(|| CustError::new(format!("undefined function '{name}'")))?;
-                if signature.params.len() != args.len() {
-                    return Err(CustError::new(format!(
-                        "function '{name}' expected {} arguments, got {}",
-                        signature.params.len(),
-                        args.len()
-                    )));
-                }
-                for (index, (param, argument)) in signature.params.iter().zip(args).enumerate() {
-                    if let Some(boundary_expr) = self
-                        .non_evaluating_pointer_output_array_boundary_expr(
-                            argument, aliases, None,
-                        )?
-                    {
-                        return Err(Self::pointer_output_array_boundary_error(boundary_expr));
-                    }
-                    if param.kind == ParamKind::CharacterPointerOutput {
-                        let ParamType::Scalar(pointee) = param.ty else {
-                            return Err(CustError::new(
-                                "internal pointer output parameter type mismatch",
-                            ));
-                        };
-                        let param_name = self
-                            .functions
-                            .get(name)
-                            .and_then(|function| function.params.get(index))
-                            .map(|param| param.name.as_str())
-                            .unwrap_or("argument");
-                        self.validate_non_evaluating_pointer_output_argument(
-                            name, param_name, pointee, argument, aliases,
-                        )?;
-                        continue;
-                    }
-                    if param.kind == ParamKind::Array2D {
-                        let ParamType::Array2D(expected_type, expected_columns) = &param.ty else {
-                            return Err(CustError::new(
-                                "internal two-dimensional array parameter type mismatch",
-                            ));
-                        };
-                        let actual_type =
-                            match self.non_evaluating_generic_selection_type(argument, aliases)? {
-                                DeclType::Array2D(elem_type, _, columns) => {
-                                    let scoped_object_constness = match argument {
-                                        Expr::Var(name) => aliases
-                                            .iter()
-                                            .rev()
-                                            .find_map(|scope| scope.get(name))
-                                            .map(|fact| fact.object_is_const),
-                                        _ => None,
-                                    };
-                                    DeclType::Array2DPointer {
-                                        elem_type,
-                                        columns,
-                                        points_to_const: scoped_object_constness.unwrap_or_else(
-                                            || self.pointer_expr_points_to_const(argument),
-                                        ),
-                                    }
-                                }
-                                actual_type => actual_type,
-                            };
-                        let param_name = self
-                            .functions
-                            .get(name)
-                            .and_then(|function| function.params.get(index))
-                            .map(|param| param.name.as_str())
-                            .unwrap_or("argument");
-                        self.validate_array2d_function_argument_decl_type(
-                            name,
-                            param_name,
-                            *expected_type,
-                            *expected_columns,
-                            param.points_to_const,
-                            aliases,
-                            actual_type,
-                            argument,
-                        )?;
-                        continue;
-                    }
-                    let actual_type =
-                        self.non_evaluating_generic_selection_type(argument, aliases)?;
-                    if let (
-                        ParamKind::Pointer,
-                        ParamType::Void,
-                        DeclType::Array2DPointer {
-                            points_to_const, ..
-                        },
-                    ) = (param.kind, &param.ty, &actual_type)
-                    {
-                        if *points_to_const && !param.points_to_const {
-                            return Err(CustError::new(
-                                "cannot discard const qualifier from pointer target",
-                            ));
-                        }
-                        continue;
-                    }
-                    self.validate_function_argument_decl_type(
-                        param.kind,
-                        &param.ty,
-                        param.points_to_const,
-                        actual_type,
-                        argument,
-                    )?;
-                }
-                return match signature.return_type {
-                    ReturnType::Void => Ok(DeclType::Void),
-                    ReturnType::Scalar(ty) => Ok(DeclType::Scalar(ty)),
-                    ReturnType::Pointer {
-                        ty,
-                        points_to_const,
-                    } => Ok(DeclType::Pointer {
-                        pointee: ty,
-                        points_to_const,
-                    }),
-                    ReturnType::PointerOutput(pointee) => Ok(DeclType::PointerOutput(pointee)),
-                    ReturnType::Struct(type_name) => Ok(DeclType::Struct(type_name)),
-                    ReturnType::Array2DPointer {
-                        elem_type,
-                        columns,
-                        points_to_const,
-                    } => Ok(DeclType::Array2DPointer {
-                        elem_type,
-                        columns,
-                        points_to_const,
-                    }),
-                };
+                return self.non_evaluating_call_type(name, args, aliases);
             }
             Expr::VoidCast(inner) => {
                 self.non_evaluating_generic_selection_type(inner, aliases)?;
@@ -35163,6 +35118,15 @@ impl Interpreter {
                 return Ok(target_type);
             }
             Expr::Deref(pointer) => {
+                if let Some((base, _, _)) = self.returned_aggregate_row_pointer_row_parts(pointer)
+                    && let Some((type_name, _, points_to_const)) =
+                        self.aggregate_row_pointer_return_type(base)
+                {
+                    return Ok(DeclType::Pointer {
+                        pointee: PointeeType::Struct(type_name),
+                        points_to_const,
+                    });
+                }
                 if let Expr::Var(name) = pointer.as_ref()
                     && let Some(type_name) = self.row_pointer_array_variable_type_name(name)
                     && let Some(slot) = row_pointer_array_type_parts(&self.struct_types, &type_name)
@@ -36090,6 +36054,143 @@ impl Interpreter {
             _ => {}
         }
         self.generic_selection_type(expr)
+    }
+
+    #[inline(never)]
+    fn non_evaluating_call_type(
+        &self,
+        name: &str,
+        args: &[Expr],
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<DeclType> {
+        let signature = Box::new(
+            self.functions
+                .get(name)
+                .map(FunctionSignature::from_function)
+                .or_else(|| self.prototypes.get(name).cloned())
+                .ok_or_else(|| CustError::new(format!("undefined function '{name}'")))?,
+        );
+        let return_type = signature.return_type.clone();
+        if signature.params.len() != args.len() {
+            return Err(CustError::new(format!(
+                "function '{name}' expected {} arguments, got {}",
+                signature.params.len(),
+                args.len()
+            )));
+        }
+        for (index, (param, argument)) in signature.params.iter().zip(args).enumerate() {
+            if let Some(boundary_expr) =
+                self.non_evaluating_pointer_output_array_boundary_expr(argument, aliases, None)?
+            {
+                return Err(Self::pointer_output_array_boundary_error(boundary_expr));
+            }
+            if param.kind == ParamKind::CharacterPointerOutput {
+                let ParamType::Scalar(pointee) = param.ty else {
+                    return Err(CustError::new(
+                        "internal pointer output parameter type mismatch",
+                    ));
+                };
+                let param_name = self
+                    .functions
+                    .get(name)
+                    .and_then(|function| function.params.get(index))
+                    .map(|param| param.name.as_str())
+                    .unwrap_or("argument");
+                self.validate_non_evaluating_pointer_output_argument(
+                    name, param_name, pointee, argument, aliases,
+                )?;
+                continue;
+            }
+            if param.kind == ParamKind::Array2D {
+                let ParamType::Array2D(expected_type, expected_columns) = &param.ty else {
+                    return Err(CustError::new(
+                        "internal two-dimensional array parameter type mismatch",
+                    ));
+                };
+                let actual_type =
+                    match self.non_evaluating_generic_selection_type(argument, aliases)? {
+                        DeclType::Array2D(elem_type, _, columns) => {
+                            let scoped_object_constness = match argument {
+                                Expr::Var(name) => aliases
+                                    .iter()
+                                    .rev()
+                                    .find_map(|scope| scope.get(name))
+                                    .map(|fact| fact.object_is_const),
+                                _ => None,
+                            };
+                            DeclType::Array2DPointer {
+                                elem_type,
+                                columns,
+                                points_to_const: scoped_object_constness
+                                    .unwrap_or_else(|| self.pointer_expr_points_to_const(argument)),
+                            }
+                        }
+                        actual_type => actual_type,
+                    };
+                let param_name = self
+                    .functions
+                    .get(name)
+                    .and_then(|function| function.params.get(index))
+                    .map(|param| param.name.as_str())
+                    .unwrap_or("argument");
+                self.validate_array2d_function_argument_decl_type(
+                    name,
+                    param_name,
+                    *expected_type,
+                    *expected_columns,
+                    param.points_to_const,
+                    aliases,
+                    actual_type,
+                    argument,
+                )?;
+                continue;
+            }
+            let actual_type = self.non_evaluating_generic_selection_type(argument, aliases)?;
+            if let (
+                ParamKind::Pointer,
+                ParamType::Void,
+                DeclType::Array2DPointer {
+                    points_to_const, ..
+                },
+            ) = (param.kind, &param.ty, &actual_type)
+            {
+                if *points_to_const && !param.points_to_const {
+                    return Err(CustError::new(
+                        "cannot discard const qualifier from pointer target",
+                    ));
+                }
+                continue;
+            }
+            self.validate_function_argument_decl_type(
+                param.kind,
+                &param.ty,
+                param.points_to_const,
+                actual_type,
+                argument,
+            )?;
+        }
+        match return_type {
+            ReturnType::Void => Ok(DeclType::Void),
+            ReturnType::Scalar(ty) => Ok(DeclType::Scalar(ty)),
+            ReturnType::Pointer {
+                ty,
+                points_to_const,
+            } => Ok(DeclType::Pointer {
+                pointee: ty,
+                points_to_const,
+            }),
+            ReturnType::PointerOutput(pointee) => Ok(DeclType::PointerOutput(pointee)),
+            ReturnType::Struct(type_name) => Ok(DeclType::Struct(type_name)),
+            ReturnType::Array2DPointer {
+                elem_type,
+                columns,
+                points_to_const,
+            } => Ok(DeclType::Array2DPointer {
+                elem_type,
+                columns,
+                points_to_const,
+            }),
+        }
     }
 
     fn non_evaluating_selected_generic_association<'a>(
@@ -43711,6 +43812,7 @@ impl Interpreter {
             points_to_const: true,
         };
         let expected = FunctionSignature {
+            aggregate_row_return: None,
             return_type: ReturnType::Scalar(CType::Int),
             params: vec![character_pointer.clone(), character_pointer],
         };
@@ -44798,6 +44900,40 @@ impl Interpreter {
             }
         }
         Ok(())
+    }
+
+    fn validate_aggregate_row_pointer_return(
+        &self,
+        function_name: &str,
+        metadata: &AggregateRowPointerReturn,
+        value: Option<ReturnValue>,
+    ) -> CustResult<Option<ReturnValue>> {
+        match value {
+            Some(ReturnValue::Pointer {
+                pointer,
+                ty,
+                points_to_const,
+            }) if matches!(&ty, PointeeType::Struct(type_name) if type_name == &metadata.type_name)
+                && (!points_to_const || metadata.points_to_const) =>
+            {
+                Ok(Some(ReturnValue::Pointer {
+                    pointer,
+                    ty,
+                    points_to_const,
+                }))
+            }
+            Some(ReturnValue::Pointer { .. }) => Err(CustError::new(
+                "cannot return an incompatible aggregate row pointer",
+            )),
+            Some(ReturnValue::Scalar(_))
+            | Some(ReturnValue::Struct { .. })
+            | Some(ReturnValue::PointerOutput(_)) => Err(CustError::new(format!(
+                "pointer function '{function_name}' requires a pointer return value"
+            ))),
+            None => Err(CustError::new(format!(
+                "pointer function '{function_name}' returned without a value"
+            ))),
+        }
     }
 
     fn validate_return_value(
@@ -53985,6 +54121,47 @@ impl Interpreter {
             .insert(key, (columns, String::new()));
     }
 
+    fn aggregate_row_pointer_return_type(&self, expr: &Expr) -> Option<(String, usize, bool)> {
+        if let Expr::Binary(left, BinaryOp::Add | BinaryOp::Sub, right) = expr {
+            return self
+                .aggregate_row_pointer_return_type(left)
+                .or_else(|| self.aggregate_row_pointer_return_type(right));
+        }
+        let Expr::Call { name, .. } = expr else {
+            return None;
+        };
+        let metadata = self
+            .functions
+            .get(name)
+            .and_then(|function| function.aggregate_row_return.as_deref())
+            .or_else(|| {
+                self.prototypes
+                    .get(name)
+                    .and_then(|signature| signature.aggregate_row_return.as_deref())
+            })?;
+        Some((
+            metadata.type_name.clone(),
+            metadata.columns,
+            metadata.points_to_const,
+        ))
+    }
+
+    fn returned_aggregate_row_pointer_row_parts<'a>(
+        &self,
+        expr: &'a Expr,
+    ) -> Option<(&'a Expr, &'a Expr, usize)> {
+        let (base, row) = match expr {
+            Expr::Binary(base, BinaryOp::Add | BinaryOp::Subscript, row) => (base, row),
+            Expr::Deref(inner) => match inner.as_ref() {
+                Expr::Binary(base, BinaryOp::Add | BinaryOp::Subscript, row) => (base, row),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let (_, columns, _) = self.aggregate_row_pointer_return_type(base)?;
+        Some((base, row, columns))
+    }
+
     fn aggregate_row_pointer_variable_columns(&self, name: &str) -> Option<usize> {
         let key = format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{name}");
         for scope in self.scopes.iter().rev() {
@@ -56965,6 +57142,71 @@ impl Interpreter {
             .ok_or_else(|| CustError::new("struct array index overflow"))
     }
 
+    fn aggregate_row_pointer_element_at(
+        &self,
+        pointer: PointerValue,
+        row_value: i64,
+        column_value: i64,
+        columns: usize,
+    ) -> CustResult<PointerValue> {
+        let PointerValue::StructArray2DRowElement {
+            scope_id,
+            name: storage_name,
+            index,
+            row_start,
+            row_end,
+            row_metadata: Some(metadata),
+            ..
+        } = pointer
+        else {
+            return Err(CustError::new(
+                "aggregate row pointer does not reference aggregate row storage",
+            ));
+        };
+        let actual_columns = metadata.columns.get();
+        let row_count = metadata.count.get();
+        let owner_len = row_count.saturating_mul(columns);
+        if actual_columns != columns
+            || row_start % columns != 0
+            || row_end.saturating_sub(row_start) != columns
+            || row_start > owner_len
+            || (row_start < owner_len && row_end > owner_len)
+        {
+            return Err(CustError::new("incompatible aggregate row pointer storage"));
+        }
+        let current_row = row_start / columns;
+        let remaining_rows = row_count.saturating_sub(current_row);
+        let row_index = usize::try_from(row_value).map_err(|_| {
+            CustError::new(format!(
+                "aggregate row pointer row index {row_value} out of bounds for length {remaining_rows}"
+            ))
+        })?;
+        if row_index >= remaining_rows {
+            return Err(CustError::new(format!(
+                "aggregate row pointer row index {row_value} out of bounds for length {remaining_rows}"
+            )));
+        }
+        let column_index = usize::try_from(column_value).map_err(|_| {
+            CustError::new(format!(
+                "aggregate row pointer column index {column_value} out of bounds for length {columns}"
+            ))
+        })?;
+        if column_index >= columns {
+            return Err(CustError::new(format!(
+                "aggregate row pointer column index {column_value} out of bounds for length {columns}"
+            )));
+        }
+        let element_index = index
+            .checked_add(
+                row_index
+                    .checked_mul(columns)
+                    .and_then(|offset| offset.checked_add(column_index))
+                    .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?,
+            )
+            .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+        self.struct_array_pointer_at(scope_id, &storage_name, element_index as i64)
+    }
+
     fn find_struct_array_2d_element_pointer(
         &mut self,
         name: &str,
@@ -56982,62 +57224,12 @@ impl Interpreter {
                     )));
                 }
             };
-            let PointerValue::StructArray2DRowElement {
-                scope_id,
-                name: storage_name,
-                index,
-                row_start,
-                row_end,
-                row_metadata: Some(metadata),
-                ..
-            } = pointer
-            else {
-                return Err(CustError::new(
-                    "aggregate row pointer does not reference aggregate row storage",
-                ));
-            };
-            let actual_columns = metadata.columns.get();
-            let row_count = metadata.count.get();
-            let owner_len = row_count.saturating_mul(columns);
-            if actual_columns != columns
-                || row_start % columns != 0
-                || row_end.saturating_sub(row_start) != columns
-                || row_start > owner_len
-                || (row_start < owner_len && row_end > owner_len)
-            {
-                return Err(CustError::new("incompatible aggregate row pointer storage"));
-            }
-            let current_row = row_start / columns;
-            let remaining_rows = row_count.saturating_sub(current_row);
-            let row_index = usize::try_from(row_value).map_err(|_| {
-                CustError::new(format!(
-                    "aggregate row pointer row index {row_value} out of bounds for length {remaining_rows}"
-                ))
-            })?;
-            if row_index >= remaining_rows {
-                return Err(CustError::new(format!(
-                    "aggregate row pointer row index {row_value} out of bounds for length {remaining_rows}"
-                )));
-            }
-            let column_index = usize::try_from(column_value).map_err(|_| {
-                CustError::new(format!(
-                    "aggregate row pointer column index {column_value} out of bounds for length {columns}"
-                ))
-            })?;
-            if column_index >= columns {
-                return Err(CustError::new(format!(
-                    "aggregate row pointer column index {column_value} out of bounds for length {columns}"
-                )));
-            }
-            let element_index = index
-                .checked_add(
-                    row_index
-                        .checked_mul(columns)
-                        .and_then(|offset| offset.checked_add(column_index))
-                        .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?,
-                )
-                .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
-            return self.struct_array_pointer_at(scope_id, &storage_name, element_index as i64);
+            return self.aggregate_row_pointer_element_at(
+                pointer,
+                row_value,
+                column_value,
+                columns,
+            );
         }
         let index = self.checked_struct_array_2d_index(name, row, column)?;
         let (scope_id, storage_name) = self
@@ -59061,6 +59253,25 @@ impl Interpreter {
             {
                 self.assign_character_pointer_output(pointer, value)
             }
+            Expr::Deref(pointer) if self.aggregate_row_pointer_return_type(pointer).is_some() => {
+                let (_, columns, _) = self
+                    .aggregate_row_pointer_return_type(pointer)
+                    .expect("guarded aggregate row return type");
+                let pointer = self.eval_pointer(pointer)?;
+                self.aggregate_row_pointer_element_at(pointer, 0, 0, columns)
+            }
+            Expr::Deref(pointer)
+                if self
+                    .returned_aggregate_row_pointer_row_parts(expr)
+                    .is_some() =>
+            {
+                let (base, row, columns) = self
+                    .returned_aggregate_row_pointer_row_parts(expr)
+                    .expect("guarded aggregate row return parts");
+                let pointer = self.eval_pointer(base)?;
+                let row_value = self.eval(row)?;
+                self.aggregate_row_pointer_element_at(pointer, row_value, 0, columns)
+            }
             Expr::Deref(pointer) if self.array2d_row_pointer_element_type(pointer).is_some() => {
                 let pointer = self.eval_pointer(pointer)?;
                 let PointerValue::Array2DRow {
@@ -60230,12 +60441,22 @@ impl Interpreter {
                 op @ (BinaryOp::Add | BinaryOp::Subscript | BinaryOp::Sub),
                 right,
             ) => {
-                let op = if *op == BinaryOp::Subscript {
-                    BinaryOp::Add
+                if *op == BinaryOp::Subscript
+                    && let Some((row_base, row, columns)) =
+                        self.returned_aggregate_row_pointer_row_parts(left)
+                {
+                    let pointer = self.eval_pointer(row_base)?;
+                    let row_value = self.eval(row)?;
+                    let column_value = self.eval(right)?;
+                    self.aggregate_row_pointer_element_at(pointer, row_value, column_value, columns)
                 } else {
-                    *op
-                };
-                self.eval_pointer_arithmetic(left, op, right)
+                    let op = if *op == BinaryOp::Subscript {
+                        BinaryOp::Add
+                    } else {
+                        *op
+                    };
+                    self.eval_pointer_arithmetic(left, op, right)
+                }
             }
             _ => Err(CustError::new("expected pointer expression")),
         }?;
@@ -62489,7 +62710,7 @@ impl Interpreter {
                                     .get(name)
                                     .map(|signature| &signature.return_type)
                             }),
-                        Some(ReturnType::Pointer { .. } | ReturnType::Array2DPointer { .. })
+                        Some(ReturnType::Pointer { .. } | ReturnType::Array2DPointer { .. },)
                     )
             }
             Expr::Conditional {
@@ -68902,6 +69123,52 @@ impl Interpreter {
         }
     }
 
+    fn sizeof_returned_aggregate_row(&self, pointer: &Expr) -> CustResult<Option<i64>> {
+        let returned_row = match pointer {
+            Expr::Call { .. } => self.aggregate_row_pointer_return_type(pointer),
+            Expr::Binary(base, BinaryOp::Add | BinaryOp::Subscript, _) => {
+                self.aggregate_row_pointer_return_type(base)
+            }
+            _ => None,
+        };
+        if let Some((type_name, columns, _)) = returned_row {
+            let element_size = self
+                .struct_types
+                .get(&type_name)
+                .map(|struct_type| struct_type.size(&self.struct_types))
+                .transpose()?
+                .ok_or_else(|| CustError::new(format!("undefined struct type '{type_name}'")))?;
+            return checked_array_size(element_size, columns)
+                .map(Some)
+                .map_err(|_| CustError::new("aggregate row size overflow"));
+        }
+        let returned_element = match pointer {
+            Expr::Binary(base, BinaryOp::Add | BinaryOp::Subscript, index)
+                if matches!(base.as_ref(), Expr::Deref(_)) =>
+            {
+                self.returned_aggregate_row_pointer_row_parts(base)
+                    .map(|(row_pointer, row, _columns)| (row_pointer, row, index))
+            }
+            _ => None,
+        };
+        if let Some((row_pointer, row, index)) = returned_element {
+            let Some((type_name, _, _)) = self.aggregate_row_pointer_return_type(row_pointer)
+            else {
+                return Err(CustError::new("expected pointer expression"));
+            };
+            self.validate_array_subscript(row)?;
+            self.validate_array_subscript(index)?;
+            let element_size = self
+                .struct_types
+                .get(&type_name)
+                .map(|struct_type| struct_type.size(&self.struct_types))
+                .transpose()?
+                .ok_or_else(|| CustError::new(format!("undefined struct type '{type_name}'")))?;
+            return Ok(Some(element_size));
+        }
+        Ok(None)
+    }
+
     fn sizeof_deref(&self, pointer: &Expr) -> CustResult<i64> {
         if self.array2d_row_pointer_element_type(pointer).is_some()
             || matches!(
@@ -68911,6 +69178,9 @@ impl Interpreter {
             )
         {
             self.sizeof_expr(pointer)?;
+        }
+        if let Some(size) = self.sizeof_returned_aggregate_row(pointer)? {
+            return Ok(size);
         }
         if self.expr_is_character_pointer_output_value(pointer) {
             let pointee = self
@@ -70240,11 +70510,40 @@ impl Interpreter {
         }
     }
 
+    fn eval_aggregate_row_pointer_return(
+        &mut self,
+        metadata: &AggregateRowPointerReturn,
+        expr: &Expr,
+    ) -> CustResult<Option<ReturnValue>> {
+        self.ensure_pointer_conversion_preserves_const(metadata.points_to_const, expr)?;
+        if self.expr_is_unsupported_double_pointer(expr) {
+            return Err(CustError::new("double pointers are not supported"));
+        }
+        let pointer = self.eval_pointer(expr)?;
+        let pointer = self.attach_array_pointer_owner(pointer);
+        let pointee = PointeeType::Struct(metadata.type_name.clone());
+        let pointer =
+            self.aggregate_row_pointer_initializer(&pointee, metadata.columns, expr, pointer)?;
+        self.ensure_pointer_type_matches(&pointee, &pointer)?;
+        Ok(Some(ReturnValue::Pointer {
+            pointer,
+            ty: pointee,
+            points_to_const: metadata.points_to_const,
+        }))
+    }
+
     fn eval_return_value(&mut self, expr: Option<&Expr>) -> CustResult<Option<ReturnValue>> {
         let Some(expr) = expr else {
             return Ok(None);
         };
-        let return_type = self.return_type_stack.last().cloned();
+        let return_frame = self.return_type_stack.last().cloned();
+        let return_type = return_frame.as_ref().map(|(ty, _)| ty.clone());
+        if let Some(metadata) = return_frame
+            .as_ref()
+            .and_then(|(_, metadata)| metadata.as_deref())
+        {
+            return self.eval_aggregate_row_pointer_return(metadata, expr);
+        }
         if matches!(return_type, Some(ReturnType::Void)) {
             self.eval_discard(expr)?;
             return Ok(Some(ReturnValue::Scalar(0)));

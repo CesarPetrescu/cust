@@ -2,7 +2,20 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-26
+Last updated: 2026-12-27
+
+## 2026-12-27 — Typedef-backed aggregate row-pointer returns
+
+Enabled `typedef struct T Row[C]; Row *get_row(void)` for direct fixed 2D
+aggregate objects. Return evaluation, prototypes, forwarding, direct
+subscripting, selected-row decay, row arithmetic, dereference decay, and
+non-evaluating `sizeof` preserve row width, owner/path identity, const
+qualification, bounds, and lifetime checks. Direct pointer-to-array returns and
+deeper derivatives remain rejected. Added focused return regressions and
+expanded the registered native C11 fixture. The 256 KiB recursive call-depth
+regression is preserved by extracting non-evaluating call-type analysis into a
+non-inlined helper; formatting, strict Clippy, full Cargo tests, `c_compat`, and
+both Docker checks pass.
 
 ## 2026-12-26 — Typedef-backed aggregate row pointers
 
