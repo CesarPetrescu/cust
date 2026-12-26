@@ -4,6 +4,13 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-26) — Direct 2D aggregate conversion safety
+
+Rejected unsafe whole-array typed-pointer and row-offset byte-pointer decay
+for direct fixed 2D `struct`/`union` arrays. Added six focused regressions,
+preserved selected-row and unoffset whole-object memory behavior, and verified
+warning-free native C11 oracles plus the complete host/Docker gate.
+
 ### Completed (2026-12-26) — Adjusted fixed 2D aggregate parameters
 
 Added C array adjustment for fixed aggregate `[rows][columns]` parameters,

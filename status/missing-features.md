@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-26 — Direct 2D aggregate conversion safety completed
+
+Whole direct fixed 2D `struct`/`union` arrays no longer convert to ordinary
+typed pointers or row-offset byte pointers. Selected-row decay and unoffset
+whole-object byte-memory operations remain supported. Six focused regressions
+and warning-free native C11 oracles cover the safety boundary; typedef-backed
+aggregate row pointers remain separate work.
+
 ## 2026-12-26 — Adjusted 2D aggregate parameters completed
 
 Fixed aggregate `[rows][columns]` parameters now decay to caller-owned row

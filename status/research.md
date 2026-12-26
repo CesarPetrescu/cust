@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-26 — Direct 2D aggregate conversion safety
+
+- Native C11 rejects `struct Pair *row = values + 1` for a direct 2D aggregate
+  array as an incompatible pointer-to-row conversion. Cust previously flattened
+  that expression into an element pointer and could also misuse it as a byte
+  pointer in `memcpy`.
+- The fix uses expression metadata at the existing typed-pointer conversion and
+  memory-object boundaries. It recognizes whole direct 2D aggregate arrays and
+  their arithmetic/conditional wrappers, but not selected-row `values[row]`
+  decay. Unoffset `Expr::Var` whole-object `void *` conversions remain available.
+- Focused tests cover declarations, assignments, arguments, returns, memory
+  offsets, selected struct/union rows, and whole-object `memcpy`. Native C11
+  oracles returned 16, 2, and 8 for the valid controls; the invalid conversion
+  was rejected by the native compiler. The complete host/Docker gate passes.
+
 ## 2026-12-26 — Adjusted 2D aggregate parameters
 
 - Parameters such as `struct T values[R][C]` use a dedicated parameter kind but

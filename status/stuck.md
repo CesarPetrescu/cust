@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for direct 2D aggregate conversion
+  safety. The one-shot diff was reviewed directly, focused RED/GREEN regressions
+  and native C11 oracles pass, and formatting, strict Clippy, full Cargo tests,
+  and both Docker checks pass.
+
 - No Cust implementation blocker remains for adjusted 2D aggregate parameters.
   The preserved continuation tree was verified at the base SHA and the final
   diff was reviewed directly because independent delegation tooling was

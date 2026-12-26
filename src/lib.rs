@@ -28711,6 +28711,12 @@ impl Interpreter {
     }
 
     fn eval_memory_object_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
+        if !matches!(expr, Expr::Var(_)) && self.direct_aggregate_array_2d_whole_pointer_expr(expr)
+        {
+            return Err(CustError::new(
+                "two-dimensional aggregate row offset does not decay to a byte pointer",
+            ));
+        }
         if let Expr::AddressOf(name) = expr
             && matches!(
                 self.find_variable(name),
@@ -47627,6 +47633,35 @@ impl Interpreter {
         }
     }
 
+    fn direct_aggregate_array_2d_whole_pointer_expr(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Var(name) => matches!(
+                self.find_variable(name),
+                Some(Value::StructArray {
+                    dimensions: Some(_),
+                    ..
+                })
+            ),
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Subscript, right) => {
+                self.direct_aggregate_array_2d_whole_pointer_expr(left)
+                    || self.direct_aggregate_array_2d_whole_pointer_expr(right)
+            }
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.direct_aggregate_array_2d_whole_pointer_expr(then_expr)
+                    || self.direct_aggregate_array_2d_whole_pointer_expr(else_expr)
+            }
+            Expr::Comma(_, right) => self.direct_aggregate_array_2d_whole_pointer_expr(right),
+            Expr::GenericSelection { .. } => self
+                .selected_generic_association(expr)
+                .is_ok_and(|selected| self.direct_aggregate_array_2d_whole_pointer_expr(selected)),
+            _ => false,
+        }
+    }
+
     fn pointer_expr_pointee_type(&self, expr: &Expr) -> CustResult<Option<PointeeType>> {
         if let Expr::StructArrayGet {
             name,
@@ -52984,6 +53019,14 @@ impl Interpreter {
         expected: &PointeeType,
         expr: &Expr,
     ) -> CustResult<()> {
+        if !matches!(expected, PointeeType::Void)
+            && self.direct_aggregate_array_2d_whole_pointer_expr(expr)
+        {
+            return Err(CustError::new(format!(
+                "cannot convert pointer to two-dimensional aggregate row to pointer to {}",
+                self.pointee_label(expected)
+            )));
+        }
         if let Some(actual) = self.pointer_expr_pointee_type(expr)?
             && let (PointeeType::Struct(expected_name), PointeeType::Struct(actual_name)) =
                 (expected, &actual)

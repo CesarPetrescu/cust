@@ -4,6 +4,15 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-26
 
+## 2026-12-26 — Direct 2D aggregate conversion safety
+
+Rejected whole direct fixed 2D `struct`/`union` array decay to ordinary typed
+pointers and row-offset decay to byte pointers. The metadata guard covers
+declarations, assignments, arguments, returns, and memory intrinsics without
+evaluating operands. Selected-row pointers and unoffset whole-object `void *`
+memory operations remain supported. Six focused regressions, native C11
+oracles, formatting, strict Clippy, full Cargo tests, and both Docker checks pass.
+
 ## 2026-12-26 — Adjusted 2D aggregate parameters
 
 Added fixed aggregate `[rows][columns]` parameters with C array adjustment to
