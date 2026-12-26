@@ -2,6 +2,20 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-26 — Typedef-backed 2D aggregate objects
+
+- A native C11 oracle accepts `typedef struct Pair Row[2]; Row values[3];` and
+  returns 9 for selected-row field access. The implementation decision is to
+  reuse the existing flattened `StructArrayDecl` representation with
+  `dimensions = (rows, alias_columns)` rather than introduce another storage
+  variant. The original alias width must be retained when handing later
+  declarators to the declaration-list parser; using the flattened first
+  object's length incorrectly widens later rows and unsuffixed siblings.
+- The registered native fixture returns 25 and checks ABI-independent size
+  relationships for later and unsuffixed declarators. Ten focused tests cover
+  local/file objects, lists, initializers, const/bounds safety, `sizeof`, and
+  third-dimension rejection; the complete host/Docker gate passes.
+
 ## 2026-12-26 — Direct 2D aggregate conversion safety
 
 - Native C11 rejects `struct Pair *row = values + 1` for a direct 2D aggregate

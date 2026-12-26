@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for typedef-backed 2D aggregate
+  objects. Independent review found a declaration-list alias-width handoff
+  bug; two RED regressions reproduced it, the handoff was corrected, and the
+  final review reported no blocking findings. The complete host/Docker gate
+  passes.
+
 - No Cust implementation blocker remains for direct 2D aggregate conversion
   safety. The one-shot diff was reviewed directly, focused RED/GREEN regressions
   and native C11 oracles pass, and formatting, strict Clippy, full Cargo tests,

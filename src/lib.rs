@@ -12001,7 +12001,7 @@ impl Parser {
             return Ok(stmt);
         }
         if let DeclType::Array(pointee, len) = decl_type.clone() {
-            if self.check(&Token::LBracket) {
+            if self.check(&Token::LBracket) && !matches!(pointee, PointeeType::Struct(_)) {
                 return Err(Self::error_at(
                     "multidimensional array declarations are not supported".to_string(),
                     self.peek_located(),
@@ -12036,11 +12036,38 @@ impl Parser {
                     return Ok(stmt);
                 }
                 PointeeType::Struct(type_name) => {
-                    let init = if self.matches(&Token::Assign) {
-                        self.last_decl_had_initializer = true;
-                        self.parse_struct_array_initializer(&name, &type_name, len)?
+                    let alias_len = len;
+                    let (len, dimensions, init) = if self.matches(&Token::LBracket) {
+                        let rows = self.expect_array_len()?;
+                        self.expect_closing_bracket_after("struct array row count")?;
+                        if self.check(&Token::LBracket) {
+                            return Err(Self::error_at(
+                                "arrays with more than two dimensions are not supported"
+                                    .to_string(),
+                                self.peek_located(),
+                            ));
+                        }
+                        let columns = alias_len;
+                        let len = rows
+                            .checked_mul(columns)
+                            .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                        let init = if self.matches(&Token::Assign) {
+                            self.last_decl_had_initializer = true;
+                            self.parse_struct_array_2d_initializer(
+                                &name, &type_name, rows, columns,
+                            )?
+                        } else {
+                            Vec::new()
+                        };
+                        (len, Some(Box::new((rows, columns))), init)
                     } else {
-                        Vec::new()
+                        let init = if self.matches(&Token::Assign) {
+                            self.last_decl_had_initializer = true;
+                            self.parse_struct_array_initializer(&name, &type_name, len)?
+                        } else {
+                            Vec::new()
+                        };
+                        (len, None, init)
                     };
                     let stmt = Stmt::StructArrayDecl {
                         type_name: type_name.clone(),
@@ -12048,12 +12075,12 @@ impl Parser {
                         len,
                         init,
                         is_const: leading_const,
-                        dimensions: None,
+                        dimensions,
                     };
                     if require_semi && self.matches(&Token::Comma) {
                         return self.parse_declarator_list_tail(
                             stmt,
-                            DeclType::Array(PointeeType::Struct(type_name), len),
+                            DeclType::Array(PointeeType::Struct(type_name), alias_len),
                             leading_const,
                         );
                     }
@@ -12818,7 +12845,7 @@ impl Parser {
         }
 
         if let DeclType::Array(pointee, len) = base_type.clone() {
-            if self.check(&Token::LBracket) {
+            if self.check(&Token::LBracket) && !matches!(pointee, PointeeType::Struct(_)) {
                 return Err(Self::error_at(
                     "multidimensional array declarations are not supported".to_string(),
                     self.peek_located(),
@@ -12842,11 +12869,38 @@ impl Parser {
                     })
                 }
                 PointeeType::Struct(type_name) => {
-                    let init = if self.matches(&Token::Assign) {
-                        self.last_decl_had_initializer = true;
-                        self.parse_struct_array_initializer(&name, &type_name, len)?
+                    let alias_len = len;
+                    let (len, dimensions, init) = if self.matches(&Token::LBracket) {
+                        let rows = self.expect_array_len()?;
+                        self.expect_closing_bracket_after("struct array row count")?;
+                        if self.check(&Token::LBracket) {
+                            return Err(Self::error_at(
+                                "arrays with more than two dimensions are not supported"
+                                    .to_string(),
+                                self.peek_located(),
+                            ));
+                        }
+                        let columns = alias_len;
+                        let len = rows
+                            .checked_mul(columns)
+                            .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                        let init = if self.matches(&Token::Assign) {
+                            self.last_decl_had_initializer = true;
+                            self.parse_struct_array_2d_initializer(
+                                &name, &type_name, rows, columns,
+                            )?
+                        } else {
+                            Vec::new()
+                        };
+                        (len, Some(Box::new((rows, columns))), init)
                     } else {
-                        Vec::new()
+                        let init = if self.matches(&Token::Assign) {
+                            self.last_decl_had_initializer = true;
+                            self.parse_struct_array_initializer(&name, &type_name, len)?
+                        } else {
+                            Vec::new()
+                        };
+                        (len, None, init)
                     };
                     Ok(Stmt::StructArrayDecl {
                         type_name,
@@ -12854,7 +12908,7 @@ impl Parser {
                         len,
                         init,
                         is_const: leading_const,
-                        dimensions: None,
+                        dimensions,
                     })
                 }
             };

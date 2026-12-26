@@ -4,6 +4,16 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-26) — Typedef-backed 2D aggregate objects
+
+Enabled `typedef struct T Row[C]; Row values[R];` for file/local objects and
+declaration lists, with initializers, selected-row decay, `sizeof`, const and
+bounds safety, and explicit third-dimension rejection. Preserved the original
+alias width across declarator-list handoff after independent review found and
+the RED regressions reproduced a later-declarator width bug. Added ten focused
+tests and a warning-free native C11 fixture; formatting, strict Clippy, full
+Cargo tests, and both Docker checks pass.
+
 ### Completed (2026-12-26) — Direct 2D aggregate conversion safety
 
 Rejected unsafe whole-array typed-pointer and row-offset byte-pointer decay

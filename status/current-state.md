@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-26
 
+## 2026-12-26 — Typedef-backed 2D aggregate objects
+
+Enabled `typedef struct T Row[C]; Row values[R];` for file and local objects,
+including declaration lists, initializers, uninitialized storage, selected-row
+decay, and `sizeof`. The parser reuses flattened `StructArrayDecl` storage with
+row/column dimensions and preserves the original alias width for later
+declarators. Const conversion, row bounds, and third-dimension rejection remain
+enforced. Ten focused regressions and a warning-free native C11 fixture pass;
+formatting, strict Clippy, full Cargo tests, and both Docker checks pass.
+
 ## 2026-12-26 — Direct 2D aggregate conversion safety
 
 Rejected whole direct fixed 2D `struct`/`union` array decay to ordinary typed

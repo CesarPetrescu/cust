@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-26 — Typedef-backed 2D aggregate objects completed
+
+`typedef struct T Row[C]; Row values[R];` now composes the alias width with a
+trailing object dimension for file/local objects and declaration lists. It
+supports initializers, selected-row decay, and non-evaluating `sizeof`, while
+retaining const, bounds, owner, and third-dimension checks. Ten focused tests
+and a registered native C11 fixture pass with the complete host/Docker gate.
+Typedef-backed aggregate row-pointer aliases remain a separate semantic slice.
+
 ## 2026-12-26 — Direct 2D aggregate conversion safety completed
 
 Whole direct fixed 2D `struct`/`union` arrays no longer convert to ordinary
