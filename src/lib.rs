@@ -1541,6 +1541,9 @@ enum Stmt {
         is_const: bool,
         points_to_const: bool,
         is_qualified: bool,
+        // Some(columns) marks a typedef-backed aggregate pointer-to-row
+        // object; ordinary struct pointers keep None.
+        row_columns: Option<RowPointerLength>,
     },
     CharacterPointerOutputDecl {
         name: String,
@@ -7394,6 +7397,19 @@ const ROW_POINTER_ARRAY_TYPE_PREFIX: &str = "__cust_row_pointer_array#";
 // Lowered accesses use a name that cannot appear as a C identifier.
 const ROW_POINTER_ARRAY_FIELD: &str = "__cust_row#";
 const ROW_POINTER_ARRAY_SOURCE_FIELD: &str = "__cust_row";
+const AGGREGATE_ROW_POINTER_KEY_PREFIX: &str = "__cust_aggregate_row_pointer#";
+type RowPointerLength = std::num::NonZeroUsize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowPointerMetadata {
+    columns: RowPointerLength,
+    count: RowPointerLength,
+}
+
+fn row_pointer_length(value: usize) -> RowPointerLength {
+    RowPointerLength::new(value).expect("fixed row lengths are positive")
+}
+
 const ORDINARY_EXPRESSION_STACK_UNITS: usize = 2;
 const TYPE_NAME_EXPRESSION_STACK_UNITS: usize = 4;
 const ARRAY_LENGTH_EXPRESSION_STACK_UNITS: usize = 4;
@@ -9698,7 +9714,8 @@ impl Parser {
                                     points_to_const: param.points_to_const,
                                 }
                             }
-                            (ParamType::StructArray2D(type_name, _), ParamKind::StructArray2D) => {
+                            (ParamType::StructArray2D(type_name, _), ParamKind::StructArray2D)
+                            | (ParamType::StructArray2D(type_name, _), ParamKind::Pointer) => {
                                 DeclType::Pointer {
                                     pointee: PointeeType::Struct(type_name.clone()),
                                     points_to_const: param.points_to_const,
@@ -9727,6 +9744,17 @@ impl Parser {
                         .last_mut()
                         .expect("function parameter scope was just pushed")
                         .insert(param.name.clone(), Some((type_name.clone(), 0, *columns)));
+                }
+                if let (ParamType::StructArray2D(_, columns), ParamKind::Pointer) =
+                    (&param.ty, param.kind)
+                {
+                    self.struct_array_2d_scopes
+                        .last_mut()
+                        .expect("function parameter scope was just pushed")
+                        .insert(
+                            format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{}", param.name),
+                            Some((String::new(), 0, *columns)),
+                        );
                 }
             }
             self.enum_constant_scopes.push(HashMap::new());
@@ -10168,6 +10196,7 @@ impl Parser {
                 _ => None,
             };
             let mut struct_array_2d_param_type = None;
+            let mut aggregate_row_pointer_param = false;
             let mut row_pointer_alias_points_to_const = match &decl_type {
                 DeclType::Array2DPointer {
                     points_to_const, ..
@@ -10244,6 +10273,27 @@ impl Parser {
                 array_2d_param_type = Some((*elem_type, *columns));
                 row_pointer_alias_points_to_const = Some(leading_const);
                 row_pointer_array_alias_slot_const = Some(post_star_const);
+                has_explicit_star = false;
+            }
+            if has_explicit_star
+                && let DeclType::Array(PointeeType::Struct(type_name), columns) = &decl_type
+            {
+                let name = if allow_unnamed && matches!(self.peek(), Token::Comma | Token::RParen) {
+                    format!("__cust_prototype_param_{}", params.len())
+                } else {
+                    self.parse_declarator_name("aggregate row pointer parameter name after '*'")?
+                };
+                if self.check(&Token::LBracket) {
+                    return Err(Self::error_at(
+                        "aggregate row pointer array parameters are not supported".to_string(),
+                        self.peek_located(),
+                    ));
+                }
+                struct_array_2d_param_type = Some((type_name.clone(), *columns));
+                row_pointer_alias_points_to_const = Some(leading_const);
+                row_pointer_array_alias_slot_const = Some(post_star_const);
+                explicit_row_pointer_param = Some((name, post_star_const));
+                aggregate_row_pointer_param = true;
                 has_explicit_star = false;
             }
             if matches!(decl_type, DeclType::Void) && !has_explicit_star {
@@ -10458,6 +10508,14 @@ impl Parser {
                     ));
                 }
                 ParamKind::CharacterPointerOutput
+            } else if aggregate_row_pointer_param {
+                if self.check(&Token::LBracket) {
+                    return Err(Self::error_at(
+                        "aggregate row pointer array parameters are not supported".to_string(),
+                        self.peek_located(),
+                    ));
+                }
+                ParamKind::Pointer
             } else if array_2d_param_type.is_some() {
                 if self.check(&Token::LBracket) {
                     return Err(Self::error_at(
@@ -10532,7 +10590,12 @@ impl Parser {
                     .expect("hidden row pointer array metadata");
                 (array_parameter_const, slot.slot_is_const)
             } else if matches!(kind, ParamKind::Pointer) {
-                if has_explicit_star {
+                if aggregate_row_pointer_param {
+                    (
+                        row_pointer_array_alias_slot_const.unwrap_or(false),
+                        leading_const,
+                    )
+                } else if has_explicit_star {
                     (post_star_const, leading_const)
                 } else if matches!(decl_type, DeclType::Array(_, _)) {
                     (false, leading_const)
@@ -11038,6 +11101,23 @@ impl Parser {
             .get_mut(scope_index)
             .expect("parser always has a struct-array metadata scope")
             .insert(name.clone(), struct_array_2d);
+        let aggregate_row_key = format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{name}");
+        let aggregate_row_columns = match stmt {
+            Stmt::PointerDecl {
+                row_columns: Some(columns),
+                ..
+            } => Some(columns.get()),
+            _ => None,
+        };
+        let row_metadata_scope = self
+            .struct_array_2d_scopes
+            .get_mut(scope_index)
+            .expect("parser always has a struct-array metadata scope");
+        if let Some(columns) = aggregate_row_columns {
+            row_metadata_scope.insert(aggregate_row_key, Some((String::new(), 0, columns)));
+        } else {
+            row_metadata_scope.remove(&aggregate_row_key);
+        }
         Ok(())
     }
 
@@ -11872,6 +11952,52 @@ impl Parser {
                 decl_type,
                 DeclType::Pointer { .. } | DeclType::Array2DPointer { .. }
             );
+        if has_explicit_star
+            && matches!(self.peek(), Token::Ident(_))
+            && let DeclType::Array(PointeeType::Struct(type_name), columns) = &decl_type
+        {
+            let type_name = type_name.clone();
+            let columns = *columns;
+            let name = self.parse_declarator_name("aggregate row pointer name after '*'")?;
+            if self.check(&Token::LBracket) {
+                return Err(Self::error_at(
+                    "pointer array declarations are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            let expr = if self.matches(&Token::Assign) {
+                self.last_decl_had_initializer = true;
+                self.reject_missing_declaration_initializer_expr(
+                    "aggregate row pointer declaration",
+                )?;
+                self.parse_assignment_expr()?
+            } else if matches!(self.peek(), Token::Semi | Token::Comma) {
+                Expr::Number(0)
+            } else {
+                self.expect_assign_after("aggregate row pointer declaration")?;
+                unreachable!("expect_assign_after only returns Ok after consuming '='");
+            };
+            if self.check(&Token::Comma) {
+                return Err(Self::error_at(
+                    "aggregate row pointer declaration lists are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            let stmt = Stmt::PointerDecl {
+                name,
+                ty: PointeeType::Struct(type_name),
+                expr,
+                is_const: post_star_const,
+                points_to_const: leading_const,
+                is_qualified: leading_const || post_star_const,
+                row_columns: Some(row_pointer_length(columns)),
+            };
+            if require_semi {
+                self.expect_semicolon_after("aggregate row pointer declaration")?;
+            }
+            return Ok(stmt);
+        }
+
         let name = if has_explicit_star {
             match &decl_type {
                 DeclType::PointerOutputArray(_, _) => {
@@ -12149,6 +12275,7 @@ impl Parser {
                     || declaration_alias_pointee_is_qualified
                     || declaration_type_qualifier.is_some()
                     || post_star_qualifier.is_some(),
+                row_columns: None,
             };
             if require_semi && self.matches(&Token::Comma) {
                 return self.parse_declarator_list_tail_with_base_qualifier(
@@ -12994,6 +13121,7 @@ impl Parser {
                 is_qualified: base_qualifier.is_some()
                     || leading_const
                     || post_star_qualifier.is_some(),
+                row_columns: None,
             });
         }
 
@@ -15590,6 +15718,7 @@ impl Parser {
                 is_const,
                 points_to_const,
                 is_qualified: is_const || points_to_const,
+                row_columns: None,
             };
             if self.matches(&Token::Comma) {
                 return self.parse_declarator_list_tail(
@@ -23790,6 +23919,16 @@ impl Parser {
                         }),
                         fields: vec![field],
                     },
+                    Expr::Array2DGet { name, row, column }
+                        if self
+                            .aggregate_row_pointer_expr_parts(&Expr::Var(name.clone()))
+                            .is_some() =>
+                    {
+                        Expr::StructPtrGet {
+                            pointer: Box::new(Expr::Array2DGet { name, row, column }),
+                            fields: vec![field],
+                        }
+                    }
                     expr @ Expr::StructArray2DGet { .. } => Expr::AggregateFieldGet {
                         aggregate: Box::new(expr),
                         fields: vec![field],
@@ -23879,6 +24018,38 @@ impl Parser {
                 "invalid increment/decrement target".to_string(),
                 operator,
             )),
+        }
+    }
+
+    fn aggregate_row_pointer_expr_parts(&self, expr: &Expr) -> Option<(String, usize)> {
+        match expr {
+            Expr::Var(name) => {
+                for index in (0..self.object_type_scopes.len()).rev() {
+                    let Some((
+                        DeclType::Pointer {
+                            pointee: PointeeType::Struct(type_name),
+                            ..
+                        },
+                        _,
+                        _,
+                    )) = self.object_type_scopes[index].get(name)
+                    else {
+                        continue;
+                    };
+                    let key = format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{name}");
+                    if let Some(Some((_, _, columns))) =
+                        self.struct_array_2d_scopes[index].get(&key)
+                    {
+                        return Some((type_name.clone(), *columns));
+                    }
+                }
+                None
+            }
+            Expr::Deref(pointer) => self.aggregate_row_pointer_expr_parts(pointer),
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => self
+                .aggregate_row_pointer_expr_parts(left)
+                .or_else(|| self.aggregate_row_pointer_expr_parts(right)),
+            _ => None,
         }
     }
 
@@ -25375,6 +25546,10 @@ enum PointerValue {
         index: usize,
         row_start: usize,
         row_end: usize,
+        // Present for a typedef-backed pointer-to-row object.  It lets
+        // arithmetic advance whole rows while ordinary selected-row pointers
+        // retain element arithmetic and row-local bounds.
+        row_metadata: Option<Box<RowPointerMetadata>>,
     },
     StructFieldElement {
         scope_id: usize,
@@ -26343,6 +26518,60 @@ impl Interpreter {
         Ok((value, (scope_id, storage_name), param.points_to_const))
     }
 
+    fn bind_pointer_parameter(&mut self, param: &Param, arg_expr: &Expr) -> CustResult<Value> {
+        let ty = match &param.ty {
+            ParamType::Void => PointeeType::Void,
+            ParamType::Scalar(ty) => PointeeType::Scalar(*ty),
+            ParamType::Struct(type_name) => PointeeType::Struct(type_name.clone()),
+            ParamType::Array2D(_, _) => {
+                return Err(CustError::new("internal pointer parameter type mismatch"));
+            }
+            ParamType::StructArray2D(type_name, _) => PointeeType::Struct(type_name.clone()),
+        };
+        let expected_row_pointer_array = match &param.ty {
+            ParamType::Struct(type_name) => {
+                row_pointer_array_type_parts(&self.struct_types, type_name)
+            }
+            _ => None,
+        };
+        if let Some(expected) = expected_row_pointer_array
+            && let Some(PointeeType::Struct(actual_name)) =
+                self.pointer_expr_pointee_type(arg_expr)?
+            && let Some(actual) = row_pointer_array_type_parts(&self.struct_types, &actual_name)
+        {
+            self.validate_row_pointer_array_argument_parts(expected, actual)?;
+        }
+        self.ensure_pointer_conversion_preserves_const(param.points_to_const, arg_expr)?;
+        if self.expr_is_unsupported_double_pointer(arg_expr) {
+            return Err(CustError::new("double pointers are not supported"));
+        }
+        if !matches!(param.ty, ParamType::StructArray2D(_, _)) {
+            self.ensure_pointer_expr_type_matches(&ty, arg_expr)?;
+        }
+        let pointer = self.eval_pointer(arg_expr)?;
+        let pointer = if let ParamType::StructArray2D(expected_type, columns) = &param.ty {
+            self.aggregate_row_pointer_initializer(
+                &PointeeType::Struct(expected_type.clone()),
+                *columns,
+                arg_expr,
+                pointer,
+            )?
+        } else {
+            self.coerce_object_byte_pointer(&ty, pointer)?
+        };
+        self.ensure_pointer_type_matches(&ty, &pointer)?;
+        let points_to_const = if let Some(expected) = expected_row_pointer_array {
+            expected.slot_is_const
+        } else {
+            param.points_to_const
+        };
+        Ok(Value::Pointer {
+            pointer,
+            ty,
+            points_to_const,
+        })
+    }
+
     fn call_function(&mut self, name: &str, arg_exprs: &[Expr]) -> CustResult<Option<ReturnValue>> {
         let Some(function) = self.functions.get(name).cloned() else {
             if self.has_character_classification_prototype(name) {
@@ -26552,54 +26781,7 @@ impl Interpreter {
                     }
                     value
                 }
-                ParamKind::Pointer => {
-                    let ty = match &param.ty {
-                        ParamType::Void => PointeeType::Void,
-                        ParamType::Scalar(ty) => PointeeType::Scalar(*ty),
-                        ParamType::Struct(type_name) => PointeeType::Struct(type_name.clone()),
-                        ParamType::Array2D(_, _) => {
-                            return Err(CustError::new("internal pointer parameter type mismatch"));
-                        }
-                        ParamType::StructArray2D(_, _) => {
-                            return Err(CustError::new("internal pointer parameter type mismatch"));
-                        }
-                    };
-                    let expected_row_pointer_array = match &param.ty {
-                        ParamType::Struct(type_name) => {
-                            row_pointer_array_type_parts(&self.struct_types, type_name)
-                        }
-                        _ => None,
-                    };
-                    if let Some(expected) = expected_row_pointer_array
-                        && let Some(PointeeType::Struct(actual_name)) =
-                            self.pointer_expr_pointee_type(arg_expr)?
-                        && let Some(actual) =
-                            row_pointer_array_type_parts(&self.struct_types, &actual_name)
-                    {
-                        self.validate_row_pointer_array_argument_parts(expected, actual)?;
-                    }
-                    self.ensure_pointer_conversion_preserves_const(
-                        param.points_to_const,
-                        arg_expr,
-                    )?;
-                    if self.expr_is_unsupported_double_pointer(arg_expr) {
-                        return Err(CustError::new("double pointers are not supported"));
-                    }
-                    self.ensure_pointer_expr_type_matches(&ty, arg_expr)?;
-                    let pointer = self.eval_pointer(arg_expr)?;
-                    let pointer = self.coerce_object_byte_pointer(&ty, pointer)?;
-                    self.ensure_pointer_type_matches(&ty, &pointer)?;
-                    let points_to_const = if let Some(expected) = expected_row_pointer_array {
-                        expected.slot_is_const
-                    } else {
-                        param.points_to_const
-                    };
-                    Value::Pointer {
-                        pointer,
-                        ty,
-                        points_to_const,
-                    }
-                }
+                ParamKind::Pointer => self.bind_pointer_parameter(param, arg_expr)?,
                 ParamKind::CharacterPointerOutput => {
                     let ParamType::Scalar(pointee) = param.ty else {
                         return Err(CustError::new(
@@ -26757,6 +26939,11 @@ impl Interpreter {
                 (&param.kind, &param.ty)
             {
                 self.mark_current_array2d_pointer_type(&param.name, *elem_type, *columns);
+            }
+            if let (ParamKind::Pointer, ParamType::StructArray2D(_, columns)) =
+                (&param.kind, &param.ty)
+            {
+                self.mark_current_aggregate_row_pointer_type(&param.name, *columns);
             }
         }
         // Function definitions are cloned before execution. Raw AST-address cache keys from
@@ -41456,6 +41643,7 @@ impl Interpreter {
                     is_const,
                     points_to_const,
                     is_qualified,
+                    ..
                 } => {
                     if let Some(boundary_expr) =
                         self.non_evaluating_pointer_output_array_boundary_expr(expr, aliases, None)?
@@ -48100,6 +48288,14 @@ impl Interpreter {
                 Ok(Some(PointeeType::Struct(type_name.clone())))
             }
             Expr::PointerCast { pointee, .. } => Ok(Some(pointee.clone())),
+            Expr::Array2DGet { name, .. }
+                if self.aggregate_row_pointer_variable_columns(name).is_some() =>
+            {
+                match self.find_variable(name) {
+                    Some(Value::Pointer { ty, .. }) => Ok(Some(ty.clone())),
+                    _ => Ok(None),
+                }
+            }
             Expr::Deref(pointer) => Ok(self
                 .array2d_row_pointer_element_type(pointer)
                 .map(PointeeType::Scalar)),
@@ -51672,6 +51868,11 @@ impl Interpreter {
                     .is_some_and(|(base, _)| self.pointer_expr_points_to_const(&base))
             }
             Expr::Var(name) => self.pointer_variable_points_to_const(name),
+            Expr::Array2DGet { name, .. }
+                if self.aggregate_row_pointer_variable_columns(name).is_some() =>
+            {
+                self.pointer_variable_points_to_const(name)
+            }
             Expr::AddressOf(name) => self.is_const_variable(name),
             Expr::AddressOfStructField { name, fields } => self
                 .find_variable_scope_id(name)
@@ -53051,6 +53252,141 @@ impl Interpreter {
         Ok(None)
     }
 
+    fn aggregate_row_pointer_initializer(
+        &self,
+        expected: &PointeeType,
+        columns: usize,
+        expr: &Expr,
+        pointer: PointerValue,
+    ) -> CustResult<PointerValue> {
+        let PointeeType::Struct(expected_name) = expected else {
+            return Err(CustError::new(
+                "aggregate row pointers require a named aggregate element type",
+            ));
+        };
+        if self.direct_struct_array_2d_row(expr).is_some() {
+            return Err(CustError::new(
+                "incompatible aggregate row pointer initializer",
+            ));
+        }
+        if self.direct_aggregate_array_2d_whole_pointer_expr(expr) {
+            let PointerValue::StructElement {
+                scope_id,
+                name,
+                index,
+            } = pointer.clone()
+            else {
+                return Err(CustError::new(
+                    "incompatible aggregate row pointer initializer",
+                ));
+            };
+            let (row_count, actual_columns, storage_len) = self
+                .scopes
+                .iter()
+                .find(|scope| scope.id == scope_id)
+                .and_then(|scope| scope.values.get(&name))
+                .or_else(|| self.static_value_by_scope(scope_id, &name))
+                .and_then(|value| match value {
+                    Value::StructArray {
+                        type_name,
+                        dimensions: Some(dimensions),
+                        elements,
+                        ..
+                    } if type_name == expected_name => {
+                        Some((dimensions.0, dimensions.1, elements.len()))
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| CustError::new("incompatible aggregate row pointer initializer"))?;
+            if actual_columns != columns || index > row_count {
+                return Err(CustError::new(
+                    "incompatible aggregate row pointer initializer",
+                ));
+            }
+            let row_start = index
+                .checked_mul(columns)
+                .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+            let row_end = row_start
+                .checked_add(columns)
+                .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+            if row_start > storage_len || row_end > storage_len && row_start < storage_len {
+                return Err(CustError::new(
+                    "incompatible aggregate row pointer initializer",
+                ));
+            }
+            return Ok(PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index: row_start,
+                row_start,
+                row_end,
+                row_metadata: Some(Box::new(RowPointerMetadata {
+                    columns: row_pointer_length(columns),
+                    count: row_pointer_length(row_count),
+                })),
+            });
+        }
+        match pointer {
+            PointerValue::Null => Ok(PointerValue::Null),
+            PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                row_start,
+                row_end,
+                row_metadata: None,
+            } => {
+                let row_count = self
+                    .scopes
+                    .iter()
+                    .find(|scope| scope.id == scope_id)
+                    .and_then(|scope| scope.values.get(&name))
+                    .or_else(|| self.static_value_by_scope(scope_id, &name))
+                    .and_then(|value| match value {
+                        Value::StructArray {
+                            type_name,
+                            dimensions: Some(dimensions),
+                            ..
+                        } if type_name == expected_name && dimensions.1 == columns => {
+                            Some(dimensions.0)
+                        }
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        CustError::new(format!(
+                            "cannot initialize aggregate row pointer from '{expr:?}'"
+                        ))
+                    })?;
+                if row_start % columns != 0
+                    || row_end.saturating_sub(row_start) != columns
+                    || row_end > row_count.saturating_mul(columns)
+                {
+                    return Err(CustError::new(
+                        "incompatible aggregate row pointer initializer",
+                    ));
+                }
+                Ok(PointerValue::StructArray2DRowElement {
+                    scope_id,
+                    name,
+                    index,
+                    row_start,
+                    row_end,
+                    row_metadata: Some(Box::new(RowPointerMetadata {
+                        columns: row_pointer_length(columns),
+                        count: row_pointer_length(row_count),
+                    })),
+                })
+            }
+            PointerValue::StructArray2DRowElement {
+                row_metadata: Some(ref metadata),
+                ..
+            } if metadata.columns.get() == columns => Ok(pointer),
+            _ => Err(CustError::new(
+                "incompatible aggregate row pointer initializer",
+            )),
+        }
+    }
+
     fn ensure_pointer_type_matches(
         &self,
         expected: &PointeeType,
@@ -53638,6 +53974,47 @@ impl Interpreter {
             .expect("exec_block always creates a current scope")
             .array2d_pointer_types
             .insert(name.to_string(), (elem_type, columns));
+    }
+
+    fn mark_current_aggregate_row_pointer_type(&mut self, name: &str, columns: usize) {
+        let key = format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{name}");
+        self.scopes
+            .last_mut()
+            .expect("exec_block always creates a current scope")
+            .struct_array_2d_aliases
+            .insert(key, (columns, String::new()));
+    }
+
+    fn aggregate_row_pointer_variable_columns(&self, name: &str) -> Option<usize> {
+        let key = format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{name}");
+        for scope in self.scopes.iter().rev() {
+            if scope.extern_row_pointer_arrays.contains(name) {
+                continue;
+            }
+            if scope.values.contains_key(name)
+                || scope.static_local_ids.contains_key(name)
+                || scope.enum_constants.contains_key(name)
+            {
+                return scope
+                    .struct_array_2d_aliases
+                    .get(&key)
+                    .map(|(columns, _)| *columns);
+            }
+        }
+        None
+    }
+
+    fn aggregate_row_pointer_element_decl_type(&self, name: &str) -> CustResult<DeclType> {
+        match self.find_variable(name) {
+            Some(Value::Pointer {
+                ty: PointeeType::Struct(type_name),
+                ..
+            }) => Ok(DeclType::Struct(type_name.clone())),
+            Some(_) => Err(CustError::new(format!(
+                "indexed variable '{name}' does not have scalar elements"
+            ))),
+            None => Err(CustError::new(format!("undefined variable '{name}'"))),
+        }
     }
 
     fn array2d_pointer_variable_type(&self, name: &str) -> Option<(CType, usize)> {
@@ -56594,6 +56971,74 @@ impl Interpreter {
         row: &Expr,
         column: &Expr,
     ) -> CustResult<PointerValue> {
+        if let Some(columns) = self.aggregate_row_pointer_variable_columns(name) {
+            let row_value = self.eval(row)?;
+            let column_value = self.eval(column)?;
+            let pointer = match self.find_variable(name) {
+                Some(Value::Pointer { pointer, .. }) => pointer.clone(),
+                _ => {
+                    return Err(CustError::new(format!(
+                        "undefined aggregate row pointer '{name}'"
+                    )));
+                }
+            };
+            let PointerValue::StructArray2DRowElement {
+                scope_id,
+                name: storage_name,
+                index,
+                row_start,
+                row_end,
+                row_metadata: Some(metadata),
+                ..
+            } = pointer
+            else {
+                return Err(CustError::new(
+                    "aggregate row pointer does not reference aggregate row storage",
+                ));
+            };
+            let actual_columns = metadata.columns.get();
+            let row_count = metadata.count.get();
+            let owner_len = row_count.saturating_mul(columns);
+            if actual_columns != columns
+                || row_start % columns != 0
+                || row_end.saturating_sub(row_start) != columns
+                || row_start > owner_len
+                || (row_start < owner_len && row_end > owner_len)
+            {
+                return Err(CustError::new("incompatible aggregate row pointer storage"));
+            }
+            let current_row = row_start / columns;
+            let remaining_rows = row_count.saturating_sub(current_row);
+            let row_index = usize::try_from(row_value).map_err(|_| {
+                CustError::new(format!(
+                    "aggregate row pointer row index {row_value} out of bounds for length {remaining_rows}"
+                ))
+            })?;
+            if row_index >= remaining_rows {
+                return Err(CustError::new(format!(
+                    "aggregate row pointer row index {row_value} out of bounds for length {remaining_rows}"
+                )));
+            }
+            let column_index = usize::try_from(column_value).map_err(|_| {
+                CustError::new(format!(
+                    "aggregate row pointer column index {column_value} out of bounds for length {columns}"
+                ))
+            })?;
+            if column_index >= columns {
+                return Err(CustError::new(format!(
+                    "aggregate row pointer column index {column_value} out of bounds for length {columns}"
+                )));
+            }
+            let element_index = index
+                .checked_add(
+                    row_index
+                        .checked_mul(columns)
+                        .and_then(|offset| offset.checked_add(column_index))
+                        .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?,
+                )
+                .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+            return self.struct_array_pointer_at(scope_id, &storage_name, element_index as i64);
+        }
         let index = self.checked_struct_array_2d_index(name, row, column)?;
         let (scope_id, storage_name) = self
             .find_variable_storage(name)
@@ -56635,6 +57080,7 @@ impl Interpreter {
             index: row_start,
             row_start,
             row_end,
+            row_metadata: None,
         })
     }
 
@@ -58582,6 +59028,11 @@ impl Interpreter {
             } if fields.is_empty() && self.direct_struct_array_2d_row(expr).is_some() => {
                 self.find_struct_array_2d_row_element_pointer(name, index)
             }
+            Expr::Array2DGet { name, row, column }
+                if self.aggregate_row_pointer_variable_columns(name).is_some() =>
+            {
+                self.find_struct_array_2d_element_pointer(name, row, column)
+            }
             Expr::ArrayGet { .. }
             | Expr::StructArrayGet { .. }
             | Expr::StructElementArrayGet { .. }
@@ -58796,6 +59247,21 @@ impl Interpreter {
                 index,
                 fields,
             } => self.find_struct_element_field_pointer(name, index, fields),
+            Expr::AddressOfStructArrayField {
+                name,
+                fields,
+                index,
+            } if fields.is_empty()
+                && matches!(
+                    self.find_variable(name),
+                    Some(Value::StructArray {
+                        dimensions: Some(_),
+                        ..
+                    })
+                ) =>
+            {
+                self.find_struct_array_2d_row_element_pointer(name, index)
+            }
             Expr::AddressOfStructArrayField {
                 name,
                 fields,
@@ -60461,7 +60927,23 @@ impl Interpreter {
                 index,
                 row_start,
                 row_end,
+                row_metadata,
             } => {
+                if let Some(metadata) = row_metadata {
+                    let columns = &metadata.columns;
+                    let current_row = (*index / columns.get()) as i64;
+                    let row = current_row.checked_add(offset).ok_or_else(|| {
+                        CustError::new(
+                            "two-dimensional aggregate row pointer index overflow during pointer arithmetic",
+                        )
+                    })?;
+                    return self.struct_array_2d_row_pointer_at(
+                        *scope_id,
+                        name,
+                        row,
+                        columns.get(),
+                    );
+                }
                 let candidate = (*index as i64).checked_add(offset).ok_or_else(|| {
                     CustError::new("array pointer index overflow during pointer arithmetic")
                 })?;
@@ -60761,6 +61243,74 @@ impl Interpreter {
         })
     }
 
+    fn struct_array_2d_row_pointer_at(
+        &self,
+        scope_id: usize,
+        name: &str,
+        row_index: i64,
+        columns: usize,
+    ) -> CustResult<PointerValue> {
+        if !self.live_scope_ids.contains(&scope_id) {
+            return Err(CustError::new(format!(
+                "pointer to out-of-scope variable '{name}'"
+            )));
+        }
+        let (rows, actual_columns, len) = self
+            .scopes
+            .iter()
+            .find(|scope| scope.id == scope_id)
+            .and_then(|scope| scope.values.get(name))
+            .or_else(|| self.static_value_by_scope(scope_id, name))
+            .and_then(|value| match value {
+                Value::StructArray {
+                    dimensions: Some(dimensions),
+                    elements,
+                    ..
+                } => Some((dimensions.0, dimensions.1, elements.len())),
+                _ => None,
+            })
+            .ok_or_else(|| CustError::new(format!("pointer to out-of-scope variable '{name}'")))?;
+        let row_index_usize = usize::try_from(row_index).map_err(|_| {
+            CustError::new(format!(
+                "two-dimensional aggregate row pointer index {row_index} out of bounds for length {rows}"
+            ))
+        })?;
+        if actual_columns != columns || row_index_usize > rows {
+            return Err(CustError::new(format!(
+                "two-dimensional aggregate row pointer index {row_index} out of bounds for length {rows}"
+            )));
+        }
+        let row_start = row_index_usize
+            .checked_mul(columns)
+            .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+        let row_end = row_start
+            .checked_add(columns)
+            .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+        if row_index_usize < rows {
+            if row_end > len {
+                return Err(CustError::new(format!(
+                    "two-dimensional aggregate row pointer index {row_index} out of bounds for length {rows}"
+                )));
+            }
+            self.struct_array_pointer_at(scope_id, name, row_start as i64)?;
+        } else if row_start != len {
+            return Err(CustError::new(format!(
+                "two-dimensional aggregate row pointer index {row_index} out of bounds for length {rows}"
+            )));
+        }
+        Ok(PointerValue::StructArray2DRowElement {
+            scope_id,
+            name: name.to_string(),
+            index: row_start,
+            row_start,
+            row_end,
+            row_metadata: Some(Box::new(RowPointerMetadata {
+                columns: row_pointer_length(columns),
+                count: row_pointer_length(rows),
+            })),
+        })
+    }
+
     fn struct_array_2d_row_element_pointer_at(
         &self,
         scope_id: usize,
@@ -60802,6 +61352,7 @@ impl Interpreter {
             index,
             row_start,
             row_end,
+            row_metadata: None,
         })
     }
 
@@ -62314,6 +62865,7 @@ impl Interpreter {
                 index,
                 row_start,
                 row_end,
+                ..
             } => {
                 self.struct_array_2d_row_element_pointer_at(
                     *scope_id, name, *index, *row_start, *row_end,
@@ -62327,6 +62879,44 @@ impl Interpreter {
     fn pointer_difference(&self, left: &PointerValue, right: &PointerValue) -> CustResult<i64> {
         self.ensure_pointer_value_live(left)?;
         self.ensure_pointer_value_live(right)?;
+        let left_row = match left {
+            PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                row_metadata: Some(metadata),
+                ..
+            } => Some((*scope_id, name.clone(), *index, metadata.columns.get())),
+            _ => None,
+        };
+        let right_row = match right {
+            PointerValue::StructArray2DRowElement {
+                scope_id,
+                name,
+                index,
+                row_metadata: Some(metadata),
+                ..
+            } => Some((*scope_id, name.clone(), *index, metadata.columns.get())),
+            _ => None,
+        };
+        if left_row.is_some() || right_row.is_some() {
+            let (
+                Some((left_scope, left_name, left_index, left_columns)),
+                Some((right_scope, right_name, right_index, right_columns)),
+            ) = (left_row, right_row)
+            else {
+                return Err(CustError::new(
+                    "cannot subtract pointers to different arrays",
+                ));
+            };
+            if left_scope != right_scope || left_name != right_name || left_columns != right_columns
+            {
+                return Err(CustError::new(
+                    "cannot subtract pointers to different arrays",
+                ));
+            }
+            return Ok((left_index / left_columns) as i64 - (right_index / right_columns) as i64);
+        }
         let left_struct_position = self.flattened_struct_array_pointer_position(left)?;
         let right_struct_position = self.flattened_struct_array_pointer_position(right)?;
         if left_struct_position.is_some() || right_struct_position.is_some() {
@@ -62642,6 +63232,11 @@ impl Interpreter {
                         }
                     }
                 }
+            }
+            Expr::Array2DGet { name, .. }
+                if self.aggregate_row_pointer_variable_columns(name).is_some() =>
+            {
+                return self.aggregate_row_pointer_element_decl_type(name);
             }
             Expr::ArrayGet { name, .. } | Expr::Array2DGet { name, .. } => {
                 match self.find_variable(name) {
@@ -71332,14 +71927,26 @@ impl Interpreter {
                 is_const,
                 points_to_const,
                 is_qualified,
+                row_columns,
             } => {
                 if self.expr_is_unsupported_double_pointer(expr) {
                     return Err(CustError::new("double pointers are not supported"));
                 }
                 self.ensure_pointer_conversion_preserves_const(*points_to_const, expr)?;
-                self.ensure_pointer_expr_type_matches(ty, expr)?;
+                if row_columns.is_none() {
+                    self.ensure_pointer_expr_type_matches(ty, expr)?;
+                }
                 let pointer = self.eval_pointer(expr)?;
-                let pointer = self.coerce_object_byte_pointer(ty, pointer)?;
+                let pointer = if row_columns.is_some() {
+                    pointer
+                } else {
+                    self.coerce_object_byte_pointer(ty, pointer)?
+                };
+                let pointer = if let Some(columns) = row_columns {
+                    self.aggregate_row_pointer_initializer(ty, columns.get(), expr, pointer)?
+                } else {
+                    pointer
+                };
                 self.ensure_pointer_type_matches(ty, &pointer)?;
                 if self.current_scope_has_identifier(name) {
                     return Err(CustError::new(format!(
@@ -71355,6 +71962,9 @@ impl Interpreter {
                         points_to_const: *points_to_const,
                     },
                 );
+                if let Some(columns) = row_columns {
+                    self.mark_current_aggregate_row_pointer_type(name, columns.get());
+                }
                 if *is_const {
                     self.mark_current_variable_const(name);
                 }
@@ -71593,12 +72203,18 @@ impl Interpreter {
                         if self.expr_is_unsupported_double_pointer(expr) {
                             return Err(CustError::new("double pointers are not supported"));
                         }
-                        if self.array2d_pointer_variable_type(name).is_none() {
+                        if self.array2d_pointer_variable_type(name).is_none()
+                            && self.aggregate_row_pointer_variable_columns(name).is_none()
+                        {
                             self.ensure_pointer_expr_type_matches(&ty, expr)?;
                         }
                         let pointer = self.eval_pointer(expr)?;
                         let pointer = self.attach_array_pointer_owner(pointer);
-                        let pointer = if let Some((elem_type, columns)) =
+                        let pointer = if let Some(columns) =
+                            self.aggregate_row_pointer_variable_columns(name)
+                        {
+                            self.aggregate_row_pointer_initializer(&ty, columns, expr, pointer)?
+                        } else if let Some((elem_type, columns)) =
                             self.array2d_pointer_variable_type(name)
                         {
                             let pointer =
@@ -71960,6 +72576,7 @@ impl Interpreter {
                     is_const,
                     points_to_const,
                     is_qualified,
+                    row_columns,
                     ..
                 } => Stmt::PointerDecl {
                     name: name.clone(),
@@ -71967,6 +72584,7 @@ impl Interpreter {
                     is_const: *is_const,
                     points_to_const: *points_to_const,
                     is_qualified: *is_qualified,
+                    row_columns: *row_columns,
                     expr: Expr::Number(0),
                 },
                 Stmt::CharacterPointerOutputDecl { name, pointee, .. } => {

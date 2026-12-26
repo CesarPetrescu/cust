@@ -2,6 +2,22 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-26 — Typedef-backed aggregate row pointers
+
+- `typedef struct T Row[C]; Row *row;` uses flattened aggregate storage plus
+  boxed row metadata for the alias width and owner row count. Whole-row
+  arithmetic advances by rows, while selected-row pointers retain element
+  arithmetic and row-local bounds. Const pointee and pointer-slot qualification
+  remain distinct, and owner expiry/bounds are checked before access.
+- The registered native C11 fixture returns 19 (`difference + forwarded +
+  written`) and is warning-free under the repository's `-Wall -Wextra -Werror`
+  oracle. Seventeen focused regressions cover valid and invalid routes.
+- Boxing `RowPointerMetadata` restored the pointer representation's baseline
+  footprint, but the 256 KiB depth test still overflowed until pointer-parameter
+  binding was extracted from `call_function`; the helper keeps recursive call
+  frames bounded without changing `MAX_CALL_DEPTH`. The complete host/Docker
+  gate passes.
+
 ## 2026-12-26 — Typedef-backed 2D aggregate objects
 
 - A native C11 oracle accepts `typedef struct Pair Row[2]; Row values[3];` and

@@ -4,6 +4,16 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-26) — Typedef-backed aggregate row pointers
+
+Enabled `typedef struct T Row[C]; Row *row;` for direct fixed 2D aggregate
+objects and parameters, including row arithmetic, field reads/writes,
+reassignment, file-scope objects, caller-owned forwarding, const/lifetime
+checks, row-unit subtraction, and non-evaluating `sizeof`. Added 17 focused
+regressions and a warning-free native C11 fixture. Boxed row metadata and
+extracted pointer-parameter binding preserve the 256 KiB call-depth regression;
+formatting, strict Clippy, full Cargo tests, and both Docker checks pass.
+
 ### Completed (2026-12-26) — Typedef-backed 2D aggregate objects
 
 Enabled `typedef struct T Row[C]; Row values[R];` for file/local objects and
@@ -88,12 +98,12 @@ aggregate row-pointer returns remain outside this slice.
 
 ### Next recommended semantic slice
 
-Add typedef-backed aggregate row-pointer aliases for direct fixed 2D
-`struct`/`union` arrays, such as `typedef struct T Row[C]; Row *row;`. Preserve
-alias metadata, owner/path identity, pointer-slot versus pointee constness,
-lifetime, forwarding, and bounds with focused valid/invalid tests and an
-ABI-independent native fixture. Keep general row-pointer arrays and deeper
-pointer derivatives excluded until separate slices are defined.
+Add typedef-backed aggregate row-pointer returns for direct fixed 2D
+`struct`/`union` arrays. Preserve row width, owner/path identity, pointer-slot
+versus pointee constness, and caller lifetime through return and forwarding;
+add focused valid/invalid tests and an ABI-independent native fixture. Keep
+general row-pointer arrays, aggregate fields, and deeper derivatives excluded
+until separate slices are defined.
 
 ### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters
 

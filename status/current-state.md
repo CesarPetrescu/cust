@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-26
 
+## 2026-12-26 — Typedef-backed aggregate row pointers
+
+Enabled `typedef struct T Row[C]; Row *row;` for direct fixed 2D aggregate
+objects, including row initialization, arithmetic, field reads/writes,
+reassignment, file-scope objects, caller-owned parameter forwarding, and
+named/unnamed prototypes. Row-unit subtraction, const pointee/slot checks,
+bounds and owner-expiry checks, and non-evaluating `sizeof` are covered.
+Seventeen focused regressions and a registered native C11 fixture pass. Boxed
+row metadata and extracted pointer-parameter binding keep the 256 KiB recursive
+call-depth regression within the host stack; the complete host/Docker gate
+passes.
+
 ## 2026-12-26 — Typedef-backed 2D aggregate objects
 
 Enabled `typedef struct T Row[C]; Row values[R];` for file and local objects,
