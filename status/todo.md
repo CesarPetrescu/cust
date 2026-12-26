@@ -4,6 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-26) — Adjusted fixed 2D aggregate parameters
+
+Added C array adjustment for fixed aggregate `[rows][columns]` parameters,
+including caller-owned storage, nested forwarding, row/element access, const
+and owner-lifetime checks, and row/column validation. The binding helper keeps
+the recursive call-depth regression within the 256 KiB host stack. Added 16
+focused regressions and a registered native C11 fixture; the complete
+host/Docker gate passes.
+
 ### Completed (2026-12-26) — Two-dimensional aggregate type queries
 
 Added `sizeof` and `_Alignof` for direct named and anonymous `struct`/`union`
@@ -62,10 +71,12 @@ aggregate row-pointer returns remain outside this slice.
 
 ### Next recommended semantic slice
 
-Add direct aggregate row-pointer returns for fixed 2D `struct`/`union` arrays,
-such as `return values[row];`, with explicit owner/path, constness, lifetime,
-and bounds acceptance tests. Keep row-pointer arrays and deeper derivatives
-excluded until their own focused slices are defined.
+Add typedef-backed aggregate row-pointer aliases for direct fixed 2D
+`struct`/`union` arrays, such as `typedef struct T Row[C]; Row *row;`. Preserve
+alias metadata, owner/path identity, pointer-slot versus pointee constness,
+lifetime, forwarding, and bounds with focused valid/invalid tests and an
+ABI-independent native fixture. Keep general row-pointer arrays and deeper
+pointer derivatives excluded until separate slices are defined.
 
 ### Completed (2026-12-25) — Fixed-array typedef pointer objects and parameters
 

@@ -4,6 +4,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for adjusted 2D aggregate parameters.
+  The preserved continuation tree was verified at the base SHA and the final
+  diff was reviewed directly because independent delegation tooling was
+  unavailable. The host-stack overflow was fixed by extracting parameter
+  binding; the focused stack regression, full Cargo suite, and both Docker
+  checks pass. This is a review-process limitation, not a product blocker.
+
 - No Cust implementation blocker remains for direct 2D aggregate row decay.
   The preserved continuation tree was verified at the base SHA, the final diff
   was reviewed directly because independent delegation tooling was unavailable,

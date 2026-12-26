@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-26 — Adjusted 2D aggregate parameters completed
+
+Fixed aggregate `[rows][columns]` parameters now decay to caller-owned row
+views with matching column-width validation, nested forwarding, row identity,
+const/lifetime enforcement, bounds checks, and element/field mutation. Sixteen
+focused regressions and a registered native C11 fixture cover the slice. Higher
+dimensions, general row-pointer arrays, deeper pointer derivatives, and
+typedef-backed aggregate row pointers remain separate work.
+
 ## 2026-12-26 — Direct 2D aggregate row decay completed
 
 Selected rows of direct fixed `struct`/`union` `[rows][columns]` arrays now

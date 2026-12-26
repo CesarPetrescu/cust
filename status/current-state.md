@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-26
 
+## 2026-12-26 — Adjusted 2D aggregate parameters
+
+Added fixed aggregate `[rows][columns]` parameters with C array adjustment to
+caller-owned row views. The slice covers prototypes, nested forwarding,
+element/field access and mutation, returned row identity, const/pointee checks,
+owner expiry, and row/column validation. Added 16 focused regressions and a
+registered native C11 fixture. Extracted parameter binding into a helper so the
+256 KiB call-depth regression no longer overflows the host stack. The focused
+suite, `c_compat`, formatting, strict Clippy, full Cargo tests, and both Docker
+checks pass.
+
 ## 2026-12-26 — Direct 2D aggregate row decay
 
 Added bounded decay of selected rows from direct fixed `struct`/`union`

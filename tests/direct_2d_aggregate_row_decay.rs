@@ -243,6 +243,299 @@ int main(void) {
 }
 
 #[test]
+fn direct_2d_aggregate_row_decays_to_returned_struct_pointer() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+struct Pair *get_row(void) {
+    return values[1];
+}
+int main(void) {
+    struct Pair *row = get_row();
+    row[1].x = 9;
+    return row[0].y + row[1].x;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(15));
+}
+
+#[test]
+fn direct_2d_aggregate_row_return_from_adjusted_parameter() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair *select_row(struct Pair values[2][2], int row) {
+    return values[row];
+}
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return select_row(values, 1)[1].x;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(7));
+}
+
+#[test]
+fn direct_2d_aggregate_static_local_row_return_preserves_owner() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair *get_row(void) {
+    static struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return values[1];
+}
+int main(void) {
+    struct Pair *row = get_row();
+    row[0].x = 9;
+    return row[0].x + row[1].y;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(17));
+}
+
+#[test]
+fn direct_2d_aggregate_const_row_return_preserves_pointee_constness() {
+    let source = r#"
+struct Pair { int x; int y; };
+const struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+const struct Pair *get_row(void) {
+    return values[1];
+}
+int main(void) {
+    const struct Pair *row = get_row();
+    return row[0].y;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(6));
+}
+
+#[test]
+fn direct_2d_aggregate_row_return_rejects_expired_local_owner() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair *get_row(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return values[1];
+}
+int main(void) {
+    struct Pair *row = get_row();
+    return row[0].x;
+}
+"#;
+
+    let error = interpret(source).expect_err("a returned row must not outlive its local array");
+    let message = error.to_string();
+    assert!(
+        message.contains("out-of-scope")
+            || message.contains("lifetime")
+            || message.contains("expired"),
+        "{message}"
+    );
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_preserves_distinct_caller_storage_name() {
+    let source = r#"
+struct Pair { int x; int y; };
+int read_row(struct Pair values[2][2]) {
+    return values[0][0].x;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{3, 4}, {5, 6}}, {{7, 8}, {9, 10}}};
+    return read_row(storage);
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(3));
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_returned_row_preserves_distinct_storage_name() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair *select_row(struct Pair values[2][2]) {
+    return values[1];
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{3, 4}, {5, 6}}, {{7, 8}, {9, 10}}};
+    struct Pair *row = select_row(storage);
+    return row->x;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(7));
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_allows_mutable_aggregate_element_write() {
+    let source = r#"
+struct Pair { int x; int y; };
+void overwrite(struct Pair values[2][2]) {
+    values[0][0] = (struct Pair){9, 9};
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    overwrite(storage);
+    return storage[0][0].x + storage[0][0].y;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(18));
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_rejects_const_aggregate_element_write() {
+    let source = r#"
+struct Pair { int x; int y; };
+void overwrite(const struct Pair values[2][2]) {
+    values[0][0] = (struct Pair){9, 9};
+}
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    overwrite(values);
+    return values[0][0].x;
+}
+"#;
+
+    let error =
+        interpret(source).expect_err("a const adjusted aggregate element must be protected");
+    assert!(error.to_string().contains("const"), "{error}");
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_rejects_const_row_field_write() {
+    let source = r#"
+struct Pair { int x; int y; };
+void clear_row(const struct Pair values[2][2]) {
+    struct Pair *row = values[0];
+    row[0].x = 9;
+}
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    clear_row(values);
+    return values[0][0].x;
+}
+"#;
+
+    let error = interpret(source).expect_err("a const adjusted row must protect its fields");
+    assert!(error.to_string().contains("const"), "{error}");
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_rejects_const_pointee_write() {
+    let source = r#"
+struct Pair { int x; int y; };
+void clear_row(const struct Pair values[2][2]) {
+    values[0][0].x = 9;
+}
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    clear_row(values);
+    return values[0][0].x;
+}
+"#;
+
+    let error = interpret(source).expect_err("a const adjusted parameter must protect its pointee");
+    assert!(error.to_string().contains("const"), "{error}");
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_return_rejects_expired_caller_owner() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair *select_row(struct Pair values[2][2], int row) {
+    return values[row];
+}
+struct Pair *make_row(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return select_row(values, 1);
+}
+int main(void) {
+    struct Pair *row = make_row();
+    return row->x;
+}
+"#;
+
+    let error = interpret(source).expect_err("the caller's expired local owner must be rejected");
+    assert!(error.to_string().contains("out-of-scope"), "{error}");
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_forwards_caller_storage() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair *select_row(struct Pair values[2][2], int row) {
+    return values[row];
+}
+struct Pair *forward_row(struct Pair values[3][2], int row) {
+    values[row][0].x = 9;
+    return select_row(values, row);
+}
+int main(void) {
+    struct Pair values[3][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}, {{9, 10}, {11, 12}}};
+    struct Pair *row = forward_row(values, 1);
+    return row->x + values[1][0].x;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(18));
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_supports_prototype_and_const_read() {
+    let source = r#"
+struct Pair { int x; int y; };
+const struct Pair *select_row(const struct Pair values[3][2], int row);
+const struct Pair *select_row(const struct Pair values[3][2], int row) {
+    return values[row];
+}
+int main(void) {
+    struct Pair values[3][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}, {{9, 10}, {11, 12}}};
+    const struct Pair *row = select_row(values, 1);
+    return row->y;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(6));
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_enforces_row_bounds() {
+    let source = r#"
+struct Pair { int x; int y; };
+int read_row(struct Pair values[2][2]) {
+    return values[2][0].x;
+}
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return read_row(values);
+}
+"#;
+
+    let error = interpret(source).expect_err("adjusted parameters retain row bounds");
+    assert!(error.to_string().contains("out of bounds"), "{error}");
+}
+
+#[test]
+fn direct_2d_aggregate_adjusted_parameter_rejects_column_mismatch() {
+    let source = r#"
+struct Pair { int x; int y; };
+int read_row(struct Pair values[2][2]) {
+    return values[0][0].x;
+}
+int main(void) {
+    struct Pair values[2][3] = {{{1, 2}, {3, 4}, {5, 6}}, {{7, 8}, {9, 10}, {11, 12}}};
+    return read_row(values);
+}
+"#;
+
+    let error = interpret(source).expect_err("the adjusted row width must match");
+    assert!(error.to_string().contains("columns"), "{error}");
+}
+
+#[test]
 fn direct_2d_aggregate_row_one_past_pointer_compares_by_flattened_identity() {
     let source = r#"
 struct Pair { int x; int y; };

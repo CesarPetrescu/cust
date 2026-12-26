@@ -1433,6 +1433,7 @@ enum ParamType {
     Scalar(CType),
     Struct(String),
     Array2D(CType, usize),
+    StructArray2D(String, usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1449,6 +1450,7 @@ enum ParamKind {
     CharacterPointerOutput,
     Struct,
     Array2D,
+    StructArray2D,
 }
 
 impl FunctionSignature {
@@ -9696,6 +9698,12 @@ impl Parser {
                                     points_to_const: param.points_to_const,
                                 }
                             }
+                            (ParamType::StructArray2D(type_name, _), ParamKind::StructArray2D) => {
+                                DeclType::Pointer {
+                                    pointee: PointeeType::Struct(type_name.clone()),
+                                    points_to_const: param.points_to_const,
+                                }
+                            }
                             (ParamType::Scalar(ty), ParamKind::CharacterPointerOutput) => {
                                 DeclType::PointerOutput(*ty)
                             }
@@ -9711,6 +9719,16 @@ impl Parser {
                     .collect(),
             );
             self.struct_array_2d_scopes.push(HashMap::new());
+            for param in &params {
+                if let (ParamType::StructArray2D(type_name, columns), ParamKind::StructArray2D) =
+                    (&param.ty, param.kind)
+                {
+                    self.struct_array_2d_scopes
+                        .last_mut()
+                        .expect("function parameter scope was just pushed")
+                        .insert(param.name.clone(), Some((type_name.clone(), 0, *columns)));
+                }
+            }
             self.enum_constant_scopes.push(HashMap::new());
             self.function_signature_scopes.push(HashMap::new());
             let body_result = self.parse_block_after("function header");
@@ -10149,6 +10167,7 @@ impl Parser {
                 } => Some((*elem_type, *columns)),
                 _ => None,
             };
+            let mut struct_array_2d_param_type = None;
             let mut row_pointer_alias_points_to_const = match &decl_type {
                 DeclType::Array2DPointer {
                     points_to_const, ..
@@ -10461,13 +10480,24 @@ impl Parser {
                     (array_parameter_const, array_parameter_is_qualified) =
                         self.parse_array_parameter_length_and_qualifiers()?;
                     self.expect_closing_bracket_after("array parameter length")?;
-                    if self.check(&Token::LBracket) {
-                        return Err(Self::error_at(
-                            "multidimensional array parameters are not supported".to_string(),
-                            self.peek_located(),
-                        ));
+                    if self.matches(&Token::LBracket) {
+                        let columns = self.expect_array_len()?;
+                        self.expect_closing_bracket_after("second array parameter length")?;
+                        if self.check(&Token::LBracket) {
+                            return Err(Self::error_at(
+                                "array parameters with more than two dimensions are not supported"
+                                    .to_string(),
+                                self.peek_located(),
+                            ));
+                        }
+                        let DeclType::Struct(type_name) = &decl_type else {
+                            unreachable!("aggregate array parameters have aggregate types")
+                        };
+                        struct_array_2d_param_type = Some((type_name.clone(), columns));
+                        ParamKind::StructArray2D
+                    } else {
+                        ParamKind::Pointer
                     }
-                    ParamKind::Pointer
                 } else {
                     ParamKind::Struct
                 }
@@ -10511,7 +10541,7 @@ impl Parser {
                 } else {
                     (array_parameter_const, leading_const)
                 }
-            } else if matches!(kind, ParamKind::Array2D) {
+            } else if matches!(kind, ParamKind::Array2D | ParamKind::StructArray2D) {
                 if let Some(slot_const) = row_pointer_array_alias_slot_const {
                     (slot_const, leading_const)
                 } else if let Some(points_to_const) = row_pointer_alias_points_to_const {
@@ -10528,7 +10558,9 @@ impl Parser {
             } else {
                 (leading_const, false)
             };
-            let param_type = if let Some(type_name) = row_pointer_array_param_type {
+            let param_type = if let Some((type_name, columns)) = struct_array_2d_param_type {
+                ParamType::StructArray2D(type_name, columns)
+            } else if let Some(type_name) = row_pointer_array_param_type {
                 ParamType::Struct(type_name)
             } else {
                 array_2d_param_type
@@ -24907,6 +24939,8 @@ struct Scope {
     const_variables: HashSet<String>,
     qualified_pointer_variables: HashSet<String>,
     array2d_pointer_types: HashMap<String, (CType, usize)>,
+    struct_array_2d_aliases: HashMap<String, (usize, String)>,
+    struct_array_2d_pointee_const: HashSet<String>,
     extern_row_pointer_arrays: HashSet<String>,
     extern_row_pointer_array_types: HashMap<String, (String, usize)>,
 }
@@ -26199,6 +26233,62 @@ impl Interpreter {
         }
     }
 
+    fn bind_struct_array_2d_parameter(
+        &self,
+        function_name: &str,
+        param: &Param,
+        arg_expr: &Expr,
+    ) -> CustResult<(Value, (usize, String), bool)> {
+        let ParamType::StructArray2D(expected_type, expected_columns) = &param.ty else {
+            return Err(CustError::new(
+                "internal aggregate two-dimensional array parameter type mismatch",
+            ));
+        };
+        let Expr::Var(argument_name) = arg_expr else {
+            return Err(CustError::new(format!(
+                "function '{function_name}' parameter '{}' requires a direct two-dimensional aggregate array argument",
+                param.name
+            )));
+        };
+        let (scope_id, storage_name) = self
+            .resolve_struct_array_2d_storage(argument_name)
+            .ok_or_else(|| {
+                CustError::new(format!(
+                    "function '{function_name}' parameter '{}' requires a two-dimensional aggregate array argument",
+                    param.name
+                ))
+            })?;
+        let value = self
+            .value_by_scope(scope_id, &storage_name)
+            .cloned()
+            .ok_or_else(|| CustError::new(format!("undefined variable '{storage_name}'")))?;
+        let Value::StructArray {
+            type_name,
+            dimensions: Some(dimensions),
+            read_only,
+            ..
+        } = &value
+        else {
+            return Err(CustError::new(format!(
+                "function '{function_name}' parameter '{}' requires a two-dimensional aggregate array argument",
+                param.name
+            )));
+        };
+        let columns = dimensions.1;
+        if type_name != expected_type || columns != *expected_columns {
+            return Err(CustError::new(format!(
+                "function '{function_name}' parameter '{}' expected a two-dimensional struct '{expected_type}' array with {expected_columns} columns",
+                param.name
+            )));
+        }
+        if (*read_only || self.pointer_expr_points_to_const(arg_expr)) && !param.points_to_const {
+            return Err(CustError::new(format!(
+                "cannot discard const qualifier from two-dimensional aggregate array argument '{argument_name}'"
+            )));
+        }
+        Ok((value, (scope_id, storage_name), param.points_to_const))
+    }
+
     fn call_function(&mut self, name: &str, arg_exprs: &[Expr]) -> CustResult<Option<ReturnValue>> {
         let Some(function) = self.functions.get(name).cloned() else {
             if self.has_character_classification_prototype(name) {
@@ -26385,6 +26475,8 @@ impl Interpreter {
             HashMap::from([("__func__".to_string(), Value::Array(function_name_array))]);
         let mut const_params = HashSet::new();
         let mut character_pointer_outputs = HashMap::new();
+        let mut struct_array_2d_aliases = HashMap::new();
+        let mut struct_array_2d_pointee_const = HashSet::new();
         for (param, arg_expr) in function.params.iter().zip(arg_exprs) {
             let arg = match param.kind {
                 ParamKind::Scalar => {
@@ -26397,12 +26489,24 @@ impl Interpreter {
                         ty,
                     }
                 }
+                ParamKind::StructArray2D => {
+                    let (value, owner, pointee_const) =
+                        self.bind_struct_array_2d_parameter(name, param, arg_expr)?;
+                    struct_array_2d_aliases.insert(param.name.clone(), owner);
+                    if pointee_const {
+                        struct_array_2d_pointee_const.insert(param.name.clone());
+                    }
+                    value
+                }
                 ParamKind::Pointer => {
                     let ty = match &param.ty {
                         ParamType::Void => PointeeType::Void,
                         ParamType::Scalar(ty) => PointeeType::Scalar(*ty),
                         ParamType::Struct(type_name) => PointeeType::Struct(type_name.clone()),
                         ParamType::Array2D(_, _) => {
+                            return Err(CustError::new("internal pointer parameter type mismatch"));
+                        }
+                        ParamType::StructArray2D(_, _) => {
                             return Err(CustError::new("internal pointer parameter type mismatch"));
                         }
                     };
@@ -26577,6 +26681,14 @@ impl Interpreter {
             .last_mut()
             .expect("function call always creates a parameter scope")
             .character_pointer_outputs = character_pointer_outputs;
+        self.scopes
+            .last_mut()
+            .expect("function call always creates a parameter scope")
+            .struct_array_2d_aliases = struct_array_2d_aliases;
+        self.scopes
+            .last_mut()
+            .expect("function call always creates a parameter scope")
+            .struct_array_2d_pointee_const = struct_array_2d_pointee_const;
         for param in &function.params {
             if param.is_qualified {
                 self.scopes
@@ -47211,6 +47323,8 @@ impl Interpreter {
             const_variables,
             qualified_pointer_variables: HashSet::new(),
             array2d_pointer_types: HashMap::new(),
+            struct_array_2d_aliases: HashMap::new(),
+            struct_array_2d_pointee_const: HashSet::new(),
             extern_row_pointer_arrays: HashSet::new(),
             extern_row_pointer_array_types: HashMap::new(),
         });
@@ -47263,7 +47377,9 @@ impl Interpreter {
             }) => *points_to_const,
             Some(Value::Array(array)) => array.borrow().read_only || self.is_const_variable(name),
             Some(Value::StructArray { read_only, .. }) => {
-                *read_only || self.is_const_variable(name)
+                *read_only
+                    || self.is_const_variable(name)
+                    || self.struct_array_2d_pointee_is_const(name)
             }
             _ => false,
         }
@@ -51449,10 +51565,7 @@ impl Interpreter {
                 return self.pointer_expr_points_to_const(index);
             }
             if let Some((name, _)) = self.direct_struct_array_2d_row(expr) {
-                return match self.find_variable(name) {
-                    Some(Value::StructArray { read_only, .. }) => *read_only,
-                    _ => false,
-                };
+                return self.pointer_variable_points_to_const(name);
             }
         }
         match expr {
@@ -53499,7 +53612,138 @@ impl Interpreter {
             .find_map(|scope| scope.enum_constants.get(name).copied())
     }
 
+    fn struct_array_2d_alias(&self, name: &str) -> Option<(usize, String)> {
+        for scope in self.scopes.iter().rev() {
+            if scope.extern_row_pointer_arrays.contains(name) {
+                return None;
+            }
+            if scope.values.contains_key(name)
+                || scope.static_local_ids.contains_key(name)
+                || scope.enum_constants.contains_key(name)
+            {
+                return scope.struct_array_2d_aliases.get(name).cloned();
+            }
+        }
+        None
+    }
+
+    fn resolve_struct_array_2d_storage(&self, name: &str) -> Option<(usize, String)> {
+        let mut current = name.to_string();
+        let mut current_scope_id = None;
+        let mut visited = HashSet::new();
+        loop {
+            let visit_key = (current_scope_id, current.clone());
+            if !visited.insert(visit_key) {
+                return None;
+            }
+            let alias = match current_scope_id {
+                Some(scope_id) => self
+                    .scopes
+                    .iter()
+                    .find(|scope| scope.id == scope_id)
+                    .and_then(|scope| {
+                        if scope.values.contains_key(&current)
+                            || scope.static_local_ids.contains_key(&current)
+                            || scope.enum_constants.contains_key(&current)
+                        {
+                            scope.struct_array_2d_aliases.get(&current).cloned()
+                        } else {
+                            None
+                        }
+                    }),
+                None => self.struct_array_2d_alias(&current),
+            };
+            if let Some((scope_id, target)) = alias {
+                current = target;
+                current_scope_id = Some(scope_id);
+                self.value_by_scope(scope_id, &current)?;
+                continue;
+            }
+            let scope_id = match current_scope_id {
+                Some(scope_id) => {
+                    let scope = self.scopes.iter().find(|scope| scope.id == scope_id)?;
+                    if scope.values.contains_key(&current) {
+                        Some(scope.id)
+                    } else {
+                        scope
+                            .static_local_ids
+                            .get(&current)
+                            .and_then(|id| self.static_locals.get(id))
+                            .map(|storage| storage.scope_id)
+                    }
+                }
+                None => self.find_variable_scope_id_without_alias(&current),
+            }?;
+            if self.value_by_scope(scope_id, &current).is_some() {
+                return Some((scope_id, current));
+            }
+            return None;
+        }
+    }
+
+    fn find_variable_scope_id_without_alias(&self, name: &str) -> Option<usize> {
+        for scope in self.scopes.iter().rev() {
+            if scope.extern_row_pointer_arrays.contains(name) {
+                return self
+                    .scopes
+                    .first()
+                    .filter(|global| global.values.contains_key(name))
+                    .map(|global| global.id);
+            }
+            if scope.values.contains_key(name) {
+                return Some(scope.id);
+            }
+            if let Some(storage) = scope
+                .static_local_ids
+                .get(name)
+                .and_then(|id| self.static_locals.get(id))
+            {
+                return Some(storage.scope_id);
+            }
+        }
+        None
+    }
+
+    fn struct_array_2d_pointee_is_const(&self, name: &str) -> bool {
+        for scope in self.scopes.iter().rev() {
+            if scope.values.contains_key(name)
+                || scope.static_local_ids.contains_key(name)
+                || scope.enum_constants.contains_key(name)
+            {
+                return scope.struct_array_2d_pointee_const.contains(name);
+            }
+        }
+        false
+    }
+
+    fn value_by_scope(&self, scope_id: usize, name: &str) -> Option<&Value> {
+        self.scopes
+            .iter()
+            .find(|scope| scope.id == scope_id)
+            .and_then(|scope| scope.values.get(name))
+            .or_else(|| self.static_value_by_scope(scope_id, name))
+    }
+
+    fn value_by_scope_mut(&mut self, scope_id: usize, name: &str) -> Option<&mut Value> {
+        let in_scopes = self
+            .scopes
+            .iter()
+            .find(|scope| scope.id == scope_id)
+            .is_some_and(|scope| scope.values.contains_key(name));
+        if in_scopes {
+            return self
+                .scopes
+                .iter_mut()
+                .find(|scope| scope.id == scope_id)
+                .and_then(|scope| scope.values.get_mut(name));
+        }
+        self.static_value_by_scope_mut(scope_id, name)
+    }
+
     fn find_variable(&self, name: &str) -> Option<&Value> {
+        if let Some((scope_id, target)) = self.struct_array_2d_alias(name) {
+            return self.value_by_scope(scope_id, &target);
+        }
         for scope in self.scopes.iter().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
@@ -53526,6 +53770,9 @@ impl Interpreter {
     }
 
     fn find_variable_mut(&mut self, name: &str) -> Option<&mut Value> {
+        if let Some((scope_id, target)) = self.struct_array_2d_alias(name) {
+            return self.value_by_scope_mut(scope_id, &target);
+        }
         let mut static_id = None;
         let mut extern_binding = false;
         for scope in self.scopes.iter().rev() {
@@ -56251,12 +56498,12 @@ impl Interpreter {
         column: &Expr,
     ) -> CustResult<PointerValue> {
         let index = self.checked_struct_array_2d_index(name, row, column)?;
-        let scope_id = self
-            .find_variable_scope_id(name)
+        let (scope_id, storage_name) = self
+            .find_variable_storage(name)
             .ok_or_else(|| CustError::new(format!("undefined variable '{name}'")))?;
         Ok(PointerValue::StructElement {
             scope_id,
-            name: name.to_string(),
+            name: storage_name,
             index,
         })
     }
@@ -56267,8 +56514,8 @@ impl Interpreter {
         row: &Expr,
     ) -> CustResult<PointerValue> {
         let row_start = self.checked_struct_array_2d_index(name, row, &Expr::Number(0))?;
-        let scope_id = self
-            .find_variable_scope_id(name)
+        let (scope_id, storage_name) = self
+            .find_variable_storage(name)
             .ok_or_else(|| CustError::new(format!("undefined variable '{name}'")))?;
         let columns = match self.find_variable(name) {
             Some(Value::StructArray {
@@ -56284,10 +56531,10 @@ impl Interpreter {
         let row_end = row_start
             .checked_add(columns)
             .ok_or_else(|| CustError::new("struct array row bound overflow"))?;
-        self.struct_array_pointer_at(scope_id, name, row_start as i64)?;
+        self.struct_array_pointer_at(scope_id, &storage_name, row_start as i64)?;
         Ok(PointerValue::StructArray2DRowElement {
             scope_id,
-            name: name.to_string(),
+            name: storage_name,
             index: row_start,
             row_start,
             row_end,
@@ -56374,6 +56621,32 @@ impl Interpreter {
                 .and_then(|id| self.static_locals.get(id))
             {
                 return Some(storage.scope_id);
+            }
+        }
+        None
+    }
+
+    fn find_variable_storage(&self, name: &str) -> Option<(usize, String)> {
+        if let Some(storage) = self.resolve_struct_array_2d_storage(name) {
+            return Some(storage);
+        }
+        for scope in self.scopes.iter().rev() {
+            if scope.extern_row_pointer_arrays.contains(name) {
+                return self
+                    .scopes
+                    .first()
+                    .filter(|global| global.values.contains_key(name))
+                    .map(|global| (global.id, name.to_string()));
+            }
+            if scope.values.contains_key(name) {
+                return Some((scope.id, name.to_string()));
+            }
+            if let Some(storage) = scope
+                .static_local_ids
+                .get(name)
+                .and_then(|id| self.static_locals.get(id))
+            {
+                return Some((storage.scope_id, name.to_string()));
             }
         }
         None
@@ -57831,6 +58104,11 @@ impl Interpreter {
         column: &Expr,
         rhs: &Expr,
     ) -> CustResult<ReturnValue> {
+        if self.pointer_variable_points_to_const(name) {
+            return Err(CustError::new(format!(
+                "cannot assign to const variable '{name}'"
+            )));
+        }
         let pointer = self.find_struct_array_2d_element_pointer(name, row, column)?;
         self.ensure_struct_pointer_target_mutable(&pointer)?;
         let (rhs_type, rhs_fields) = match self.eval_struct_expr(rhs)? {
@@ -72006,9 +72284,7 @@ impl Interpreter {
             return Ok(None);
         };
         let array_is_const = match self.find_variable(name) {
-            Some(Value::StructArray { read_only, .. }) => {
-                *read_only || self.is_const_variable(name)
-            }
+            Some(Value::StructArray { .. }) => self.pointer_variable_points_to_const(name),
             _ => false,
         };
         Ok(Some((pointer, *ty, *is_const || array_is_const)))

@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-26 — Adjusted 2D aggregate parameters
+
+- Parameters such as `struct T values[R][C]` use a dedicated parameter kind but
+  alias the caller's existing `Value::StructArray` storage; no host addresses or
+  copied row storage are introduced. Resolution follows aliases to the original
+  scope/storage name so pointer identity, expiry, and nested forwarding remain
+  bounded to the caller-owned object.
+- Pointee constness is tracked separately from the parameter slot. Element and
+  field mutation recheck the resolved owner, while row/column bounds and the
+  adjusted column width are validated before pointer formation.
+- Extracting `bind_struct_array_2d_parameter` out of `call_function` reduced
+  recursive host stack usage enough for the existing 256 KiB call-depth test to
+  pass without raising `MAX_CALL_DEPTH`. The native C11 fixture and full
+  host/Docker gate verify behavior.
+
 ## 2026-12-26 — Direct 2D aggregate row decay
 
 - Selected rows use a dedicated `PointerValue::StructArray2DRowElement` carrying
