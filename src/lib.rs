@@ -9631,7 +9631,7 @@ impl Parser {
         &mut self,
     ) -> CustResult<(String, TopLevelFunction, Option<Stmt>, bool)> {
         self.pending_inline_enum_constants = None;
-        let (mut return_type, leading_return_const, aggregate_row_return) =
+        let (mut return_type, leading_return_const, mut aggregate_row_return) =
             self.parse_function_return_type()?;
         let inline_return_enum_decl = self.take_pending_inline_enum_decl();
         let mut function_name_token = self.peek_located().clone();
@@ -9676,17 +9676,33 @@ impl Parser {
                 self.expect(Token::LBracket)?;
                 let columns = self.expect_array_len()?;
                 self.expect_closing_bracket_after("row-pointer function return type")?;
-                let ReturnType::Scalar(elem_type) = return_type else {
-                    return Err(Self::error_at(
-                        "row-pointer function returns require a scalar element type".to_string(),
-                        self.previous(),
-                    ));
-                };
-                return_type = ReturnType::Array2DPointer {
-                    elem_type,
-                    columns,
-                    points_to_const: leading_return_const,
-                };
+                match return_type {
+                    ReturnType::Scalar(elem_type) => {
+                        return_type = ReturnType::Array2DPointer {
+                            elem_type,
+                            columns,
+                            points_to_const: leading_return_const,
+                        };
+                    }
+                    ReturnType::Struct(type_name) => {
+                        return_type = ReturnType::Pointer {
+                            ty: PointeeType::Struct(type_name.clone()),
+                            points_to_const: leading_return_const,
+                        };
+                        aggregate_row_return = Some(Box::new(AggregateRowPointerReturn {
+                            type_name,
+                            columns,
+                            points_to_const: leading_return_const,
+                        }));
+                    }
+                    _ => {
+                        return Err(Self::error_at(
+                            "row-pointer function returns require a scalar or aggregate element type"
+                                .to_string(),
+                            self.previous(),
+                        ));
+                    }
+                }
             } else if self.check(&Token::LBracket) {
                 return Err(Self::error_at(
                     "array return types are not supported".to_string(),
@@ -52269,7 +52285,10 @@ impl Interpreter {
                 expr,
                 ..
             } => *points_to_const || self.pointer_expr_points_to_const(expr),
-            Expr::Deref(pointer) if self.array2d_row_pointer_element_type(pointer).is_some() => {
+            Expr::Deref(pointer)
+                if self.array2d_row_pointer_element_type(pointer).is_some()
+                    || self.aggregate_row_pointer_return_type(pointer).is_some() =>
+            {
                 self.pointer_expr_points_to_const(pointer)
             }
             Expr::Conditional {
@@ -54122,7 +54141,8 @@ impl Interpreter {
     }
 
     fn aggregate_row_pointer_return_type(&self, expr: &Expr) -> Option<(String, usize, bool)> {
-        if let Expr::Binary(left, BinaryOp::Add | BinaryOp::Sub, right) = expr {
+        if let Expr::Binary(left, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Subscript, right) = expr
+        {
             return self
                 .aggregate_row_pointer_return_type(left)
                 .or_else(|| self.aggregate_row_pointer_return_type(right));
@@ -62694,6 +62714,7 @@ impl Interpreter {
             Expr::Deref(pointer) => {
                 self.expr_is_character_pointer_output_value(pointer)
                     || self.array2d_row_pointer_element_type(pointer).is_some()
+                    || self.aggregate_row_pointer_return_type(pointer).is_some()
             }
             Expr::DerefSet { pointer, .. } => self.expr_is_character_pointer_output_value(pointer),
             Expr::Call { name, .. } => {

@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-27
 
+## 2026-12-27 — Direct aggregate row-pointer return declarators
+
+Enabled direct fixed 2D `struct`/`union` row-pointer returns using declarators
+such as `struct Pair (*get_row(void))[2]`. The slice covers prototypes,
+forwarding, direct subscripting, selected-row decay, row arithmetic,
+dereference decay, const-pointee writes, incompatible widths, bounds, expired
+owners, and non-evaluating `sizeof`. Seven focused regressions and two
+warning-free native C11 fixtures pass; formatting, strict Clippy, full Cargo
+tests, `c_compat`, and both Docker checks pass.
+
 ## 2026-12-27 — Typedef-backed aggregate row-pointer returns
 
 Enabled `typedef struct T Row[C]; Row *get_row(void)` for direct fixed 2D

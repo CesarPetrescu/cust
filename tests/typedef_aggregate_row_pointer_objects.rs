@@ -678,3 +678,145 @@ int main(void) {
     let error = interpret(source).expect_err("const pointer slot reassignment must fail");
     assert!(error.to_string().contains("const"), "{error}");
 }
+
+#[test]
+fn direct_aggregate_row_pointer_return_supports_direct_declarator() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+struct Pair (*get_row(void))[2] {
+    return values + 1;
+}
+int main(void) {
+    return get_row()[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(8));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_supports_prototype_and_forwarding() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+struct Pair (*get_row(void))[2];
+struct Pair (*forward_row(Row *row))[2] {
+    return row;
+}
+struct Pair (*get_row(void))[2] {
+    return values + 1;
+}
+int main(void) {
+    Row *row = forward_row(get_row());
+    return row[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(8));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_sizeof_is_non_evaluating() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair values[1][2] = {{{1, 2}, {3, 4}}};
+int marker;
+struct Pair (*get_row(void))[2] {
+    marker = 1;
+    return values;
+}
+int main(void) {
+    int row_size = sizeof(*get_row());
+    int element_size = sizeof(get_row()[0][1]);
+    if (marker != 0) return 3;
+    if (row_size != 2 * sizeof(struct Pair)) return 4;
+    if (element_size != sizeof(struct Pair)) return 5;
+    return 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_preserves_const_pointee() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair values[1][2] = {{{1, 2}, {3, 4}}};
+const struct Pair (*get_row(void))[2] {
+    return values;
+}
+int main(void) {
+    get_row()[0][0].x = 9;
+    return 0;
+}
+"#;
+    let error = interpret(source).expect_err("const returned row must reject writes");
+    assert!(error.to_string().contains("const"), "{error}");
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_rejects_incompatible_row_width() {
+    let source = r#"
+struct Pair { int x; int y; int z; };
+struct Pair values[1][3] = {{{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}};
+struct Pair (*get_row(void))[2] {
+    return values;
+}
+int main(void) {
+    return get_row()[0][0].x;
+}
+"#;
+    let error = interpret(source).expect_err("returned row width must match the declarator");
+    assert!(error.to_string().contains("incompatible"), "{error}");
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_preserves_bounds_and_owner_lifetime() {
+    let out_of_bounds = r#"
+struct Pair { int x; int y; };
+struct Pair values[1][2] = {{{1, 2}, {3, 4}}};
+struct Pair (*get_row(void))[2] {
+    return values;
+}
+int main(void) {
+    return get_row()[1][0].x;
+}
+"#;
+    let expired = r#"
+struct Pair { int x; int y; };
+struct Pair (*get_row(void))[2] {
+    struct Pair values[1][2] = {{{1, 2}, {3, 4}}};
+    return values;
+}
+int main(void) {
+    return get_row()[0][0].x;
+}
+"#;
+    assert!(
+        interpret(out_of_bounds)
+            .unwrap_err()
+            .to_string()
+            .contains("out of bounds")
+    );
+    assert!(
+        interpret(expired)
+            .unwrap_err()
+            .to_string()
+            .contains("scope")
+    );
+}
+
+#[test]
+fn direct_union_aggregate_row_pointer_return_supports_direct_declarator() {
+    let source = r#"
+union Number { int value; };
+union Number values[1][2] = {{{1}, {4}}};
+union Number (*get_row(void))[2] {
+    return values;
+}
+int main(void) {
+    return get_row()[0][1].value;
+}
+"#;
+    assert_eq!(interpret(source), Ok(4));
+}

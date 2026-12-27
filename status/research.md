@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-27 — Direct aggregate row-pointer return declarators
+
+- The direct declarator path mirrors the existing typedef-backed aggregate row
+  return metadata: `ReturnType::Pointer` carries the ordinary pointer type while
+  `AggregateRowPointerReturn` retains the aggregate name, column width, and
+  pointee constness. Runtime values continue to reuse checked
+  `StructArray2DRowElement` storage; no host addresses or native ABI layout are
+  introduced.
+- Metadata-only classification now recognizes subscripted returned rows and
+  dereference/pointer-value routes, preserving const and non-evaluation behavior.
+  The registered native fixtures return 8 (struct) and 4 (union). The complete
+  formatting, Clippy, Cargo, compiler-oracle, and Docker gate passes.
+
 ## 2026-12-27 — Typedef-backed aggregate row-pointer returns
 
 - Return metadata is carried separately from the ordinary pointer return type so

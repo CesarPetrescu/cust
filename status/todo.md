@@ -96,6 +96,16 @@ regressions and a registered warning-free native C11 fixture. The complete
 host/Docker gate passes. General row-pointer arrays, deeper derivatives, and
 aggregate row-pointer returns remain outside this slice.
 
+### Completed (2026-12-27) — Direct aggregate row-pointer return declarators
+
+Enabled direct fixed 2D `struct`/`union` row-pointer returns using declarators
+such as `struct Pair (*get_row(void))[2]`. Added seven focused regressions
+covering prototypes/forwarding, const writes, incompatible widths, bounds,
+expired owners, and non-evaluating `sizeof`, plus two warning-free native C11
+fixtures. Formatting, strict Clippy, full Cargo tests, `c_compat`, and both
+Docker checks pass. General pointer-to-array returns, aggregate-field returns,
+higher dimensions, and deeper derivatives remain excluded.
+
 ### Completed (2026-12-27) — Typedef-backed aggregate row-pointer returns
 
 Enabled `typedef struct T Row[C]; Row *get_row(void)` for direct fixed 2D

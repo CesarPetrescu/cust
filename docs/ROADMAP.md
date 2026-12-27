@@ -8,6 +8,19 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: direct aggregate row-pointer returns
+
+Direct fixed 2D `struct`/`union` row-pointer returns now accept declarators
+such as `struct Pair (*get_row(void))[2]` and `union Number (*get_row(void))[2]`,
+alongside the typedef-backed `Row *get_row(void)` form. Return evaluation,
+prototypes, forwarding, direct subscripting, selected-row decay, row arithmetic,
+dereference decay, and non-evaluating `sizeof` preserve aggregate type, row
+width, owner/path identity, const qualification, bounds, and lifetime checks.
+General pointer-to-array returns, aggregate-field returns, higher dimensions,
+and deeper pointer derivatives remain excluded. Added focused valid/invalid
+regressions and warning-free native C11 fixtures; the complete host/Docker gate
+passes.
+
 ## Completed semantic slice: direct 2D aggregate row decay
 
 Direct fixed `struct`/`union` `[rows][columns]` objects now decay a selected row
@@ -17,7 +30,7 @@ and embedded-array field access, bounded memory intrinsics, const/lifetime
 checks, flattened pointer identity, pointer arithmetic/subtraction, and valid
 one-past-row formation without dereference. Row boundaries remain enforced for
 field addresses and nested field decay; general row-pointer arrays, deeper
-pointer derivatives, and unrelated aggregate row-pointer returns remain separate
+pointer derivatives, and aggregate-field row-pointer returns remain separate
 boundaries. Added focused valid/invalid regressions and a warning-free native
 C11 fixture; the complete host and Docker gate passes.
 
