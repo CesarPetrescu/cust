@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-27 — Two-dimensional aggregate-field designators completed
+
+Direct and typedef-backed fixed 2D aggregate fields now accept chained element
+and row designators, with flattened storage, checked bounds, positional cursor
+preservation, and correct nonsquare typedef dimensions. Third and higher
+dimensions remain outside the slice. Five focused regressions and a registered
+native C11 fixture pass, along with the complete host/Docker gate.
+
 ## 2026-12-27 — Direct fixed 2D aggregate-array fields completed
 
 Direct fixed 2D `struct`/`union` fields, including typedef-backed declarations,

@@ -4,6 +4,14 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-27
 
+## 2026-12-27 — Two-dimensional aggregate-field designators
+
+Added direct and typedef-backed fixed 2D aggregate-field `.values[row][column]`
+and `.values[row]` initialization, checked bounds, positional continuation after
+row designators, and corrected nonsquare typedef row/column metadata. Added five
+focused regressions and a registered warning-free native C11 fixture. Formatting,
+strict Clippy, the complete Cargo suite, and both Docker checks pass.
+
 ## 2026-12-27 — Direct fixed 2D aggregate-array fields
 
 Completed parser/storage support and evaluation for direct fixed 2D aggregate

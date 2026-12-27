@@ -14568,6 +14568,82 @@ impl Parser {
                         replaces_whole_field: false,
                     }
                 }
+                StructFieldType::StructArray(element_type, _) if field.dimensions.is_some() => {
+                    let (rows, columns) = *field
+                        .dimensions
+                        .as_deref()
+                        .expect("dimensions checked above");
+                    let row = self.parse_array_designator_index_with_context_inner(
+                        &format!("struct array '{}' rows", field.name),
+                        rows,
+                        false,
+                    )?;
+                    if self.check(&Token::LBracket) {
+                        let column = self.parse_array_designator_index_with_context(
+                            &format!("struct array '{}' columns", field.name),
+                            columns,
+                        )?;
+                        self.expect_assign_after("struct array element designator")?;
+                        self.reject_missing_braced_initializer_element(&format!(
+                            "struct array field '{}' initializer",
+                            field.name
+                        ))?;
+                        let index = row
+                            .checked_mul(columns)
+                            .and_then(|base| base.checked_add(column))
+                            .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                        StructInitializer::StructArray {
+                            values: vec![StructArrayInitializer::Designated {
+                                index,
+                                value: self.parse_struct_initializer(element_type)?,
+                                replaces_whole_element: !self
+                                    .row_pointer_array_element_type_is_hidden(element_type),
+                            }],
+                            replaces_whole_field: false,
+                        }
+                    } else {
+                        self.expect_assign_after("struct array row designator")?;
+                        self.reject_missing_braced_initializer_element(&format!(
+                            "struct array field '{}' initializer",
+                            field.name
+                        ))?;
+                        let row_values = self.parse_struct_array_initializer(
+                            &field.name,
+                            element_type,
+                            columns,
+                        )?;
+                        let mut values = Vec::with_capacity(row_values.len());
+                        let mut next_column = 0usize;
+                        for initializer in row_values {
+                            match initializer {
+                                StructArrayInitializer::Element(element) => {
+                                    values.push(StructArrayInitializer::Designated {
+                                        index: row * columns + next_column,
+                                        value: element,
+                                        replaces_whole_element: true,
+                                    });
+                                    next_column += 1;
+                                }
+                                StructArrayInitializer::Designated {
+                                    index,
+                                    value,
+                                    replaces_whole_element,
+                                } => {
+                                    values.push(StructArrayInitializer::Designated {
+                                        index: row * columns + index,
+                                        value,
+                                        replaces_whole_element,
+                                    });
+                                    next_column = index + 1;
+                                }
+                            }
+                        }
+                        StructInitializer::StructArray {
+                            values,
+                            replaces_whole_field: false,
+                        }
+                    }
+                }
                 StructFieldType::StructArray(element_type, len) => {
                     let index = self.parse_array_designator_index_with_context(
                         &format!("array field '{}'", field.name),
@@ -15615,7 +15691,7 @@ impl Parser {
                             let len = alias_rows
                                 .checked_mul(columns)
                                 .ok_or_else(|| CustError::new("struct array size overflow"))?;
-                            dimensions = Some(Box::new((alias_rows, columns)));
+                            dimensions = Some(Box::new((columns, alias_rows)));
                             StructFieldType::StructArray(type_name, len)
                         }
                     }

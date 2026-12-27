@@ -29,6 +29,13 @@ Fixed the generic scalar/scalar `Subscript` match so an extra subscript through
 a returned row pointer is rejected in evaluated and unevaluated routes. The
 complete host/Docker gate passes.
 
+### Completed (2026-12-27) — Two-dimensional aggregate-field designators
+
+Added direct/typedef fixed 2D aggregate-field chained element and row
+designators with checked bounds, flattened storage, positional continuation,
+and corrected nonsquare typedef dimensions. Added five focused regressions and
+a registered native C11 fixture; the complete host/Docker gate passes.
+
 ### Next recommendation (2026-12-27)
 
 Define a bounded representation for whole row-pointer-array returns, preserving

@@ -1,6 +1,90 @@
 use cust::interpret;
 
 #[test]
+fn direct_2d_aggregate_field_supports_chained_element_designators() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Box { struct Pair values[2][3]; };
+int main(void) {
+    struct Box box = { .values[1][2] = {21, 22}, .values[0][1] = {3, 4} };
+    struct Pair *row = box.values[1];
+    row[0].x = 20;
+    return box.values[0][1].y + row[0].x + box.values[1][2].y;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(46));
+}
+
+#[test]
+fn direct_2d_aggregate_field_supports_row_designators() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Box { struct Pair values[2][3]; };
+int main(void) {
+    struct Box box = { .values[1] = {{1, 2}, [1] = {5, 6}, {7, 8}} };
+    return box.values[1][0].x + box.values[1][1].x + box.values[1][2].x;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(13));
+}
+
+#[test]
+fn direct_2d_aggregate_field_designator_bounds_are_checked() {
+    for (designator, expected) in [
+        (
+            ".values[2][0]",
+            "array designator index 2 out of bounds for struct array 'values' rows",
+        ),
+        (
+            ".values[0][3]",
+            "array designator index 3 out of bounds for struct array 'values' columns",
+        ),
+        (
+            ".values[0][0][0]",
+            "multidimensional array designators are not supported",
+        ),
+    ] {
+        let source = format!(
+            "struct Pair {{ int x; }}; struct Box {{ struct Pair values[2][3]; }}; int main(void) {{ struct Box box = {{ {designator} = {{1}} }}; return 0; }}"
+        );
+        let error = interpret(&source).unwrap_err().to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn direct_2d_aggregate_field_row_designators_preserve_positional_cursor() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Box { struct Pair values[2][4]; };
+int main(void) {
+    struct Box box = { .values[1] = {[2] = {9, 10}, {1, 2}} };
+    return box.values[1][2].x + box.values[1][3].x;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(10));
+}
+
+#[test]
+fn typedef_2d_aggregate_field_supports_nonsquare_chained_designators() {
+    let source = r#"
+typedef struct Pair { int x; int y; } Row[3];
+struct Box { Row values[2]; };
+int main(void) {
+    struct Box box = { .values[1][2] = {21, 22}, .values[0][1] = {3, 4} };
+    struct Pair *row = box.values[1];
+    row[0].x = 20;
+    return box.values[0][1].y + row[0].x + box.values[1][2].y;
+}
+"#;
+
+    assert_eq!(interpret(source), Ok(46));
+}
+
+#[test]
 fn direct_2d_aggregate_field_selected_row_decays_and_preserves_writes() {
     let source = r#"
 struct Pair { int x; int y; };

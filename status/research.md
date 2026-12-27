@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-27 — Two-dimensional aggregate-field designators
+
+- Direct and typedef-backed `StructArray` fields with explicit dimensions parse
+  the first designator bracket without the generic multidimensional rejection,
+  then select `row * columns + column` with checked arithmetic. Row designators
+  reuse the one-dimensional row parser and translate its cursor to flattened
+  element indexes.
+- For `typedef struct Pair Row[3]; struct Box { Row values[2]; };`, the dimensions
+  are `(rows, columns) == (2, 3)`, not `(3, 2)`. The native C11 compatibility
+  fixture checks the resulting initializer arithmetic without host ABI sizes.
+- Regression locations: `tests/direct_2d_aggregate_field_row_decay.rs` and
+  `tests/fixtures/compat/valid/direct_two_dimensional_aggregate_field_designators.c`.
+
 ## 2026-12-27 — Direct fixed 2D aggregate-array fields and recursion safety
 
 - The implementation keeps row metadata with the selected owner/path so row

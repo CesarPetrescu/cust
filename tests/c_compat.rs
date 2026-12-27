@@ -151,6 +151,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_adjusted_parameters.c",
     "tests/fixtures/compat/valid/two_dimensional_aggregate_type_queries.c",
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_designators.c",
+    "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_field_designators.c",
     "tests/fixtures/compat/valid/aggregate_assignment_expressions.c",
     "tests/fixtures/compat/valid/aggregate_array_compound_literals.c",
     "tests/fixtures/compat/valid/anonymous_aggregate_compound_literals.c",

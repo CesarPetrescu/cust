@@ -8,6 +8,16 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: two-dimensional aggregate-field designators
+
+Direct and typedef-backed fixed 2D `struct`/`union` fields now support
+`.values[row][column]` and `.values[row]` initialization with flattened element
+storage, checked bounds, row-relative positional continuation, and preserved
+whole-element flags. The typedef declarator shape now uses outer rows by alias
+columns for nonsquare fields. Third dimensions and other higher-dimensional
+forms remain excluded. Added five focused regressions and a warning-free
+native C11 fixture; the complete host/Docker gate passes.
+
 ## Completed semantic slice: direct fixed 2D aggregate-array fields
 
 Direct and typedef-backed fixed 2D `struct`/`union` fields such as

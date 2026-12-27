@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active implementation blocker remains for two-dimensional aggregate-field
+  designators. The final diff and added-line security review were performed
+  directly because independent delegation tooling was unavailable. Focused
+  tests, the native C11 compatibility fixture, formatting, strict Clippy, the
+  complete Cargo suite, and both Docker checks pass.
+
 - No active implementation blocker remains for direct fixed 2D aggregate-array
   fields. The continuation tree was verified at the base SHA; the final diff and
   added-line security review were performed directly because independent
