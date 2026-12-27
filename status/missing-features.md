@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-27 — Aggregate-field row-pointer returns completed
+
+Typedef/direct row-pointer field returns now have explicit valid and invalid
+coverage for owner/path/lifetime preservation, adjusted-parameter forwarding,
+row width, const discard/pointee const, nested paths, and non-evaluating
+`sizeof`. The generic scalar/scalar subscript type match now rejects an extra
+subscript through a returned row pointer instead of returning a scalar size.
+Twelve focused regressions and a registered native C11 fixture pass. Direct
+fixed 2D aggregate-array struct fields and whole row-pointer-array returns
+remain separate boundaries.
+
 ## 2026-12-27 — Adjusted aggregate row-pointer return safety completed
 
 Adjusted fixed 2D aggregate parameters now preserve caller-owned backing

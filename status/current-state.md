@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-27
 
+## 2026-12-27 — Aggregate-field row-pointer returns and subscript validation
+
+Added focused coverage for typedef/direct row-pointer fields, row-pointer array
+fields, nested paths, adjusted parameters, forwarding, const/lifetime safety,
+and non-evaluating `sizeof`. A native-oracle probe found that an extra
+subscript through a returned row pointer was accepted under `sizeof`; the
+generic scalar/scalar `Subscript` type match now rejects that invalid form in
+both evaluated and unevaluated routes. Twelve focused tests and a registered
+warning-free C11 fixture pass. Direct fixed 2D aggregate-array fields and whole
+row-pointer-array returns remain outside this slice. Final verification passed:
+formatting, strict Clippy, the complete Cargo suite, and both Docker checks.
+
 ## 2026-12-27 — Adjusted aggregate row-pointer return safety
 
 Completed the adjusted-parameter return slice with caller-owned backing

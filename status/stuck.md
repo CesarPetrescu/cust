@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for aggregate-field row-pointer
+  returns. The preserved continuation tree was verified at the base SHA; the
+  one-shot diff and added-line security review found no blocking findings.
+  Focused tests (12/12), `c_compat`, formatting, strict Clippy, the complete
+  Cargo suite, and both Docker checks pass.
+
 - No Cust implementation blocker remains for adjusted aggregate row-pointer
   return safety. The final diff was reviewed directly because independent
   delegation tooling was unavailable; focused tests, native GCC/Clang fixture

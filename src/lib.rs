@@ -35691,6 +35691,13 @@ impl Interpreter {
                             (DeclType::Array2DPointer { .. }, DeclType::Array2DPointer { .. }) => {
                                 Err(CustError::new("cannot add two pointers"))
                             }
+                            (DeclType::Scalar(_), DeclType::Scalar(_))
+                                if *op == BinaryOp::Subscript =>
+                            {
+                                Err(CustError::new(
+                                    "array subscript requires an array or pointer value",
+                                ))
+                            }
                             (DeclType::Scalar(left), DeclType::Scalar(right)) => {
                                 Ok(promoted_scalar(*left, *right))
                             }

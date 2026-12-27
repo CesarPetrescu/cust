@@ -12,12 +12,21 @@ byte-range findings while retaining whole-object semantics for direct 2D
 aggregate byte operations. Added focused regressions and a registered native
 fixture; the complete host/Docker gate passes.
 
+### Completed (2026-12-27) — Aggregate-field row-pointer returns
+
+Added twelve focused regressions and a registered native C11 fixture for
+field returns, forwarding, const/lifetime safety, and non-evaluating `sizeof`.
+Fixed the generic scalar/scalar `Subscript` match so an extra subscript through
+a returned row pointer is rejected in evaluated and unevaluated routes. The
+complete host/Docker gate passes.
+
 ### Next recommendation (2026-12-27)
 
-Evaluate aggregate-field row-pointer returns as a separate semantic slice,
-including owner/path/lifetime and adjusted-parameter forwarding acceptance
-tests. Do not expand general pointer, ABI, libc, or higher-dimensional behavior
-in the same change.
+Define a bounded representation for direct fixed 2D aggregate-array fields such
+as `struct Pair values[2][2]`, including parser/storage support, selected-row
+decay, ownership, const, bounds, and non-evaluating `sizeof`. Require a RED
+fixture and keep whole row-pointer-array returns and deeper pointer derivatives
+outside that slice.
 
 ### Completed (2026-12-26) — Typedef-backed aggregate row pointers
 

@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-27 — Aggregate-field row-pointer return subscript parity
+
+- A native C11 oracle rejects `select_row(&view)[0][0][0]` with “subscripted
+  value is neither array nor pointer”; Cust previously returned `Ok(8)` for the
+  same expression under `sizeof`.
+- The root cause was the generic non-evaluating type match accepting
+  `(DeclType::Scalar, DeclType::Scalar)` for `BinaryOp::Subscript`. The fix
+  rejects only that scalar/scalar subscript case; valid row decay, reverse
+  subscripts, arithmetic, const metadata, and owner/lifetime checks are
+  unchanged.
+- Regression locations: `tests/aggregate_field_row_pointer_returns.rs` and
+  `tests/fixtures/compat/valid/aggregate_row_pointer_field_returns.c`.
+
 ## 2026-12-27 — Adjusted aggregate row-pointer return boundaries
 
 - Direct 2D aggregate array variables used by bounded memory intrinsics denote
