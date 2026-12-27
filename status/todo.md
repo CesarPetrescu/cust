@@ -4,6 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-28) — Whole row-pointer-array returns
+
+Added hidden return/local declarations, forwarding, indexing, const and owner
+checks, incompatible-width diagnostics, and non-evaluating `sizeof` support for
+typedef-backed row-pointer arrays. Added 15 focused regressions and a native C11
+fixture; the complete host/Docker gate passes. Next: preserve the same owner,
+width, and qualification model for another bounded row-pointer family only after
+a reproducible semantic gap is identified; do not broaden deeper pointers.
+
 ### Completed (2026-12-27) — Direct fixed 2D aggregate-array fields
 
 Added direct/typedef fixed 2D aggregate-field parser, storage, evaluation, and

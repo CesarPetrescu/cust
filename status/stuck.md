@@ -4,6 +4,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active implementation blocker remains for whole row-pointer-array returns.
+  The continuation tree was verified at the base SHA, the final diff and
+  added-line security review found no blocking findings, and focused tests,
+  native C11 compatibility, formatting, strict Clippy, the complete Cargo suite,
+  and both Docker checks pass.
+
 - No active implementation blocker remains for two-dimensional aggregate-field
   designators. The final diff and added-line security review were performed
   directly because independent delegation tooling was unavailable. Focused

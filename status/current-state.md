@@ -2,7 +2,16 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-27
+Last updated: 2026-12-28
+
+## 2026-12-28 — Whole row-pointer-array returns
+
+Completed hidden row-pointer-array return/local declarations, forwarding,
+indexing, const slot/pointee preservation, bounds and owner-lifetime checks,
+incompatible-width and const-discard diagnostics, and non-evaluating `sizeof`
+classification. Added 15 focused regressions and a registered native C11
+fixture. Formatting, strict Clippy, the complete Cargo suite, and both Docker
+checks pass; the double row-typedef regression remains green.
 
 ## 2026-12-27 — Two-dimensional aggregate-field designators
 

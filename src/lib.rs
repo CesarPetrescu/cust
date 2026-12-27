@@ -785,6 +785,21 @@ enum TypeAlias {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NonConstTypedefQualifiers {
+    alias: bool,
+    pointer_pointee: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TypedefAliasQualifiers {
+    is_const: bool,
+    is_qualified: bool,
+    pointer_pointee_is_qualified: bool,
+    has_non_const_qualifier: bool,
+    pointer_pointee_has_non_const_qualifier: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DeclType {
     Void,
@@ -7397,6 +7412,8 @@ struct Parser {
     const_type_alias_scopes: Vec<HashSet<String>>,
     qualified_type_alias_scopes: Vec<HashSet<String>>,
     qualified_pointer_pointee_type_alias_scopes: Vec<HashSet<String>>,
+    non_const_qualified_type_alias_scopes: Vec<HashSet<String>>,
+    non_const_qualified_pointer_pointee_type_alias_scopes: Vec<HashSet<String>>,
     next_static_local_id: usize,
     next_aggregate_type_id: usize,
     next_scalar_compound_literal_id: usize,
@@ -7502,6 +7519,8 @@ impl Parser {
             const_type_alias_scopes: vec![HashSet::new()],
             qualified_type_alias_scopes: vec![HashSet::new()],
             qualified_pointer_pointee_type_alias_scopes: vec![HashSet::new()],
+            non_const_qualified_type_alias_scopes: vec![HashSet::new()],
+            non_const_qualified_pointer_pointee_type_alias_scopes: vec![HashSet::new()],
             next_static_local_id: 0,
             next_aggregate_type_id: 0,
             next_scalar_compound_literal_id: 0,
@@ -8083,6 +8102,32 @@ impl Parser {
                 aliases
                     .contains_key(name)
                     .then(|| qualified_pointee_aliases.contains(name))
+            })
+            .unwrap_or(false)
+    }
+
+    fn type_alias_pointer_pointee_has_non_const_qualifier(&self, name: &str) -> bool {
+        self.type_alias_scopes
+            .iter()
+            .zip(&self.non_const_qualified_pointer_pointee_type_alias_scopes)
+            .rev()
+            .find_map(|(aliases, qualified_aliases)| {
+                aliases
+                    .contains_key(name)
+                    .then(|| qualified_aliases.contains(name))
+            })
+            .unwrap_or(false)
+    }
+
+    fn type_alias_has_non_const_qualifier(&self, name: &str) -> bool {
+        self.type_alias_scopes
+            .iter()
+            .zip(&self.non_const_qualified_type_alias_scopes)
+            .rev()
+            .find_map(|(aliases, qualified_aliases)| {
+                aliases
+                    .contains_key(name)
+                    .then(|| qualified_aliases.contains(name))
             })
             .unwrap_or(false)
     }
@@ -8884,6 +8929,14 @@ impl Parser {
             Token::Ident(name) => self.type_alias_pointer_pointee_is_qualified(name),
             _ => false,
         };
+        let inherited_base_has_non_const_qualifier = match self.peek() {
+            Token::Ident(name) => self.type_alias_has_non_const_qualifier(name),
+            _ => false,
+        };
+        let inherited_pointer_pointee_has_non_const_qualifier = match self.peek() {
+            Token::Ident(name) => self.type_alias_pointer_pointee_has_non_const_qualifier(name),
+            _ => false,
+        };
         let (base_type, alias_context, anonymous_aggregate, leading_const) = if self
             .starts_typedef_aggregate_definition()
         {
@@ -8925,6 +8978,25 @@ impl Parser {
                     Token::Const | Token::Volatile | Token::Restrict | Token::Atomic
                 )
             });
+        let base_has_non_const_qualifier = inherited_base_has_non_const_qualifier
+            || self.tokens[base_start..self.pos].iter().any(|token| {
+                matches!(
+                    token.kind,
+                    Token::Volatile | Token::Restrict | Token::Atomic
+                )
+            });
+        let base_pointer_pointee_has_non_const_qualifier =
+            inherited_pointer_pointee_has_non_const_qualifier
+                || self.tokens[base_start..self.pos].iter().any(|token| {
+                    matches!(
+                        token.kind,
+                        Token::Volatile | Token::Restrict | Token::Atomic
+                    )
+                });
+        let non_const_qualifiers = NonConstTypedefQualifiers {
+            alias: base_has_non_const_qualifier,
+            pointer_pointee: base_pointer_pointee_has_non_const_qualifier,
+        };
         if matches!(base_type, DeclType::Void) {
             return Err(Self::error_at(
                 "void typedef aliases are not supported".to_string(),
@@ -8933,27 +9005,15 @@ impl Parser {
         }
 
         loop {
-            let (
-                alias_name,
-                alias,
-                alias_is_const,
-                alias_is_qualified,
-                alias_pointer_pointee_is_qualified,
-            ) = self.parse_typedef_declarator(
+            let (alias_name, alias, qualifiers) = self.parse_typedef_declarator(
                 base_type.clone(),
                 leading_const,
                 base_is_qualified,
                 inherited_pointer_pointee_qualified,
+                non_const_qualifiers,
                 alias_context,
             )?;
-            self.register_typedef_alias(
-                alias_name,
-                alias,
-                alias_is_const,
-                alias_is_qualified,
-                alias_pointer_pointee_is_qualified,
-                anonymous_aggregate,
-            )?;
+            self.register_typedef_alias(alias_name, alias, qualifiers, anonymous_aggregate)?;
             if !self.matches(&Token::Comma) {
                 break;
             }
@@ -8979,8 +9039,9 @@ impl Parser {
         leading_const: bool,
         base_is_qualified: bool,
         base_pointer_pointee_is_qualified: bool,
+        non_const_qualifiers: NonConstTypedefQualifiers,
         alias_context: &str,
-    ) -> CustResult<(String, TypeAlias, bool, bool, bool)> {
+    ) -> CustResult<(String, TypeAlias, TypedefAliasQualifiers)> {
         if self.check(&Token::LParen) && matches!(self.peek_next(), Token::Star) {
             if self.parenthesized_pointer_declarator_is_function_at(self.pos) {
                 return Err(Self::error_at(
@@ -8991,8 +9052,16 @@ impl Parser {
             if let DeclType::Scalar(elem_type) = base_type {
                 self.expect(Token::LParen)?;
                 self.expect(Token::Star)?;
+                let post_star_start = self.pos;
                 let post_star_qualified = self.leading_type_qualifier_token().is_some();
                 let post_star_const = self.consume_type_qualifiers();
+                let post_star_has_non_const_qualifier =
+                    self.tokens[post_star_start..self.pos].iter().any(|token| {
+                        matches!(
+                            token.kind,
+                            Token::Volatile | Token::Restrict | Token::Atomic
+                        )
+                    });
                 let alias_name = self.parse_declarator_name(alias_context)?;
                 self.expect_closing_paren_after("pointer-to-row typedef declarator")?;
                 self.expect(Token::LBracket)?;
@@ -9012,9 +9081,14 @@ impl Parser {
                         columns,
                         points_to_const: leading_const,
                     },
-                    post_star_const,
-                    post_star_qualified,
-                    base_is_qualified,
+                    TypedefAliasQualifiers {
+                        is_const: post_star_const,
+                        is_qualified: post_star_qualified,
+                        pointer_pointee_is_qualified: base_is_qualified,
+                        has_non_const_qualifier: post_star_has_non_const_qualifier,
+                        pointer_pointee_has_non_const_qualifier: non_const_qualifiers
+                            .pointer_pointee,
+                    },
                 ));
             }
             return Err(Self::error_at(
@@ -9048,9 +9122,17 @@ impl Parser {
                 self.peek_located(),
             ));
         }
+        let post_star_start = self.pos;
         let post_star_qualified =
             has_explicit_star && self.leading_type_qualifier_token().is_some();
         let post_star_const = has_explicit_star && self.consume_type_qualifiers();
+        let post_star_has_non_const_qualifier = has_explicit_star
+            && self.tokens[post_star_start..self.pos].iter().any(|token| {
+                matches!(
+                    token.kind,
+                    Token::Volatile | Token::Restrict | Token::Atomic
+                )
+            });
         let alias_name = self.parse_declarator_name(alias_context)?;
         let mut alias = if has_explicit_star {
             match base_type {
@@ -9188,12 +9270,28 @@ impl Parser {
         } else {
             base_pointer_pointee_is_qualified
         };
+        let alias_has_non_const_qualifier = if has_explicit_star {
+            post_star_has_non_const_qualifier
+        } else {
+            non_const_qualifiers.alias
+        };
+        let alias_pointer_pointee_has_non_const_qualifier =
+            if matches!(alias, TypeAlias::PointerOutput(_)) {
+                non_const_qualifiers.alias || non_const_qualifiers.pointer_pointee
+            } else {
+                non_const_qualifiers.pointer_pointee
+            };
         Ok((
             alias_name,
             alias,
-            alias_is_const,
-            alias_is_qualified,
-            alias_pointer_pointee_is_qualified,
+            TypedefAliasQualifiers {
+                is_const: alias_is_const,
+                is_qualified: alias_is_qualified,
+                pointer_pointee_is_qualified: alias_pointer_pointee_is_qualified,
+                has_non_const_qualifier: alias_has_non_const_qualifier,
+                pointer_pointee_has_non_const_qualifier:
+                    alias_pointer_pointee_has_non_const_qualifier,
+            },
         ))
     }
 
@@ -9201,9 +9299,7 @@ impl Parser {
         &mut self,
         alias_name: String,
         alias: TypeAlias,
-        alias_is_const: bool,
-        alias_is_qualified: bool,
-        alias_pointer_pointee_is_qualified: bool,
+        qualifiers: TypedefAliasQualifiers,
         anonymous_aggregate: bool,
     ) -> CustResult<()> {
         let anonymous_type_name = match (anonymous_aggregate, &alias) {
@@ -9225,26 +9321,38 @@ impl Parser {
                 "typedef alias '{alias_name}' already declared"
             )));
         }
-        if alias_is_const {
+        if qualifiers.is_const {
             let const_scope = self
                 .const_type_alias_scopes
                 .last_mut()
                 .expect("parser always has a const typedef scope");
             const_scope.insert(alias_name.clone());
         }
-        if alias_is_qualified {
+        if qualifiers.is_qualified {
             let qualified_scope = self
                 .qualified_type_alias_scopes
                 .last_mut()
                 .expect("parser always has a qualified typedef scope");
             qualified_scope.insert(alias_name.clone());
         }
-        if alias_pointer_pointee_is_qualified {
+        if qualifiers.pointer_pointee_is_qualified {
             let qualified_pointee_scope = self
                 .qualified_pointer_pointee_type_alias_scopes
                 .last_mut()
                 .expect("parser always has a qualified pointer-pointee typedef scope");
-            qualified_pointee_scope.insert(alias_name);
+            qualified_pointee_scope.insert(alias_name.clone());
+        }
+        if qualifiers.has_non_const_qualifier {
+            self.non_const_qualified_type_alias_scopes
+                .last_mut()
+                .expect("parser always has a non-const qualifier typedef scope")
+                .insert(alias_name.clone());
+        }
+        if qualifiers.pointer_pointee_has_non_const_qualifier {
+            self.non_const_qualified_pointer_pointee_type_alias_scopes
+                .last_mut()
+                .expect("parser always has a non-const pointer-pointee typedef scope")
+                .insert(alias_name);
         }
         Ok(())
     }
@@ -9947,6 +10055,15 @@ impl Parser {
             Token::Ident(alias) => self.type_alias_pointer_pointee_is_qualified(alias),
             _ => false,
         };
+        let return_type_alias_has_non_const_qualifier = match &return_type_alias_token.kind {
+            Token::Ident(alias) => self.type_alias_has_non_const_qualifier(alias),
+            _ => false,
+        };
+        let return_type_alias_pointee_has_non_const_qualifier = match &return_type_alias_token.kind
+        {
+            Token::Ident(alias) => self.type_alias_pointer_pointee_has_non_const_qualifier(alias),
+            _ => false,
+        };
         let (leading_const, decl_type) =
             self.parse_const_qualified_decl_type("function return type")?;
         let mut return_type_brace_depth = 0usize;
@@ -9969,6 +10086,14 @@ impl Parser {
                     }
                     _ => None,
                 });
+        let return_type_has_non_const_qualifier = self.tokens[return_type_start..self.pos]
+            .iter()
+            .any(|token| {
+                matches!(
+                    token.kind,
+                    Token::Volatile | Token::Restrict | Token::Atomic
+                )
+            });
         if self.matches(&Token::Star) {
             if let DeclType::Array(PointeeType::Struct(type_name), columns) = &decl_type {
                 self.consume_type_qualifiers();
@@ -10002,6 +10127,45 @@ impl Parser {
             }
             let first_star_qualifier = self.leading_type_qualifier_token();
             self.consume_type_qualifiers();
+            if let DeclType::Array2DPointer {
+                elem_type,
+                columns,
+                points_to_const,
+            } = &decl_type
+                && *elem_type != CType::Double
+            {
+                if return_type_alias_has_non_const_qualifier
+                    || (return_type_alias_pointee_is_qualified && !*points_to_const)
+                    || return_type_alias_pointee_has_non_const_qualifier
+                    || return_type_has_non_const_qualifier
+                    || first_star_qualifier.is_some()
+                {
+                    return Err(Self::error_at(
+                        "qualified row pointer array return types are not supported".to_string(),
+                        &return_type_alias_token,
+                    ));
+                }
+                if self.check(&Token::Star) {
+                    return Err(Self::error_at(
+                        "pointer-to-pointer return types are not supported".to_string(),
+                        self.peek_located(),
+                    ));
+                }
+                let type_name = self.make_row_pointer_array_type(
+                    *elem_type,
+                    *columns,
+                    leading_const,
+                    *points_to_const,
+                );
+                return Ok((
+                    ReturnType::Pointer {
+                        ty: PointeeType::Struct(type_name),
+                        points_to_const: false,
+                    },
+                    false,
+                    None,
+                ));
+            }
             let pointer_output = match &decl_type {
                 DeclType::Scalar(pointee) if self.check(&Token::Star) => {
                     self.advance();
@@ -10869,6 +11033,10 @@ impl Parser {
         self.qualified_type_alias_scopes.push(HashSet::new());
         self.qualified_pointer_pointee_type_alias_scopes
             .push(HashSet::new());
+        self.non_const_qualified_type_alias_scopes
+            .push(HashSet::new());
+        self.non_const_qualified_pointer_pointee_type_alias_scopes
+            .push(HashSet::new());
         self.enum_type_scopes.push(HashSet::new());
         self.enum_constant_scopes.push(HashMap::new());
         self.aggregate_type_scopes.push(HashMap::new());
@@ -10894,6 +11062,9 @@ impl Parser {
         self.enum_constant_scopes.pop();
         self.enum_type_scopes.pop();
         self.qualified_pointer_pointee_type_alias_scopes.pop();
+        self.non_const_qualified_type_alias_scopes.pop();
+        self.non_const_qualified_pointer_pointee_type_alias_scopes
+            .pop();
         self.qualified_type_alias_scopes.pop();
         self.const_type_alias_scopes.pop();
         self.type_alias_scopes.pop();
@@ -11799,6 +11970,14 @@ impl Parser {
             Token::Ident(name) => self.type_alias_pointer_pointee_is_qualified(name),
             _ => false,
         };
+        let declaration_alias_has_non_const_qualifier = match &declaration_type_token.kind {
+            Token::Ident(name) => self.type_alias_has_non_const_qualifier(name),
+            _ => false,
+        };
+        let declaration_alias_pointee_has_non_const_qualifier = match &declaration_type_token.kind {
+            Token::Ident(name) => self.type_alias_pointer_pointee_has_non_const_qualifier(name),
+            _ => false,
+        };
         let declaration_type_start = self.pos;
         let (leading_const, decl_type) =
             self.parse_const_qualified_decl_type("declaration type")?;
@@ -11811,6 +11990,15 @@ impl Parser {
                 )
             })
             .cloned();
+        let declaration_type_has_non_const_qualifier = self.tokens
+            [declaration_type_start..self.pos]
+            .iter()
+            .any(|token| {
+                matches!(
+                    token.kind,
+                    Token::Volatile | Token::Restrict | Token::Atomic
+                )
+            });
         let declaration_base_qualifier =
             if declaration_alias_is_qualified || declaration_alias_pointee_is_qualified {
                 Some(declaration_type_token.clone())
@@ -11931,6 +12119,75 @@ impl Parser {
                 init,
                 is_const: post_star_const,
                 dimensions: None,
+            });
+        }
+        if has_explicit_star
+            && let DeclType::Array2DPointer {
+                elem_type,
+                columns,
+                points_to_const,
+            } = &decl_type
+            && *elem_type != CType::Double
+        {
+            if declaration_alias_has_non_const_qualifier
+                || declaration_alias_pointee_has_non_const_qualifier
+                || declaration_type_has_non_const_qualifier
+                || post_star_qualifier.is_some()
+            {
+                return Err(Self::error_at(
+                    "qualified row pointer array pointer declarations are not supported"
+                        .to_string(),
+                    &declaration_type_token,
+                ));
+            }
+            if self.check(&Token::Star) {
+                return Err(Self::error_at(
+                    "pointer-to-pointer declarations are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            let name = self.parse_declarator_name("row pointer array pointer name after '*'")?;
+            if self.check(&Token::LBracket) {
+                return Err(Self::error_at(
+                    "pointer array declarations are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            let type_name = self.make_row_pointer_array_type(
+                *elem_type,
+                *columns,
+                leading_const,
+                *points_to_const,
+            );
+            let expr = if self.matches(&Token::Assign) {
+                self.last_decl_had_initializer = true;
+                self.reject_missing_declaration_initializer_expr(
+                    "row pointer array pointer declaration",
+                )?;
+                self.parse_assignment_expr()?
+            } else if matches!(self.peek(), Token::Semi | Token::Comma) {
+                Expr::Number(0)
+            } else {
+                self.expect_assign_after("row pointer array pointer declaration")?;
+                unreachable!("expect_assign_after only returns Ok after consuming '='");
+            };
+            if self.check(&Token::Comma) {
+                return Err(Self::error_at(
+                    "row pointer array pointer declaration lists are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            if require_semi {
+                self.expect_semicolon_after("row pointer array pointer declaration")?;
+            }
+            return Ok(Stmt::PointerDecl {
+                name,
+                ty: PointeeType::Struct(type_name),
+                expr,
+                is_const: post_star_const,
+                points_to_const: false,
+                is_qualified: declaration_alias_pointee_is_qualified,
+                row_columns: None,
             });
         }
         let pointer_output_pointee = match &decl_type {
@@ -20456,6 +20713,10 @@ impl Parser {
         self.qualified_type_alias_scopes.push(HashSet::new());
         self.qualified_pointer_pointee_type_alias_scopes
             .push(HashSet::new());
+        self.non_const_qualified_type_alias_scopes
+            .push(HashSet::new());
+        self.non_const_qualified_pointer_pointee_type_alias_scopes
+            .push(HashSet::new());
         self.enum_type_scopes.push(HashSet::new());
         self.enum_constant_scopes.push(HashMap::new());
         self.aggregate_type_scopes.push(HashMap::new());
@@ -20569,6 +20830,9 @@ impl Parser {
         self.enum_constant_scopes.pop();
         self.enum_type_scopes.pop();
         self.qualified_pointer_pointee_type_alias_scopes.pop();
+        self.non_const_qualified_type_alias_scopes.pop();
+        self.non_const_qualified_pointer_pointee_type_alias_scopes
+            .pop();
         self.qualified_type_alias_scopes.pop();
         self.const_type_alias_scopes.pop();
         self.type_alias_scopes.pop();
@@ -23737,6 +24001,7 @@ impl Parser {
                 Ok(self.row_pointer_array_expr_type_name(expr).is_some())
             }
             Expr::Binary(..)
+            | Expr::Call { .. }
             | Expr::GenericSelection { .. }
             | Expr::AggregateFieldGet { .. }
             | Expr::AddressOfArray { .. } => {
@@ -52652,6 +52917,12 @@ impl Interpreter {
                 }),
             Expr::StructPtrGet { pointer, fields } => {
                 match self.struct_pointer_expr_field_metadata(pointer, fields) {
+                    Ok(Some((StructFieldType::StructArray(type_name, _), _, _)))
+                        if row_pointer_array_type_parts(&self.struct_types, &type_name)
+                            .is_some() =>
+                    {
+                        self.pointer_expr_points_to_const(pointer)
+                    }
                     Ok(Some((StructFieldType::Pointer(_), _, points_to_const))) => points_to_const,
                     Ok(Some((
                         StructFieldType::Array(_, _)
@@ -52681,6 +52952,11 @@ impl Interpreter {
             Expr::StructPtrArrayGet {
                 pointer, fields, ..
             } => match self.struct_pointer_expr_field_metadata(pointer, fields) {
+                Ok(Some((StructFieldType::StructArray(type_name, _), _, _)))
+                    if row_pointer_array_type_parts(&self.struct_types, &type_name).is_some() =>
+                {
+                    self.pointer_expr_points_to_const(pointer)
+                }
                 Ok(Some((StructFieldType::Pointer(_), _, points_to_const))) => points_to_const,
                 Ok(Some((
                     StructFieldType::Array(_, _)
@@ -52699,6 +52975,11 @@ impl Interpreter {
             Expr::AddressOfStructPtrArrayField {
                 pointer, fields, ..
             } => match self.struct_pointer_expr_field_metadata(pointer, fields) {
+                Ok(Some((StructFieldType::StructArray(type_name, _), _, _)))
+                    if row_pointer_array_type_parts(&self.struct_types, &type_name).is_some() =>
+                {
+                    self.pointer_expr_points_to_const(pointer)
+                }
                 Ok(Some((StructFieldType::Pointer(_), _, points_to_const))) => points_to_const,
                 Ok(Some((
                     StructFieldType::Array(_, _)
@@ -54094,9 +54375,12 @@ impl Interpreter {
             return Err(CustError::new("incompatible row pointer array row type"));
         }
         if expected.points_to_const != actual.points_to_const {
-            return Err(CustError::new(
-                "incompatible row pointer array pointee qualification",
-            ));
+            let message = if actual.points_to_const {
+                "cannot discard const qualifier from row pointer array pointee"
+            } else {
+                "incompatible row pointer array pointee const qualification"
+            };
+            return Err(CustError::new(message));
         }
         if actual.slot_is_const && !expected.slot_is_const {
             return Err(CustError::new(

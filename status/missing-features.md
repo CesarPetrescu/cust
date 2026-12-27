@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Whole row-pointer-array returns completed
+
+Typedef-backed row-pointer-array returns and local pointer declarations now
+preserve row width, owner/path identity, slot and pointee constness, bounds,
+and non-evaluating type queries. Non-const qualified forms and deeper pointer
+derivatives remain explicit unsupported boundaries. Fifteen focused regressions
+and a native C11 compatibility fixture pass with the complete host/Docker gate.
+
 ## 2026-12-27 — Two-dimensional aggregate-field designators completed
 
 Direct and typedef-backed fixed 2D aggregate fields now accept chained element

@@ -2,6 +2,17 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Whole row-pointer-array returns
+
+- Reuse synthesized aggregate metadata for hidden row-pointer-array pointer
+  returns and declarations so return conversion, local binding, forwarding,
+  indexing, and unevaluated type queries share row width and qualification.
+- Keep slot constness separate from pointee constness. Reject non-const
+  volatile/restrict/`_Atomic` qualification and deeper derivatives rather than
+  silently dropping them; preserve the existing double row-typedef boundary.
+- The native C11 fixture is only an external oracle. Cust's deterministic
+  sizes and interpreter-owned storage remain authoritative.
+
 ## 2026-12-27 — Two-dimensional aggregate-field designators
 
 - Direct and typedef-backed `StructArray` fields with explicit dimensions parse

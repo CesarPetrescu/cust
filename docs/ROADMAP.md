@@ -8,6 +8,18 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: whole row-pointer-array returns
+
+Typedef-backed row-pointer arrays such as `RowPtr *select_rows(...)` now support
+hidden return and local pointer declarations, forwarding, indexing, const slot
+and pointee preservation, bounds and owner-lifetime checks, incompatible-width
+and const-discard diagnostics, and non-evaluating `sizeof` call/index
+classification. Qualified non-const and deeper-pointer derivatives remain
+outside this slice. Added 15 focused regressions, a warning-free native C11
+fixture, and implementation notes; the complete host/Docker gate passes. See
+[`references/cust-whole-row-pointer-array-returns.md`](../references/cust-whole-row-pointer-array-returns.md)
+for the representation and boundary.
+
 ## Completed semantic slice: two-dimensional aggregate-field designators
 
 Direct and typedef-backed fixed 2D `struct`/`union` fields now support
