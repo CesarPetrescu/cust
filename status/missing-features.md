@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-27 — Adjusted aggregate row-pointer return safety completed
+
+Adjusted fixed 2D aggregate parameters now preserve caller-owned backing
+storage and static-local ownership through direct, typedef, and forwarded row
+pointer returns. Selected rows cannot be silently upgraded to row-array
+pointers, and byte operations on returned rows remain row-local. Direct whole
+2D aggregate arrays retain their whole-object memory-intrinsic range.
+General pointer, ABI, libc, host-address, and higher-dimension behavior remain
+outside this slice.
+
 ## 2026-12-27 — Direct aggregate row-pointer returns completed
 
 Direct declarators such as `struct Pair (*get_row(void))[2]` and the matching

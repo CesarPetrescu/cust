@@ -695,6 +695,149 @@ int main(void) {
 }
 
 #[test]
+fn direct_aggregate_row_pointer_return_preserves_adjusted_parameter_caller_storage() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair (*get_row(struct Pair values[2][2]))[2] {
+    return values + 1;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return get_row(storage)[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(8));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_preserves_static_caller_storage() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair (*get_row(struct Pair values[2][2]))[2] {
+    return values + 1;
+}
+struct Pair (*make_row(void))[2] {
+    static struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return get_row(storage);
+}
+int main(void) {
+    return make_row()[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(8));
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_return_preserves_adjusted_parameter_forwarding() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+Row *get_row(struct Pair values[2][2]) {
+    return values;
+}
+Row *forward_row(struct Pair values[2][2]) {
+    return get_row(values);
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return forward_row(storage)[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(4));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_preserves_const_and_non_evaluating_sizeof() {
+    let source = r#"
+struct Pair { int x; int y; };
+int marker;
+const struct Pair (*get_row(struct Pair values[2][2]))[2] {
+    marker = 1;
+    return values;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    if (sizeof(*get_row(storage)) != 2 * sizeof(struct Pair)) return 1;
+    if (marker != 0) return 2;
+    const struct Pair *row = get_row(storage)[0];
+    if (marker != 1) return 3;
+    if (row->y != 2) return 4;
+    return 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_rejects_adjusted_parameter_const_pointee_write() {
+    let source = r#"
+struct Pair { int x; int y; };
+const struct Pair (*get_row(struct Pair values[2][2]))[2] {
+    return values;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    get_row(storage)[0][0].x = 9;
+    return 0;
+}
+"#;
+    let error = interpret(source).expect_err("const returned rows must protect their elements");
+    assert!(error.to_string().contains("const"), "{error}");
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_preserves_expired_caller_owner() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair (*get_row(struct Pair values[2][2]))[2] {
+    return values;
+}
+struct Pair (*make_row(void))[2] {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return get_row(storage);
+}
+int main(void) {
+    return make_row()[0][0].x;
+}
+"#;
+    let error = interpret(source).expect_err("the caller's local storage must expire");
+    let message = error.to_string();
+    assert!(
+        message.contains("out-of-scope") && message.contains("storage"),
+        "{error}"
+    );
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_rejects_adjusted_parameter_width_and_type_mismatch() {
+    let wrong_width = r#"
+struct Pair { int x; int y; int z; };
+struct Pair (*get_row(struct Pair values[2][3]))[2] {
+    return values;
+}
+int main(void) {
+    struct Pair values[2][3] = {{{1, 2, 3}, {4, 5, 6}}, {{7, 8, 9}, {10, 11, 12}}};
+    return get_row(values)[0][0].x;
+}
+"#;
+    let wrong_type = r#"
+struct Pair { int x; int y; };
+struct Other { int x; int y; };
+struct Other (*get_row(struct Pair values[2][2]))[2] {
+    return values;
+}
+int main(void) {
+    struct Pair values[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return get_row(values)[0][0].x;
+}
+"#;
+    for source in [wrong_width, wrong_type] {
+        let error = interpret(source).expect_err("incompatible row storage must be rejected");
+        assert!(error.to_string().contains("incompatible"), "{error}");
+    }
+}
+
+#[test]
 fn direct_aggregate_row_pointer_return_supports_prototype_and_forwarding() {
     let source = r#"
 struct Pair { int x; int y; };
@@ -819,4 +962,96 @@ int main(void) {
 }
 "#;
     assert_eq!(interpret(source), Ok(4));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_adjusted_parameter_allows_one_past_row() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair (*get_row(struct Pair values[2][1]))[1] {
+    return values + 2;
+}
+int main(void) {
+    struct Pair storage[2][1] = {{{1, 2}}, {{3, 4}}};
+    return get_row(storage) == 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_adjusted_parameter_rejects_invalid_intermediate_offset() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair (*get_row(struct Pair values[2][2]))[2] {
+    return (values + 3) - 2;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    return get_row(storage)[0][0].x;
+}
+"#;
+    let error = interpret(source).expect_err("an invalid intermediate row offset must be rejected");
+    assert!(error.to_string().contains("out of bounds"), "{error}");
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_decay_cannot_cross_row_boundary() {
+    let source = r#"
+struct Pair { int x; int y; };
+struct Pair (*get_row(struct Pair values[2][2]))[2] {
+    return values;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    struct Pair *row = get_row(storage)[0];
+    row[2].x = 9;
+    return storage[1][0].x;
+}
+"#;
+    let error = interpret(source).expect_err("returned row decay must retain row bounds");
+    assert!(error.to_string().contains("out of bounds"), "{error}");
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_rejects_selected_row_reupgrade() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+Row *get_row(struct Pair values[2][2]) {
+    return values;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    Row *row = get_row(storage)[0];
+    return row[0][0].x;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("a selected row decays to a struct pointer, not a row-array pointer");
+    assert!(error.to_string().contains("incompatible"), "{error}");
+}
+
+#[test]
+fn direct_aggregate_row_pointer_return_byte_range_stays_within_row_array() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+Row *get_row(struct Pair values[2][2]) {
+    return values;
+}
+int main(void) {
+    struct Pair storage[2][2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    Row *row = get_row(storage);
+    memset(row, 0, 3 * sizeof(struct Pair));
+    return storage[0][0].x;
+}
+"#;
+    let error =
+        interpret(source).expect_err("a row-array byte range cannot extend into the next row");
+    assert!(
+        error.to_string().contains("requires") && error.to_string().contains("available"),
+        "{error}"
+    );
 }

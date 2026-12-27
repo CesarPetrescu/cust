@@ -145,6 +145,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/typedef_aggregate_row_pointer_objects.c",
     "tests/fixtures/compat/valid/direct_aggregate_row_pointer_return.c",
     "tests/fixtures/compat/valid/direct_union_aggregate_row_pointer_return.c",
+    "tests/fixtures/compat/valid/adjusted_aggregate_row_pointer_returns.c",
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_adjusted_parameters.c",
     "tests/fixtures/compat/valid/two_dimensional_aggregate_type_queries.c",
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_designators.c",

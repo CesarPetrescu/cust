@@ -2,6 +2,16 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-27 — Adjusted aggregate row-pointer return boundaries
+
+- Direct 2D aggregate array variables used by bounded memory intrinsics denote
+  the whole array object, while ordinary pointer decay and returned row pointers
+  retain row-array bounds. Selected-row decay must not be promoted back to a
+  row-array pointer; only taking the selected row's address has that type.
+- The representation and regression locations are recorded in
+  `references/cust-adjusted-aggregate-row-pointer-return-boundaries.md`.
+  No host addresses or native ABI layout are introduced.
+
 ## 2026-12-27 — Direct aggregate row-pointer return declarators
 
 - The direct declarator path mirrors the existing typedef-backed aggregate row

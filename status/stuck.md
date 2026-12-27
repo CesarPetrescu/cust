@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No Cust implementation blocker remains for adjusted aggregate row-pointer
+  return safety. The final diff was reviewed directly because independent
+  delegation tooling was unavailable; focused tests, native GCC/Clang fixture
+  checks, the complete Cargo suite, and both Docker checks pass.
+
 - No Cust implementation blocker remains for direct aggregate row-pointer
   return declarators. The preserved continuation tree was verified at the base
   SHA, the final diff and added-line security scan were reviewed directly in

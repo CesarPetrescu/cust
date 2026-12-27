@@ -29050,6 +29050,26 @@ impl Interpreter {
     }
 
     fn eval_memory_object_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
+        // A direct two-dimensional aggregate array names the whole object for
+        // byte operations, even though its ordinary pointer decay is row-based.
+        if let Expr::Var(name) = expr
+            && matches!(
+                self.find_variable(name),
+                Some(Value::StructArray {
+                    dimensions: Some(_),
+                    ..
+                })
+            )
+        {
+            let (scope_id, storage_name) = self
+                .find_variable_storage(name)
+                .ok_or_else(|| CustError::new(format!("undefined variable '{name}'")))?;
+            return Ok(PointerValue::StructElement {
+                scope_id,
+                name: storage_name,
+                index: 0,
+            });
+        }
         if !matches!(expr, Expr::Var(_)) && self.direct_aggregate_array_2d_whole_pointer_expr(expr)
         {
             return Err(CustError::new(
@@ -30054,6 +30074,23 @@ impl Interpreter {
         let within = absolute % object_size;
         let element_pointer = if element_offset == 0 {
             base.clone()
+        } else if let PointerValue::StructArray2DRowElement {
+            scope_id,
+            name,
+            index,
+            row_metadata: Some(_),
+            ..
+        } = base
+        {
+            self.offset_array_pointer(
+                &PointerValue::StructElement {
+                    scope_id: *scope_id,
+                    name: name.clone(),
+                    index: *index,
+                },
+                i64::try_from(element_offset)
+                    .map_err(|_| CustError::new("whole-struct element offset overflow"))?,
+            )?
         } else {
             self.offset_array_pointer(
                 base,
@@ -53419,6 +53456,22 @@ impl Interpreter {
                 "aggregate row pointers require a named aggregate element type",
             ));
         };
+        if let PointerValue::StructArray2DRowElement {
+            row_metadata: Some(metadata),
+            ..
+        } = &pointer
+            && metadata.columns.get() == columns
+            && self.pointer_value_type(&pointer)?.as_ref() == Some(expected)
+        {
+            return Ok(pointer);
+        }
+        // Taking the address of a selected row yields a pointer to that row
+        // array.  Merely decaying the selected row yields a struct-element
+        // pointer and must not be promoted back to a row-array pointer.
+        let address_of_row = matches!(
+            expr,
+            Expr::AddressOfStructArrayField { fields, .. } if fields.is_empty()
+        );
         if self.direct_struct_array_2d_row(expr).is_some() {
             return Err(CustError::new(
                 "incompatible aggregate row pointer initializer",
@@ -53490,7 +53543,7 @@ impl Interpreter {
                 row_start,
                 row_end,
                 row_metadata: None,
-            } => {
+            } if address_of_row => {
                 let row_count = self
                     .scopes
                     .iter()
@@ -54332,15 +54385,19 @@ impl Interpreter {
             }
             let scope_id = match current_scope_id {
                 Some(scope_id) => {
-                    let scope = self.scopes.iter().find(|scope| scope.id == scope_id)?;
-                    if scope.values.contains_key(&current) {
-                        Some(scope.id)
+                    if let Some(scope) = self.scopes.iter().find(|scope| scope.id == scope_id) {
+                        if scope.values.contains_key(&current) {
+                            Some(scope.id)
+                        } else {
+                            scope
+                                .static_local_ids
+                                .get(&current)
+                                .and_then(|id| self.static_locals.get(id))
+                                .map(|storage| storage.scope_id)
+                        }
                     } else {
-                        scope
-                            .static_local_ids
-                            .get(&current)
-                            .and_then(|id| self.static_locals.get(id))
-                            .map(|storage| storage.scope_id)
+                        self.static_value_by_scope(scope_id, &current)
+                            .map(|_| scope_id)
                     }
                 }
                 None => self.find_variable_scope_id_without_alias(&current),
@@ -57216,15 +57273,29 @@ impl Interpreter {
                 "aggregate row pointer column index {column_value} out of bounds for length {columns}"
             )));
         }
+        let row_offset = row_index
+            .checked_mul(columns)
+            .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
         let element_index = index
             .checked_add(
-                row_index
-                    .checked_mul(columns)
-                    .and_then(|offset| offset.checked_add(column_index))
+                row_offset
+                    .checked_add(column_index)
                     .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?,
             )
             .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
-        self.struct_array_pointer_at(scope_id, &storage_name, element_index as i64)
+        let selected_row_start = row_start
+            .checked_add(row_offset)
+            .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+        let selected_row_end = selected_row_start
+            .checked_add(columns)
+            .ok_or_else(|| CustError::new("aggregate row pointer index overflow"))?;
+        self.struct_array_2d_row_element_pointer_at(
+            scope_id,
+            &storage_name,
+            element_index,
+            selected_row_start,
+            selected_row_end,
+        )
     }
 
     fn find_struct_array_2d_element_pointer(
@@ -59887,13 +59958,22 @@ impl Interpreter {
                     source_name: Some(name.clone()),
                     owner: None,
                 }),
+                Some(Value::StructArray {
+                    dimensions: Some(dimensions),
+                    ..
+                }) => {
+                    let (scope_id, storage_name) = self
+                        .find_variable_storage(name)
+                        .ok_or_else(|| CustError::new(format!("undefined variable '{name}'")))?;
+                    self.struct_array_2d_row_pointer_at(scope_id, &storage_name, 0, dimensions.1)
+                }
                 Some(Value::StructArray { .. }) => {
-                    let scope_id = self
-                        .find_variable_scope_id(name)
+                    let (scope_id, storage_name) = self
+                        .find_variable_storage(name)
                         .ok_or_else(|| CustError::new(format!("undefined variable '{name}'")))?;
                     Ok(PointerValue::StructElement {
                         scope_id,
-                        name: name.clone(),
+                        name: storage_name,
                         index: 0,
                     })
                 }

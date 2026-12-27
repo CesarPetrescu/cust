@@ -4,6 +4,21 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-27) — Adjusted aggregate row-pointer return safety
+
+Preserved caller/static storage and type/const/lifetime semantics for adjusted
+2D aggregate row-pointer returns. Closed selected-row re-upgrade and cross-row
+byte-range findings while retaining whole-object semantics for direct 2D
+aggregate byte operations. Added focused regressions and a registered native
+fixture; the complete host/Docker gate passes.
+
+### Next recommendation (2026-12-27)
+
+Evaluate aggregate-field row-pointer returns as a separate semantic slice,
+including owner/path/lifetime and adjusted-parameter forwarding acceptance
+tests. Do not expand general pointer, ABI, libc, or higher-dimensional behavior
+in the same change.
+
 ### Completed (2026-12-26) — Typedef-backed aggregate row pointers
 
 Enabled `typedef struct T Row[C]; Row *row;` for direct fixed 2D aggregate

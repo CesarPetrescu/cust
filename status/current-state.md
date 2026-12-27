@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-27
 
+## 2026-12-27 — Adjusted aggregate row-pointer return safety
+
+Completed the adjusted-parameter return slice with caller-owned backing
+storage and static-local lifetime preservation. Added regressions for const
+views, non-evaluating `sizeof`, incompatible types/widths, one-past and invalid
+arithmetic, cross-row decay, selected-row re-upgrade, and row-local byte
+ranges. Direct whole 2D aggregate arrays retain whole-object memory-intrinsic
+semantics without weakening selected-row bounds. Focused suites (57 row-pointer,
+32 row-decay, 6 conversion), full Cargo tests, strict Clippy, formatting, both
+Docker checks, and warning-free GCC/Clang C11 fixture checks pass.
+
 ## 2026-12-27 — Direct aggregate row-pointer return declarators
 
 Enabled direct fixed 2D `struct`/`union` row-pointer returns using declarators
