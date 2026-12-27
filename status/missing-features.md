@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-27 — Direct fixed 2D aggregate-array fields completed
+
+Direct fixed 2D `struct`/`union` fields, including typedef-backed declarations,
+now support initialization, selected-row decay, direct/element/pointer element
+access, whole-element assignment, row identity/subtraction, const and owner
+lifetime checks, bounds, and non-evaluating type queries. Whole row-pointer-array
+returns, higher dimensions, and deeper pointer derivatives remain outside this
+slice. The 256 KiB child-stack regression now reaches Cust's deterministic
+union-provenance diagnostic without weakening any recursion limit.
+
 ## 2026-12-27 — Aggregate-field row-pointer returns completed
 
 Typedef/direct row-pointer field returns now have explicit valid and invalid

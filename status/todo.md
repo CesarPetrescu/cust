@@ -4,6 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-27) — Direct fixed 2D aggregate-array fields
+
+Added direct/typedef fixed 2D aggregate-field parser, storage, evaluation, and
+non-evaluating type-query support with selected-row decay, ownership/path
+identity, const/lifetime, bounds, and whole-element assignment coverage. Added
+18 focused regressions and a native C11 fixture; fixed the recursive
+address-of/generic-selection host-stack overflow without changing depth limits.
+The complete host/Docker gate passes.
+
 ### Completed (2026-12-27) — Adjusted aggregate row-pointer return safety
 
 Preserved caller/static storage and type/const/lifetime semantics for adjusted
@@ -22,11 +31,11 @@ complete host/Docker gate passes.
 
 ### Next recommendation (2026-12-27)
 
-Define a bounded representation for direct fixed 2D aggregate-array fields such
-as `struct Pair values[2][2]`, including parser/storage support, selected-row
-decay, ownership, const, bounds, and non-evaluating `sizeof`. Require a RED
-fixture and keep whole row-pointer-array returns and deeper pointer derivatives
-outside that slice.
+Define a bounded representation for whole row-pointer-array returns, preserving
+aggregate type, row width, owner/path identity, const qualification, and lifetime
+without enabling higher dimensions or deeper pointer derivatives. Require focused
+RED fixtures and keep that boundary separate from the completed direct fixed 2D
+aggregate-array field slice.
 
 ### Completed (2026-12-26) — Typedef-backed aggregate row pointers
 

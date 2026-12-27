@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-27
 
+## 2026-12-27 — Direct fixed 2D aggregate-array fields
+
+Completed parser/storage support and evaluation for direct fixed 2D aggregate
+fields such as `struct Pair values[2][2]`, including typedef-backed fields,
+selected-row decay, direct/element/pointer targets, whole-element assignment,
+row identity and subtraction, const/lifetime checks, bounds, and non-evaluating
+`sizeof`. Added 18 focused integration regressions, the 256 KiB recursion
+regression fix, and a warning-free native C11 compatibility fixture. Formatting,
+strict Clippy, the complete Cargo suite, and both Docker checks pass.
+
 ## 2026-12-27 — Aggregate-field row-pointer returns and subscript validation
 
 Added focused coverage for typedef/direct row-pointer fields, row-pointer array

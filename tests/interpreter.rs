@@ -12152,10 +12152,6 @@ fn typedef_derived_aggregate_fields_reject_deeper_shapes_without_panicking() {
             "typedef int Matrix[2][3]; struct Sample { Matrix values[4]; }; int main(void) { return 0; }",
             "array struct fields with more than two dimensions are not supported",
         ),
-        (
-            "struct Point { int x; }; typedef struct Point Row[2]; struct Sample { Row values[3]; }; int main(void) { return 0; }",
-            "multidimensional array struct fields are not supported",
-        ),
     ] {
         let error = interpret(program).unwrap_err().to_string();
         assert!(
@@ -12163,6 +12159,9 @@ fn typedef_derived_aggregate_fields_reject_deeper_shapes_without_panicking() {
             "expected {expected:?}, got {error:?} for {program}"
         );
     }
+
+    let supported = "struct Point { int x; }; typedef struct Point Row[2]; struct Sample { Row values[3]; }; int main(void) { return 0; }";
+    assert_eq!(interpret(supported), Ok(0));
 }
 
 #[test]

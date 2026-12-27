@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-27 — Direct fixed 2D aggregate-array fields and recursion safety
+
+- The implementation keeps row metadata with the selected owner/path so row
+  decay retains element type, column width, bounds, and lifetime. Direct,
+  typedef-backed, struct-element, and struct-pointer field targets share the
+  checked pointer representation; whole row-pointer-array returns and deeper
+  derivatives remain excluded.
+- The 256 KiB depth regression exposed recursive address-of/generic-selection
+  analysis: generic inference asked the 2D row-helper about the same `&name`
+  expression. The helper now returns before that re-entrant generic path for
+  `Expr::AddressOf`, allowing the existing union-provenance depth diagnostic to
+  fire without increasing the child stack or weakening recursion constants.
+- Regression locations: `tests/direct_2d_aggregate_field_row_decay.rs` and
+  `tests/fixtures/compat/valid/direct_two_dimensional_aggregate_field_row_decay.c`.
+
 ## 2026-12-27 — Aggregate-field row-pointer return subscript parity
 
 - A native C11 oracle rejects `select_row(&view)[0][0][0]` with “subscripted

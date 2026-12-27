@@ -8,6 +8,20 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: direct fixed 2D aggregate-array fields
+
+Direct and typedef-backed fixed 2D `struct`/`union` fields such as
+`struct Pair values[2][2]` now support parser/storage integration, selected-row
+decay, direct/element/pointer element access, whole-element assignment, row
+identity and subtraction, const/lifetime checks, bounds, and non-evaluating
+`sizeof`. The 256 KiB recursion regression reaches the existing deterministic
+union-provenance diagnostic without weakening depth limits. Added 18 focused
+regressions and a warning-free native C11 fixture; the complete host/Docker gate
+passes. Whole row-pointer-array returns, higher dimensions, and deeper pointer
+derivatives remain outside this slice. See
+[`references/cust-direct-fixed-two-dimensional-aggregate-array-fields.md`](../references/cust-direct-fixed-two-dimensional-aggregate-array-fields.md)
+for the representation and recursion notes.
+
 ## Completed semantic slice: aggregate-field row-pointer returns
 
 Typedef and direct declarator row-pointer fields now have focused return
@@ -17,10 +31,10 @@ non-evaluating `sizeof`. The same slice closes a demonstrated conformance
 defect: an extra subscript through a returned scalar row pointer was accepted
 in non-evaluating `sizeof` because the generic type match treated two scalar
 operands as valid subscript arithmetic. Scalar/scalar `Subscript` nodes are now
-rejected in evaluated and unevaluated routes. Direct fixed 2D aggregate-array
-fields such as `struct Pair values[2][2]` and whole row-pointer-array returns
-remain separate representation boundaries. Added focused regressions and a
-warning-free native C11 fixture; the complete host/Docker gate passes. See
+rejected in evaluated and unevaluated routes. Whole row-pointer-array returns
+remain a separate representation boundary; direct fixed 2D aggregate-array fields
+such as `struct Pair values[2][2]` are covered by the completed slice above.
+Added focused regressions and a warning-free native C11 fixture; the complete host/Docker gate passes. See
 [`references/cust-aggregate-field-row-pointer-returns.md`](../references/cust-aggregate-field-row-pointer-returns.md)
 for the representation and regression boundary.
 
@@ -32,10 +46,10 @@ alongside the typedef-backed `Row *get_row(void)` form. Return evaluation,
 prototypes, forwarding, direct subscripting, selected-row decay, row arithmetic,
 dereference decay, and non-evaluating `sizeof` preserve aggregate type, row
 width, owner/path identity, const qualification, bounds, and lifetime checks.
-General pointer-to-array returns, direct fixed 2D aggregate-array fields, higher dimensions,
-and deeper pointer derivatives remain excluded. Added focused valid/invalid
-regressions and warning-free native C11 fixtures; the complete host/Docker gate
-passes.
+General pointer-to-array returns, higher dimensions, and deeper pointer
+derivatives remain excluded; direct fixed 2D aggregate-array fields are covered
+separately above. Added focused valid/invalid regressions and warning-free native
+C11 fixtures; the complete host/Docker gate passes.
 
 ## Completed semantic slice: direct 2D aggregate row decay
 
@@ -46,8 +60,9 @@ and embedded-array field access, bounded memory intrinsics, const/lifetime
 checks, flattened pointer identity, pointer arithmetic/subtraction, and valid
 one-past-row formation without dereference. Row boundaries remain enforced for
 field addresses and nested field decay; general row-pointer arrays, deeper
-pointer derivatives, and direct fixed 2D aggregate-array fields remain separate
-boundaries. Added focused valid/invalid regressions and a warning-free native
+pointer derivatives, and whole row-pointer-array returns remain separate
+boundaries. Direct fixed 2D aggregate-array fields are covered by the completed
+slice above. Added focused valid/invalid regressions and a warning-free native
 C11 fixture; the complete host and Docker gate passes.
 
 ## Completed semantic slice: two-dimensional aggregate type queries
