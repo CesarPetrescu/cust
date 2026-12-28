@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-28
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer aliases in function signatures
+
+`RowPtr` aliases for fixed aggregate row typedefs now work as function return
+types, prototypes, and named or unnamed parameters. Calls, forwarding, row
+arithmetic/indexing, bounds, owner lifetime, pointee constness, pointer-slot
+constness, and non-evaluating `sizeof` reuse the existing row-pointer runtime.
+The focused suite passes 66 tests, the registered native C11/Cust fixture passes,
+and the complete host/Docker gate passes. Alias declaration lists, alias arrays,
+and deeper pointer derivatives remain explicit boundaries.
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer aliases
 
 `typedef struct Pair Row[2]; typedef Row *RowPtr;` now supports file/local

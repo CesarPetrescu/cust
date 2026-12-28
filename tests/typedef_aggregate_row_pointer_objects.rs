@@ -1147,6 +1147,125 @@ int main(void) {
 }
 
 #[test]
+fn typedef_aggregate_row_pointer_alias_supports_function_calls() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+RowPtr get_row(void);
+RowPtr forward_row(RowPtr row);
+int read_row(RowPtr);
+RowPtr forward_row(RowPtr row) { return row; }
+RowPtr get_row(void) { return values + 1; }
+int read_row(RowPtr row) { return row[0][1].y; }
+int main(void) {
+    RowPtr row = forward_row(get_row());
+    return read_row(row);
+}
+"#;
+    assert_eq!(interpret(source), Ok(8));
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_function_shapes_preserve_const_and_non_evaluation() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef const struct Pair Row[2];
+typedef Row *RowPtr;
+Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+RowPtr get_row(void) {
+    return values + 1;
+}
+int read_row(RowPtr row) { return row[0][1].y; }
+int main(void) {
+    int marker = 0;
+    if (sizeof(get_row()[marker++][marker++].x) != sizeof(int)) return 1;
+    if (marker != 0) return 2;
+    RowPtr row = get_row();
+    if (read_row(row) != 8) return 3;
+    return 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+
+    let const_slot_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row * const RowPtr;
+Row values[1] = {{{1, 2}, {3, 4}}};
+int move_row(RowPtr row, RowPtr other) {
+    row = other;
+    return 0;
+}
+int main(void) { return move_row(values, values); }
+"#;
+    let error = interpret(const_slot_source).unwrap_err().to_string();
+    assert!(error.contains("const"), "{error}");
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_function_shapes_reject_bad_conversions_and_expiry() {
+    let width_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+typedef struct Pair OtherRow[3];
+typedef OtherRow *OtherRowPtr;
+OtherRow other[1] = {{{1, 2}, {3, 4}, {5, 6}}};
+OtherRowPtr get_row(void) { return other; }
+int main(void) {
+    RowPtr row = get_row();
+    return row[0][0].x;
+}
+"#;
+    let error = interpret(width_source).unwrap_err().to_string();
+    assert!(
+        error.contains("incompatible aggregate row pointer initializer"),
+        "{error}"
+    );
+
+    let expiry_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+RowPtr get_row(void) {
+    Row local[1] = {{{1, 2}, {3, 4}}};
+    return local;
+}
+int main(void) {
+    RowPtr row = get_row();
+    return row[0][0].x;
+}
+"#;
+    let error = interpret(expiry_source).unwrap_err().to_string();
+    assert!(error.contains("out-of-scope"), "{error}");
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_rejects_pointer_derivatives() {
+    let return_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+RowPtr *get_row(void);
+int main(void) { return 0; }
+"#;
+    let error = interpret(return_source).unwrap_err().to_string();
+    assert!(error.contains("pointer-to-pointer"), "{error}");
+
+    let parameter_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int read_row(RowPtr *row) { return 0; }
+int main(void) { return 0; }
+"#;
+    let error = interpret(parameter_source).unwrap_err().to_string();
+    assert!(error.contains("pointer-to-pointer"), "{error}");
+}
+
+#[test]
 fn typedef_aggregate_row_pointer_alias_rejects_unsupported_derived_forms() {
     let array_source = r#"
 struct Pair { int x; int y; };
@@ -1160,29 +1279,31 @@ int main(void) { return 0; }
         "{error}"
     );
 
-    let return_source = r#"
+    let qualified_return_source = r#"
 struct Pair { int x; int y; };
 typedef struct Pair Row[2];
-typedef Row *RowPtr;
+typedef volatile Row *RowPtr;
 RowPtr make_row(void);
 int main(void) { return 0; }
 "#;
-    let error = interpret(return_source).unwrap_err().to_string();
+    let error = interpret(qualified_return_source).unwrap_err().to_string();
     assert!(
-        error.contains("aggregate row pointer typedef aliases require an object declaration"),
+        error.contains("qualified aggregate row pointer typedef aliases are not supported"),
         "{error}"
     );
 
-    let parameter_source = r#"
+    let qualified_parameter_source = r#"
 struct Pair { int x; int y; };
 typedef struct Pair Row[2];
-typedef Row *RowPtr;
+typedef volatile Row *RowPtr;
 int read_row(RowPtr row) { return row[0][0].x; }
 int main(void) { return 0; }
 "#;
-    let error = interpret(parameter_source).unwrap_err().to_string();
+    let error = interpret(qualified_parameter_source)
+        .unwrap_err()
+        .to_string();
     assert!(
-        error.contains("aggregate row pointer typedef aliases require an object declaration"),
+        error.contains("qualified aggregate row pointer typedef aliases are not supported"),
         "{error}"
     );
 }

@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer aliases in function signatures completed
+
+`RowPtr` now supports function returns, prototypes, named/unnamed parameters,
+forwarding, and calls while preserving row width, caller ownership, bounds,
+pointee/slot constness, lifetime checks, and non-evaluating type queries. Four
+focused regressions expand the suite to 66 passing tests; the registered native
+C11/Cust fixture and complete host/Docker gate pass. Alias declaration lists,
+alias arrays, and deeper derivatives remain concrete excluded shapes.
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer aliases completed
 
 Added `typedef Row *RowPtr` for fixed aggregate row aliases. File/local objects,

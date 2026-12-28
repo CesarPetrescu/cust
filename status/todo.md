@@ -6,10 +6,17 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ### Next recommended semantic slice (2026-12-28)
 
-Extend typedef-backed aggregate row-pointer aliases such as `RowPtr` from object
-declarations to adjusted parameters and function returns/prototypes. Preserve
-caller ownership, row width, pointee and slot constness, bounds, and
-non-evaluating type queries; keep alias arrays and deeper derivatives separate.
+If a reproducible gap remains, extend typedef-backed aggregate row-pointer alias
+declaration lists (`RowPtr a, *b;`) as a separate slice. Preserve each declarator's
+storage, const, ownership, and row-width metadata; keep alias arrays and deeper
+derivatives separate.
+
+### Completed (2026-12-28) — Typedef-backed aggregate row-pointer aliases in function signatures
+
+Added return/prototype/parameter support for aggregate row-pointer typedef
+aliases, including forwarding, calls, constness, owner/lifetime safety, width
+checks, and non-evaluating type queries. The focused suite passes 66 tests, the
+native C11/Cust fixture passes, and the complete host/Docker gate passes.
 
 ### Completed (2026-12-28) — Typedef-backed aggregate row-pointer aliases
 

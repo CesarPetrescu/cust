@@ -8846,6 +8846,17 @@ impl Parser {
             Token::Ident(name) => self.type_alias_is_const(name),
             _ => false,
         };
+        if matches!(context, "function return type" | "parameter type")
+            && let Some((alias_name, type_name, columns, _)) =
+                self.current_aggregate_row_pointer_alias()
+        {
+            self.advance();
+            let postfix_const = self.consume_type_qualifiers();
+            return Ok((
+                leading_const || postfix_const || self.type_alias_is_const(&alias_name),
+                DeclType::Array(PointeeType::Struct(type_name), columns),
+            ));
+        }
         let (embedded_const, decl_type) = self.parse_decl_type_with_embedded_qualifiers(context)?;
         Ok((leading_const || embedded_const || alias_const, decl_type))
     }
@@ -10126,6 +10137,17 @@ impl Parser {
             Token::Ident(alias) => self.type_alias_pointer_pointee_has_non_const_qualifier(alias),
             _ => false,
         };
+        let aggregate_row_pointer_alias = match &return_type_alias_token.kind {
+            Token::Ident(alias) => match self.lookup_type_alias(alias).cloned() {
+                Some(TypeAlias::AggregateArrayPointer {
+                    type_name,
+                    columns,
+                    points_to_const,
+                }) => Some((type_name, columns, points_to_const)),
+                _ => None,
+            },
+            _ => None,
+        };
         let (leading_const, decl_type) =
             self.parse_const_qualified_decl_type("function return type")?;
         let mut return_type_brace_depth = 0usize;
@@ -10157,6 +10179,12 @@ impl Parser {
                 )
             });
         if self.matches(&Token::Star) {
+            if aggregate_row_pointer_alias.is_some() {
+                return Err(Self::error_at(
+                    "pointer-to-pointer return types are not supported".to_string(),
+                    self.previous(),
+                ));
+            }
             if let DeclType::Array(PointeeType::Struct(type_name), columns) = &decl_type {
                 self.consume_type_qualifiers();
                 if self.check(&Token::Star) {
@@ -10294,6 +10322,37 @@ impl Parser {
                 },
                 false,
                 None,
+            ));
+        }
+        if let Some((type_name, columns, points_to_const)) = aggregate_row_pointer_alias {
+            if return_type_alias_has_non_const_qualifier
+                || return_type_alias_pointee_has_non_const_qualifier
+                || return_type_has_non_const_qualifier
+                || return_type_qualifier.is_some()
+                || return_type_alias_is_const
+            {
+                return Err(Self::error_at(
+                    "qualified aggregate row pointer typedef aliases are not supported".to_string(),
+                    &return_type_alias_token,
+                ));
+            }
+            if self.check(&Token::Star) {
+                return Err(Self::error_at(
+                    "pointer-to-pointer return types are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            return Ok((
+                ReturnType::Pointer {
+                    ty: PointeeType::Struct(type_name.clone()),
+                    points_to_const,
+                },
+                false,
+                Some(Box::new(AggregateRowPointerReturn {
+                    type_name,
+                    columns,
+                    points_to_const,
+                })),
             ));
         }
         if let DeclType::Pointer {
@@ -10467,11 +10526,16 @@ impl Parser {
             }
             let parameter_type_start = self.pos;
             let parameter_type_token = self.peek_located().clone();
-            let parameter_alias_is_qualified = match &parameter_type_token.kind {
+            let parameter_alias_token = self
+                .tokens
+                .get(self.skip_type_qualifiers_at(self.pos))
+                .cloned()
+                .unwrap_or_else(|| parameter_type_token.clone());
+            let parameter_alias_is_qualified = match &parameter_alias_token.kind {
                 Token::Ident(name) => self.type_alias_is_qualified(name),
                 _ => false,
             };
-            let parameter_alias_pointee_is_qualified = match &parameter_type_token.kind {
+            let parameter_alias_pointee_is_qualified = match &parameter_alias_token.kind {
                 Token::Ident(name) => self.type_alias_pointer_pointee_is_qualified(name),
                 _ => false,
             };
@@ -10510,6 +10574,28 @@ impl Parser {
             let mut row_pointer_array_param_type = None;
             let mut array_parameter_const = false;
             let mut array_parameter_is_qualified = false;
+            if let Token::Ident(alias_name) = &parameter_alias_token.kind
+                && let Some(TypeAlias::AggregateArrayPointer {
+                    type_name,
+                    columns,
+                    points_to_const,
+                }) = self.lookup_type_alias(alias_name).cloned()
+            {
+                if self.type_alias_has_non_const_qualifier(alias_name)
+                    || self.type_alias_pointer_pointee_has_non_const_qualifier(alias_name)
+                    || parameter_type_qualifier.is_some()
+                {
+                    return Err(Self::error_at(
+                        "qualified aggregate row pointer typedef aliases are not supported"
+                            .to_string(),
+                        &parameter_alias_token,
+                    ));
+                }
+                struct_array_2d_param_type = Some((type_name, columns));
+                aggregate_row_pointer_param = true;
+                row_pointer_alias_points_to_const = Some(points_to_const);
+                row_pointer_array_alias_slot_const = Some(self.type_alias_is_const(alias_name));
+            }
             if matches!(decl_type, DeclType::Scalar(_))
                 && self.check(&Token::LParen)
                 && matches!(self.peek_next(), Token::Star)
@@ -10562,6 +10648,12 @@ impl Parser {
                 explicit_row_pointer_param = Some((name, pointer_is_const));
             }
             let mut has_explicit_star = self.matches(&Token::Star);
+            if has_explicit_star && aggregate_row_pointer_param {
+                return Err(Self::error_at(
+                    "pointer-to-pointer parameters are not supported".to_string(),
+                    self.previous(),
+                ));
+            }
             let post_star_qualifier = if has_explicit_star {
                 self.leading_type_qualifier_token()
             } else {
@@ -10895,7 +10987,7 @@ impl Parser {
                 if aggregate_row_pointer_param {
                     (
                         row_pointer_array_alias_slot_const.unwrap_or(false),
-                        leading_const,
+                        row_pointer_alias_points_to_const.unwrap_or(leading_const),
                     )
                 } else if has_explicit_star {
                     (post_star_const, leading_const)
@@ -49090,9 +49182,14 @@ impl Interpreter {
                     _ => Ok(None),
                 }
             }
-            Expr::Deref(pointer) => Ok(self
-                .array2d_row_pointer_element_type(pointer)
-                .map(PointeeType::Scalar)),
+            Expr::Deref(pointer) => {
+                if let Some((type_name, _, _)) = self.aggregate_row_pointer_return_type(pointer) {
+                    return Ok(Some(PointeeType::Struct(type_name)));
+                }
+                Ok(self
+                    .array2d_row_pointer_element_type(pointer)
+                    .map(PointeeType::Scalar))
+            }
             Expr::Call { name, args } if self.has_character_search_prototype(name) => {
                 self.sizeof_character_search_call(name, args)?;
                 Ok(Some(PointeeType::Scalar(CType::Char)))

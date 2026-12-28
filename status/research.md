@@ -2,6 +2,15 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer aliases in function signatures
+
+- Reuse `AggregateRowPointerReturn`, `ParamType::StructArray2D`, and existing
+  row-pointer owner/path metadata for alias returns and adjusted parameters.
+  Keep pointee constness separate from pointer-slot constness and reject deeper
+  derivatives or unsupported qualified aliases at the alias token.
+- Supported/excluded shapes and native-oracle boundaries are recorded in
+  [`references/cust-typedef-aggregate-row-pointer-alias-functions.md`](../references/cust-typedef-aggregate-row-pointer-alias-functions.md).
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer aliases
 
 - Preserve aggregate row aliases as dedicated parser metadata, then lower bare
