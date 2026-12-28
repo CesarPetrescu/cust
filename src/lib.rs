@@ -9158,7 +9158,14 @@ impl Parser {
                 DeclType::PointerOutput(_) => {
                     unreachable!("tracked pointer-output aliases with stars return above")
                 }
-                DeclType::Array(_, _) | DeclType::Array2D(_, _, _) => {
+                DeclType::Array(PointeeType::Scalar(elem_type), columns) => {
+                    TypeAlias::Array2DPointer {
+                        elem_type,
+                        columns,
+                        points_to_const: leading_const,
+                    }
+                }
+                DeclType::Array(..) | DeclType::Array2D(_, _, _) => {
                     return Err(Self::error_at(
                         "pointer-to-array typedef aliases are not supported".to_string(),
                         explicit_star_token
@@ -9229,9 +9236,27 @@ impl Parser {
                     }
                     TypeAlias::Array(PointeeType::Struct(type_name), len)
                 }
-                TypeAlias::Pointer { .. }
-                | TypeAlias::PointerOutput(_)
-                | TypeAlias::Array2DPointer { .. } => {
+                TypeAlias::Array2DPointer {
+                    elem_type,
+                    columns,
+                    points_to_const,
+                } => {
+                    if self.check(&Token::LBracket) {
+                        return Err(Self::error_at(
+                            "row pointer array typedef aliases with more than two dimensions are not supported"
+                                .to_string(),
+                            self.peek_located(),
+                        ));
+                    }
+                    let type_name = self.make_row_pointer_array_type(
+                        elem_type,
+                        columns,
+                        post_star_const,
+                        points_to_const,
+                    );
+                    TypeAlias::Array(PointeeType::Struct(type_name), len)
+                }
+                TypeAlias::Pointer { .. } | TypeAlias::PointerOutput(_) => {
                     return Err(Self::error_at(
                         "pointer array typedef aliases are not supported".to_string(),
                         self.previous(),

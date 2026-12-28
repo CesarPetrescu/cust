@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-28
 
+## 2026-12-28 — Fixed-array typedef row-pointer-array aliases
+
+`typedef int Row[2]; typedef Row *Rows[2];` now defines an array of row
+pointers through the existing hidden row-pointer-array representation. File and
+local objects, declaration lists, initializers, aggregate fields, non-evaluating
+`sizeof`, slot/pointee constness, row-width/bounds checks, and owner-lifetime
+checks are covered by five focused regressions and a warning-free native C11
+fixture. Adjusted parameters, function returns, aggregate element types, and
+higher dimensions remain outside this slice. The complete host/Docker gate passes.
+
 ## 2026-12-28 — Whole row-pointer-array returns
 
 Completed hidden row-pointer-array return/local declarations, forwarding,

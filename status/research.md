@@ -2,6 +2,16 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Fixed-array typedef row-pointer-array aliases
+
+- Lower `DeclType::Array(PointeeType::Scalar(element), columns)` plus an explicit
+  typedef `*` to the existing `Array2DPointer` metadata. A following array suffix
+  then synthesizes the hidden row-pointer-array element type and lowers the alias
+  to an array of that type, reusing storage, initializer, const, and lifetime paths.
+- Keep aggregate fixed-array element typedefs, adjusted parameters, function
+  returns, and higher dimensions outside this parser slice. The native C11 fixture
+  is an external oracle only.
+
 ## 2026-12-28 — Whole row-pointer-array returns
 
 - Reuse synthesized aggregate metadata for hidden row-pointer-array pointer

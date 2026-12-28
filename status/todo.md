@@ -4,6 +4,21 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Next recommended semantic slice (2026-12-28)
+
+Evaluate adjusted parameters for fixed-array-typedef row-pointer-array aliases,
+including C array adjustment, caller ownership, row width, constness, and
+non-evaluating type queries. Keep function returns and deeper derivatives in
+separate slices.
+
+### Completed (2026-12-28) — Fixed-array typedef row-pointer-array aliases
+
+Added `typedef Row *Rows[N]` composition for scalar fixed-array typedefs through
+the existing hidden row-pointer-array representation. File/local objects,
+declaration lists, aggregate fields, constness, safety checks, and non-evaluation
+pass five focused regressions plus a native C11 fixture; the full host/Docker
+gate passes.
+
 ### Completed (2026-12-28) — Whole row-pointer-array returns
 
 Added hidden return/local declarations, forwarding, indexing, const and owner
@@ -45,7 +60,7 @@ designators with checked bounds, flattened storage, positional continuation,
 and corrected nonsquare typedef dimensions. Added five focused regressions and
 a registered native C11 fixture; the complete host/Docker gate passes.
 
-### Next recommendation (2026-12-27)
+### Historical recommendation (2026-12-27) — completed
 
 Define a bounded representation for whole row-pointer-array returns, preserving
 aggregate type, row width, owner/path identity, const qualification, and lifetime
@@ -168,7 +183,7 @@ call-depth regression is preserved by a non-inlined non-evaluating call-type
 helper. Formatting, strict Clippy, full Cargo tests, `c_compat`, and both Docker
 checks pass.
 
-### Next recommended semantic slice
+### Historical recommendation — superseded
 
 Evaluate bounded arrays of row-pointer fields, with per-element width, owner,
 const, bounds, lifetime, and non-evaluation acceptance tests. Keep general

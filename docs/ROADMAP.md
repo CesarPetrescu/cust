@@ -8,6 +8,17 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: fixed-array typedef row-pointer-array aliases
+
+`typedef int Row[2]; typedef Row *Rows[2];` now supports file/local objects,
+declaration lists, initializers, aggregate fields, and non-evaluating `sizeof`
+through the existing hidden row-pointer-array representation. Slot and pointee
+constness, row width, bounds, and owner lifetime remain enforced. Five focused
+regressions and a warning-free native C11 fixture pass with the complete host and
+Docker gate. Adjusted parameters, function returns, aggregate element types,
+higher dimensions, and deeper pointer derivatives remain outside this slice. See
+[`references/cust-row-pointer-array-typedef-alias-objects.md`](../references/cust-row-pointer-array-typedef-alias-objects.md).
+
 ## Completed semantic slice: whole row-pointer-array returns
 
 Typedef-backed row-pointer arrays such as `RowPtr *select_rows(...)` now support

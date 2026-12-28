@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Fixed-array typedef row-pointer-array aliases completed
+
+Fixed-array typedef row pointers can now be composed into array aliases such as
+`typedef Row *Rows[2]`. Objects, declaration lists, initializers, aggregate
+fields, constness, non-evaluation, width/bounds, and owner checks pass focused
+tests and native C11 compatibility; adjusted parameters and returns remain
+concrete follow-up candidates.
+
 ## 2026-12-28 — Whole row-pointer-array returns completed
 
 Typedef-backed row-pointer-array returns and local pointer declarations now
