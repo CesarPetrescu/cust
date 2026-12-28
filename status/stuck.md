@@ -4,6 +4,14 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active implementation blocker remains for explicit scalar row-pointer
+  declaration lists. The final parser/runtime diff and added-line security
+  review found no blocking findings; five focused regressions, native C11
+  compatibility, formatting, strict Clippy, the complete Cargo suite, and both
+  Docker checks pass. An older negative fixture was retained with a genuinely
+  unsupported parenthesized declarator after the newly valid row-pointer form
+  became positively covered.
+
 - No active implementation blocker remains for direct aggregate fixed-array
   typedef row-pointer declaration lists. The final parser/runtime diff and
   added-line security review found no blocking findings; focused tests, native

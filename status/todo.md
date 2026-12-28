@@ -4,21 +4,31 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
+
+Added direct parenthesized row-pointer declarator lists for file, automatic,
+static, and `for`-initializer objects. Covered uninitialized entries,
+source-order initializers, row width/owner identity, const diagnostics,
+non-evaluating `sizeof`, and deeper-dimension rejection. The warning-free
+native C11 fixture returns 6 under GCC, Clang, and Cust; the complete host/Docker
+gate passes.
+
 ### Completed (2026-12-28) — Direct aggregate fixed-array typedef row-pointer declaration lists
 
 Added direct `Row *first = values, *second = first + 1;` lists for file,
 automatic, and static objects with independent initializers, row-width/owner
 const metadata, and non-evaluating type queries. Also fixed `sizeof` of
 dereferenced direct row pointers to use the complete row width and preserved
-invalid-arithmetic rejection. Added focused regressions and a warning-free
-native C11 fixture; the complete host/Docker gate passes.
+invalid-arithmetic rejection. Added focused regressions, including `for`
+initializers, and a warning-free native C11 fixture; the complete host/Docker
+gate passes.
 
 ### Next recommended semantic slice (2026-12-28)
 
-Cover direct aggregate fixed-array typedef row-pointer declaration lists in
-`for` initializers, including source-order initializers, static-storage
-rejection, and non-evaluating constant-expression behavior. Keep alias arrays,
-explicit deeper derivatives, and higher dimensions outside that slice.
+Cover direct scalar row-pointer declaration lists with function-call
+initializers, proving exactly-once source-order evaluation at file, automatic,
+and `for`-initializer scope. Keep higher-dimensional row pointers and deeper
+pointer derivatives outside that slice.
 
 ### Completed (2026-12-28) — Typedef-backed aggregate row-pointer alias declaration lists
 

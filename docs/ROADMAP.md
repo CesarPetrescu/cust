@@ -8,6 +8,19 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: explicit scalar row-pointer declaration lists
+
+Direct scalar row-pointer declarator lists such as
+`int (*first)[2] = values, (*second)[2] = first + 1;` now parse at file,
+automatic, static, and `for`-initializer scope. Every entry retains row width,
+owner identity, source-order initializer behavior, pointer-slot and pointee
+constness, bounds, and non-evaluating type queries; uninitialized entries and
+deeper-dimension diagnostics are covered. Existing row-pointer-array list
+behavior remains intact. Direct aggregate fixed-array typedef row-pointer
+lists in `for` initializers also have focused coverage. Higher-dimensional row
+pointers remain excluded. See
+`references/cust-explicit-row-pointer-declaration-lists.md`.
+
 ## Completed semantic slice: direct aggregate fixed-array typedef row-pointer declaration lists
 
 For `typedef struct Pair Row[2];`, declarator lists such as

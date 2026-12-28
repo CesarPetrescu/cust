@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-28
 
+## 2026-12-28 — Explicit scalar row-pointer declaration lists
+
+Direct declarations such as `int (*first)[2] = values, (*second)[2] = first + 1;`
+now work at file, automatic, static, and `for`-initializer scope. The first
+parenthesized row declarator no longer consumes the declaration semicolon, so
+the shared list tail handles later entries and source-order initializers.
+Uninitialized entries, row width/owner identity, const diagnostics, and
+non-evaluating `sizeof` are covered; higher-dimensional row pointers remain
+rejected. The native C11 fixture returns 6 under GCC, Clang, and Cust. See
+`references/cust-explicit-row-pointer-declaration-lists.md`.
+
 ## 2026-12-28 — Direct aggregate fixed-array typedef row-pointer declaration lists
 
 `Row *first = values, *second = first + 1;` now works for `typedef struct Pair

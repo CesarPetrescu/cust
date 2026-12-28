@@ -2,6 +2,17 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Explicit scalar row-pointer declaration lists
+
+- Parse the first direct parenthesized row declarator with the semicolon left
+  for the shared declaration-list tail; later `(*name)[C]` entries use the
+  ordinary row-pointer lookahead, while row-pointer-array lists retain their
+  existing behavior.
+- Accept a comma after an uninitialized row-pointer declarator and preserve
+  per-entry source-order initialization. Native `cc` and Clang were used only
+  as external C11 oracles for constant file/static initializers.
+- See `references/cust-explicit-row-pointer-declaration-lists.md`.
+
 ## 2026-12-28 — Direct aggregate fixed-array typedef row-pointer lists
 
 - Reuse the generic declaration-list tail and existing `Stmt::PointerDecl` /

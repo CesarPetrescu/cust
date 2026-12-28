@@ -9706,10 +9706,6 @@ impl Parser {
         self.parenthesized_pointer_declarator_is_row_at_with_array(index, false)
     }
 
-    fn parenthesized_pointer_declarator_is_row_array_at(&self, index: usize) -> bool {
-        self.parenthesized_pointer_declarator_is_row_at_with_array(index, true)
-    }
-
     fn parenthesized_pointer_declarator_is_row_at_with_array(
         &self,
         index: usize,
@@ -12263,11 +12259,20 @@ impl Parser {
                 ));
             }
             if let DeclType::Scalar(elem_type) = &decl_type {
-                return self.parse_two_dimensional_row_pointer_decl(
-                    *elem_type,
-                    leading_const,
-                    require_semi,
-                );
+                let stmt =
+                    self.parse_two_dimensional_row_pointer_decl(*elem_type, leading_const, false)?;
+                if require_semi && self.matches(&Token::Comma) {
+                    return self.parse_declarator_list_tail_with_base_qualifier(
+                        stmt,
+                        decl_type,
+                        leading_const,
+                        declaration_base_qualifier,
+                    );
+                }
+                if require_semi {
+                    self.expect_semicolon_after("two-dimensional row pointer declaration")?;
+                }
+                return Ok(stmt);
             }
             return Err(Self::error_at(
                 "parenthesized pointer declarations are not supported".to_string(),
@@ -13237,7 +13242,7 @@ impl Parser {
                 "two-dimensional row pointer declaration",
             )?;
             self.parse_assignment_expr()?
-        } else if matches!(self.peek(), Token::Semi) {
+        } else if matches!(self.peek(), Token::Semi | Token::Comma) {
             Expr::Number(0)
         } else {
             self.expect_assign_after("two-dimensional row pointer declaration")?;
@@ -13383,7 +13388,7 @@ impl Parser {
         base_qualifier: Option<&LocatedToken>,
     ) -> CustResult<Stmt> {
         if let DeclType::Scalar(elem_type) = &base_type
-            && self.parenthesized_pointer_declarator_is_row_array_at(self.pos)
+            && self.parenthesized_pointer_declarator_is_row_at(self.pos)
         {
             return self.parse_two_dimensional_row_pointer_decl(*elem_type, leading_const, false);
         }

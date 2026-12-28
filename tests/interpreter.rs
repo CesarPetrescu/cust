@@ -38224,7 +38224,7 @@ fn two_dimensional_array_declaration_lists_preserve_unsupported_declarator_diagn
             "pointer-to-array declarations are not supported at line 2, column 32",
         ),
         (
-            "int main(void) { int first[2][2], (*row)[2]; return 0; }",
+            "int main(void) { int first[2][2], (*row); return 0; }",
             "parenthesized pointer declarations are not supported at line 1, column 35",
         ),
         (
@@ -38463,6 +38463,120 @@ fn negative_row_offsets_preserve_bounds_and_const_diagnostics() {
 
     for (program, expected) in cases {
         assert_eq!(interpret(program).unwrap_err().to_string(), expected);
+    }
+}
+
+#[test]
+fn explicit_two_dimensional_row_pointer_declaration_lists_support_source_order_initializers() {
+    let program = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int (*first)[2] = values, (*second)[2] = first + 1;
+            second[0][1] += 5;
+            return first[0][0] + second[0][1] + (second - first);
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(11));
+
+    let after_scalar_array = r#"
+        int main(void) {
+            int first[2][2] = {{1, 2}, {3, 4}}, (*row)[2] = first;
+            return row[1][0];
+        }
+    "#;
+    assert_eq!(interpret(after_scalar_array), Ok(3));
+}
+
+#[test]
+fn explicit_two_dimensional_row_pointer_declaration_lists_support_uninitialized_first_entry() {
+    let program = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int (*first)[2], (*second)[2] = values + 1;
+            first = values;
+            return first[0][1] + second[0][1];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(6));
+}
+
+#[test]
+fn explicit_two_dimensional_row_pointer_declaration_lists_support_storage_scopes_and_for_initializers()
+ {
+    let program = r#"
+        int values[2][2] = {{1, 2}, {3, 4}};
+        int static_values[2][2] = {{1, 2}, {3, 4}};
+        int (*file_first)[2] = values, (*file_second)[2] = values + 1;
+        int main(void) {
+            static int (*static_first)[2] = static_values, (*static_second)[2] = static_values + 1;
+            int marker = 0;
+            for (int (*first)[2] = values, (*second)[2] = first + 1;
+                 sizeof(first[marker++]) == 2 * sizeof(int)
+                     && sizeof(second[marker++][marker++]) == sizeof(int)
+                     && marker == 0; ) {
+                static_first[0][0] = 5;
+                if (file_second[0][1] != 4 || static_second[0][1] != 4) return 1;
+                return first[0][0] + second[0][1] + (second - first) + marker;
+            }
+            return 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(6));
+}
+
+#[test]
+fn explicit_two_dimensional_row_pointer_declaration_lists_preserve_const_diagnostics() {
+    let const_slot = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            int (*first)[2] = values, (*const second)[2] = first;
+            second = first + 1;
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(const_slot).unwrap_err().to_string(),
+        "cannot assign to const variable 'second'"
+    );
+
+    let const_pointee = r#"
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            const int (*first)[2] = values, (*second)[2] = first;
+            second[0][0] = 9;
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(const_pointee).unwrap_err().to_string(),
+        "cannot modify read-only array 'second'"
+    );
+}
+
+#[test]
+fn explicit_two_dimensional_row_pointer_declaration_lists_reject_deeper_dimensions() {
+    for source in [
+        r#"
+            int main(void) {
+                int (*first)[2][3], (*second)[2];
+                return 0;
+            }
+        "#,
+        r#"
+            int main(void) {
+                int (*first)[2], (*second)[2][3];
+                return 0;
+            }
+        "#,
+    ] {
+        let error = interpret(source).unwrap_err().to_string();
+        assert!(
+            error.contains("row pointers with more than two dimensions are not supported"),
+            "{error}"
+        );
     }
 }
 

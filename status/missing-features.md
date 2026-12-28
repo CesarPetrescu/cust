@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Explicit scalar row-pointer declaration lists completed
+
+Direct `int (*first)[2], (*second)[2]` lists now support file, automatic,
+static, and `for`-initializer objects, including uninitialized entries and
+source-order initializers. Row width, owner identity, constness, bounds, and
+non-evaluating type queries are preserved. Higher-dimensional row pointers
+remain excluded. Focused tests, native C11 compatibility, and the complete
+host/Docker gate pass.
+
 ## 2026-12-28 — Direct aggregate fixed-array typedef row-pointer declaration lists completed
 
 Direct `Row *first = values, *second = first + 1;` lists now support file,

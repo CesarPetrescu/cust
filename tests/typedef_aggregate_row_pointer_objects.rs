@@ -1323,6 +1323,22 @@ int main(void) {
 }
 
 #[test]
+fn direct_aggregate_fixed_array_typedef_row_pointer_lists_support_for_initializers() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    for (Row *first = values, *second = first + 1; 1; ) {
+        return first[0][0].x + second[0][1].y;
+    }
+    return 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(9));
+}
+
+#[test]
 fn direct_aggregate_fixed_array_typedef_row_pointer_lists_support_file_and_static_objects() {
     let source = r#"
 struct Pair { int x; int y; };
