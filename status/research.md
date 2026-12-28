@@ -2,6 +2,18 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Direct aggregate fixed-array typedef row-pointer lists
+
+- Reuse the generic declaration-list tail and existing `Stmt::PointerDecl` /
+  `row_columns` runtime for direct aggregate fixed-array typedef row pointers.
+  Each `*name` entry gets its own initializer and const/owner metadata; alias
+  arrays and deeper derivatives remain outside the slice.
+- Direct row-pointer variables keep the pointee struct type and row width in
+  separate metadata. Non-evaluating `sizeof(*row)` must combine them to compute
+  the complete row size, and must retain the existing invalid-arithmetic
+  validation without evaluating operands. Native `cc -std=c11 -Wall -Wextra
+  -Werror` was used only as an external oracle for the registered fixture.
+
 ## 2026-12-28 — Aggregate row-pointer alias declaration lists
 
 - C declarator lists give each identifier its own initializer and derived type;

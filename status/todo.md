@@ -4,6 +4,22 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-28) — Direct aggregate fixed-array typedef row-pointer declaration lists
+
+Added direct `Row *first = values, *second = first + 1;` lists for file,
+automatic, and static objects with independent initializers, row-width/owner
+const metadata, and non-evaluating type queries. Also fixed `sizeof` of
+dereferenced direct row pointers to use the complete row width and preserved
+invalid-arithmetic rejection. Added focused regressions and a warning-free
+native C11 fixture; the complete host/Docker gate passes.
+
+### Next recommended semantic slice (2026-12-28)
+
+Cover direct aggregate fixed-array typedef row-pointer declaration lists in
+`for` initializers, including source-order initializers, static-storage
+rejection, and non-evaluating constant-expression behavior. Keep alias arrays,
+explicit deeper derivatives, and higher dimensions outside that slice.
+
 ### Completed (2026-12-28) — Typedef-backed aggregate row-pointer alias declaration lists
 
 Added plain `RowPtr` declarator lists for file, automatic, and static objects,
@@ -11,13 +27,6 @@ with independent initializers, source-order metadata, const/owner/static-storage
 checks, and non-evaluating type queries. Added focused regressions and a
 warning-free native C11 fixture. Alias arrays and deeper pointer derivatives
 remain explicit exclusions.
-
-### Next recommended semantic slice (2026-12-28)
-
-Reproduce and extend direct fixed-array typedef row-pointer declaration lists
-(`Row *first = values, second = first + 1;`) using the same per-declarator
-`PointerDecl` metadata. Keep alias arrays, explicit deeper derivatives, and
-higher dimensions outside that slice.
 
 ### Completed (2026-12-28) — Typedef-backed aggregate row-pointer aliases in function signatures
 

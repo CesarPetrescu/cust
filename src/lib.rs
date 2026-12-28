@@ -12548,33 +12548,16 @@ impl Parser {
                     self.peek_located(),
                 ));
             }
-            let expr = if self.matches(&Token::Assign) {
-                self.last_decl_had_initializer = true;
-                self.reject_missing_declaration_initializer_expr(
-                    "aggregate row pointer declaration",
-                )?;
-                self.parse_assignment_expr()?
-            } else if matches!(self.peek(), Token::Semi | Token::Comma) {
-                Expr::Number(0)
-            } else {
-                self.expect_assign_after("aggregate row pointer declaration")?;
-                unreachable!("expect_assign_after only returns Ok after consuming '='");
-            };
-            if self.check(&Token::Comma) {
-                return Err(Self::error_at(
-                    "aggregate row pointer declaration lists are not supported".to_string(),
-                    self.peek_located(),
-                ));
-            }
-            let stmt = Stmt::PointerDecl {
+            let stmt = self.parse_aggregate_row_pointer_alias_decl_tail(
                 name,
-                ty: PointeeType::Struct(type_name),
-                expr,
-                is_const: post_star_const,
-                points_to_const: leading_const,
-                is_qualified: leading_const || post_star_const,
-                row_columns: Some(row_pointer_length(columns)),
-            };
+                type_name,
+                columns,
+                post_star_const,
+                leading_const,
+            )?;
+            if require_semi && self.matches(&Token::Comma) {
+                return self.parse_declarator_list_tail(stmt, decl_type, leading_const);
+            }
             if require_semi {
                 self.expect_semicolon_after("aggregate row pointer declaration")?;
             }
@@ -13089,6 +13072,35 @@ impl Parser {
         Ok(first_decl)
     }
 
+    fn parse_aggregate_row_pointer_alias_decl_tail(
+        &mut self,
+        name: String,
+        type_name: String,
+        columns: usize,
+        is_const: bool,
+        points_to_const: bool,
+    ) -> CustResult<Stmt> {
+        let expr = if self.matches(&Token::Assign) {
+            self.last_decl_had_initializer = true;
+            self.reject_missing_declaration_initializer_expr("aggregate row pointer declaration")?;
+            self.parse_assignment_expr()?
+        } else if matches!(self.peek(), Token::Semi | Token::Comma) {
+            Expr::Number(0)
+        } else {
+            self.expect_assign_after("aggregate row pointer declaration")?;
+            unreachable!("expect_assign_after only returns Ok after consuming '='");
+        };
+        Ok(Stmt::PointerDecl {
+            name,
+            ty: PointeeType::Struct(type_name),
+            expr,
+            is_const,
+            points_to_const,
+            is_qualified: points_to_const || is_const,
+            row_columns: Some(row_pointer_length(columns)),
+        })
+    }
+
     fn parse_row_pointer_array_alias_decl_tail(
         &mut self,
         name: String,
@@ -13406,6 +13418,23 @@ impl Parser {
             return self.parse_two_dimensional_row_pointer_alias_decl_tail(
                 name,
                 *elem_type,
+                *columns,
+                post_star_const,
+                leading_const,
+            );
+        }
+        if has_explicit_star
+            && let DeclType::Array(PointeeType::Struct(type_name), columns) = &base_type
+            && matches!(self.peek(), Token::Ident(_))
+            && !matches!(
+                self.tokens.get(self.pos + 1).map(|token| &token.kind),
+                Some(Token::LBracket)
+            )
+        {
+            let name = self.parse_declarator_name("aggregate row pointer name after '*'")?;
+            return self.parse_aggregate_row_pointer_alias_decl_tail(
+                name,
+                type_name.clone(),
                 *columns,
                 post_star_const,
                 leading_const,
@@ -55232,6 +55261,17 @@ impl Interpreter {
         None
     }
 
+    fn aggregate_row_pointer_variable_type(&self, name: &str) -> Option<(String, usize)> {
+        let columns = self.aggregate_row_pointer_variable_columns(name)?;
+        match self.find_variable(name) {
+            Some(Value::Pointer {
+                ty: PointeeType::Struct(type_name),
+                ..
+            }) => Some((type_name.clone(), columns)),
+            _ => None,
+        }
+    }
+
     fn aggregate_row_pointer_element_decl_type(&self, name: &str) -> CustResult<DeclType> {
         match self.find_variable(name) {
             Some(Value::Pointer {
@@ -70604,15 +70644,22 @@ impl Interpreter {
         }
     }
 
-    fn sizeof_returned_aggregate_row(&self, pointer: &Expr) -> CustResult<Option<i64>> {
-        let returned_row = match pointer {
+    fn sizeof_aggregate_row_pointer(&self, pointer: &Expr) -> CustResult<Option<i64>> {
+        let row_metadata = match pointer {
+            Expr::Var(name) => self
+                .aggregate_row_pointer_variable_type(name)
+                .map(|(type_name, columns)| (type_name, columns, false)),
             Expr::Call { .. } => self.aggregate_row_pointer_return_type(pointer),
-            Expr::Binary(base, BinaryOp::Add | BinaryOp::Subscript, _) => {
-                self.aggregate_row_pointer_return_type(base)
-            }
+            Expr::Binary(base, BinaryOp::Add | BinaryOp::Subscript, _) => match base.as_ref() {
+                Expr::Var(name) => self
+                    .aggregate_row_pointer_variable_type(name)
+                    .map(|(type_name, columns)| (type_name, columns, false)),
+                _ => self.aggregate_row_pointer_return_type(base),
+            },
             _ => None,
         };
-        if let Some((type_name, columns, _)) = returned_row {
+        if let Some((type_name, columns, _)) = row_metadata {
+            self.validate_row_pointer_array_arithmetic_for_sizeof(pointer)?;
             let element_size = self
                 .struct_types
                 .get(&type_name)
@@ -70660,7 +70707,7 @@ impl Interpreter {
         {
             self.sizeof_expr(pointer)?;
         }
-        if let Some(size) = self.sizeof_returned_aggregate_row(pointer)? {
+        if let Some(size) = self.sizeof_aggregate_row_pointer(pointer)? {
             return Ok(size);
         }
         if self.expr_is_character_pointer_output_value(pointer) {

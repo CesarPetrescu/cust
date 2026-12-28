@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Direct aggregate fixed-array typedef row-pointer declaration lists completed
+
+Direct `Row *first = values, *second = first + 1;` lists now support file,
+automatic, and static objects with independent initializers and preserved row
+width, owner/path identity, constness, and non-evaluation. The slice also fixes
+`sizeof` of dereferenced direct row pointers to use the complete row width and
+retains invalid-arithmetic diagnostics. Alias arrays, explicit deeper pointer
+derivatives, and higher dimensions remain excluded. Focused tests, native C11
+compatibility, and the complete host/Docker gate pass.
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer alias declaration lists completed
 
 Plain `RowPtr` declarator lists now support independent file, automatic, and

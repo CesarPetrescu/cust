@@ -8,6 +8,18 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: direct aggregate fixed-array typedef row-pointer declaration lists
+
+For `typedef struct Pair Row[2];`, declarator lists such as
+`Row *first = values, *second = first + 1;` now work for file, automatic,
+and static objects. Each entry retains independent initializer evaluation,
+row width, owner/path identity, pointee constness, and pointer-slot constness.
+The slice also corrects non-evaluating `sizeof(*row)` and `sizeof(*(row + n))`
+to use the row width rather than a single aggregate element, while rejecting
+invalid pointer arithmetic without evaluating the expression. Alias arrays,
+explicit deeper pointer derivatives, and higher dimensions remain excluded.
+See `references/cust-direct-aggregate-fixed-array-row-pointer-lists.md`.
+
 ## Completed semantic slice: typedef-backed aggregate row-pointer alias declaration lists
 
 Plain declarator lists such as `RowPtr first = values, second = first + 1;`

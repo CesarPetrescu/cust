@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-28
 
+## 2026-12-28 — Direct aggregate fixed-array typedef row-pointer declaration lists
+
+`Row *first = values, *second = first + 1;` now works for `typedef struct Pair
+Row[2];` at file, automatic, and static scope. Each declarator keeps independent
+initializer evaluation, row width, owner/path identity, pointee constness, and
+pointer-slot constness. The same slice fixes non-evaluating `sizeof(*row)` and
+`sizeof(*(row + n))` to report the complete row size, while invalid pointer
+arithmetic remains rejected without evaluation. Deeper derivatives, alias arrays,
+and higher dimensions stay excluded. Focused regressions, a warning-free native
+C11 fixture, and the complete host/Docker gate pass. See
+`references/cust-direct-aggregate-fixed-array-row-pointer-lists.md`.
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer alias declaration lists
 
 `RowPtr first = values, second = first + 1;` now works for file, automatic,

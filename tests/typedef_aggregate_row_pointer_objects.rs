@@ -1309,6 +1309,143 @@ int main(void) { return 0; }
 }
 
 #[test]
+fn direct_aggregate_fixed_array_typedef_row_pointer_declaration_lists() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    Row *first = values, *second = first + 1;
+    return first[0][0].x + second[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(9));
+}
+
+#[test]
+fn direct_aggregate_fixed_array_typedef_row_pointer_lists_support_file_and_static_objects() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+Row *file_first = values, *file_second = values + 1;
+int main(void) {
+    static Row *first = values, *second = values + 1;
+    first[0][0].x = 9;
+    if (file_first[0][0].x != 9) return 1;
+    if (file_second[0][1].y != 8) return 2;
+    return second[0][0].x;
+}
+"#;
+    assert_eq!(interpret(source), Ok(5));
+}
+
+#[test]
+fn direct_aggregate_fixed_array_typedef_row_pointer_lists_preserve_const_and_non_evaluation() {
+    let const_pointee_source = r#"
+struct Pair { int x; int y; };
+typedef const struct Pair Row[2];
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    Row *first = values, *second = values;
+    second[0][0].x = 9;
+    return 0;
+}
+"#;
+    let error = interpret(const_pointee_source).unwrap_err().to_string();
+    assert!(
+        error.contains("read-only") || error.contains("const"),
+        "{error}"
+    );
+
+    let const_slot_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    Row *first = values, *const second = values;
+    second = first;
+    return 0;
+}
+"#;
+    let error = interpret(const_slot_source).unwrap_err().to_string();
+    assert!(error.contains("const"), "{error}");
+
+    let non_evaluating_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    Row *first = values, *second = values;
+    int marker = 0;
+    if (sizeof(first[marker++][marker++].x) != sizeof(int)) return 1;
+    if (sizeof(second[marker++][marker++].y) != sizeof(int)) return 2;
+    return marker;
+}
+"#;
+    assert_eq!(interpret(non_evaluating_source), Ok(0));
+}
+
+#[test]
+fn direct_aggregate_fixed_array_typedef_row_pointer_lists_reject_deeper_derivatives() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    Row *first = values, **second;
+    return 0;
+}
+"#;
+    let error = interpret(source).unwrap_err().to_string();
+    assert!(error.contains("pointer-to-pointer"), "{error}");
+}
+
+#[test]
+fn direct_aggregate_fixed_array_typedef_row_pointer_sizeof_dereference_uses_row_width() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    Row *first = values, *second = first + 1;
+    int marker = 0;
+    if (sizeof(*first) != sizeof(Row)) return 1;
+    if (sizeof(*(first + 1)) != sizeof(Row)) return 2;
+    if (sizeof(*second) != sizeof(Row)) return 3;
+    if (sizeof(first[marker++][marker++].x) != sizeof(int)) return 4;
+    return marker;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn direct_aggregate_fixed_array_typedef_row_pointer_sizeof_rejects_invalid_arithmetic() {
+    let pointer_add = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    Row *row = values, *other = values;
+    return sizeof(*(row + other));
+}
+"#;
+    assert!(interpret(pointer_add).is_err());
+
+    let double_index = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    Row *row = values, *other = values;
+    return sizeof(*(row + 1.5));
+}
+"#;
+    assert!(interpret(double_index).is_err());
+}
+
+#[test]
 fn typedef_aggregate_row_pointer_alias_supports_declaration_lists() {
     let source = r#"
 struct Pair { int x; int y; };
