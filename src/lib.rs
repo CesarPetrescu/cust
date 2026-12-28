@@ -783,6 +783,11 @@ enum TypeAlias {
         columns: usize,
         points_to_const: bool,
     },
+    AggregateArrayPointer {
+        type_name: String,
+        columns: usize,
+        points_to_const: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -8053,6 +8058,20 @@ impl Parser {
         }
     }
 
+    fn current_aggregate_row_pointer_alias(&self) -> Option<(String, String, usize, bool)> {
+        let Token::Ident(name) = self.peek().clone() else {
+            return None;
+        };
+        match self.lookup_type_alias(&name).cloned() {
+            Some(TypeAlias::AggregateArrayPointer {
+                type_name,
+                columns,
+                points_to_const,
+            }) => Some((name, type_name, columns, points_to_const)),
+            _ => None,
+        }
+    }
+
     fn alias_at_index(&self, index: usize) -> Option<&TypeAlias> {
         match self.tokens.get(index).map(|token| &token.kind) {
             Some(Token::Ident(name)) => self.lookup_type_alias(name),
@@ -8557,6 +8576,11 @@ impl Parser {
                         },
                     ))
                 }
+                Some(TypeAlias::AggregateArrayPointer { .. }) => Err(Self::error_at(
+                    "aggregate row pointer typedef aliases require an object declaration"
+                        .to_string(),
+                    &found,
+                )),
                 None => Err(Self::error_at(
                     format!("expected {context}, found Ident(\"{name}\")"),
                     &found,
@@ -9165,6 +9189,13 @@ impl Parser {
                         points_to_const: leading_const,
                     }
                 }
+                DeclType::Array(PointeeType::Struct(type_name), columns) => {
+                    TypeAlias::AggregateArrayPointer {
+                        type_name,
+                        columns,
+                        points_to_const: leading_const,
+                    }
+                }
                 DeclType::Array(..) | DeclType::Array2D(_, _, _) => {
                     return Err(Self::error_at(
                         "pointer-to-array typedef aliases are not supported".to_string(),
@@ -9255,6 +9286,12 @@ impl Parser {
                         points_to_const,
                     );
                     TypeAlias::Array(PointeeType::Struct(type_name), len)
+                }
+                TypeAlias::AggregateArrayPointer { .. } => {
+                    return Err(Self::error_at(
+                        "aggregate row pointer array typedef aliases are not supported".to_string(),
+                        self.previous(),
+                    ));
                 }
                 TypeAlias::Pointer { .. } | TypeAlias::PointerOutput(_) => {
                     return Err(Self::error_at(
@@ -11983,9 +12020,81 @@ impl Parser {
         }
     }
 
+    fn parse_aggregate_row_pointer_alias_decl(
+        &mut self,
+        alias_name: &str,
+        type_name: String,
+        columns: usize,
+        points_to_const: bool,
+        require_semi: bool,
+    ) -> CustResult<Stmt> {
+        if self.type_alias_has_non_const_qualifier(alias_name)
+            || self.type_alias_pointer_pointee_has_non_const_qualifier(alias_name)
+        {
+            return Err(Self::error_at(
+                "qualified aggregate row pointer typedef aliases are not supported".to_string(),
+                self.peek_located(),
+            ));
+        }
+        self.advance();
+        let name = self.parse_declarator_name("aggregate row pointer alias object name")?;
+        if self.check(&Token::LBracket) {
+            return Err(Self::error_at(
+                "aggregate row pointer alias arrays are not supported".to_string(),
+                self.peek_located(),
+            ));
+        }
+        let expr = if self.matches(&Token::Assign) {
+            self.last_decl_had_initializer = true;
+            self.reject_missing_declaration_initializer_expr(
+                "aggregate row pointer alias declaration",
+            )?;
+            self.parse_assignment_expr()?
+        } else if matches!(self.peek(), Token::Semi | Token::Comma) {
+            Expr::Number(0)
+        } else {
+            self.expect_assign_after("aggregate row pointer alias declaration")?;
+            unreachable!("expect_assign_after only returns Ok after consuming '='")
+        };
+        if self.check(&Token::Comma) {
+            return Err(Self::error_at(
+                "aggregate row pointer alias declaration lists are not supported".to_string(),
+                self.peek_located(),
+            ));
+        }
+        let is_const = self.type_alias_is_const(alias_name);
+        let is_qualified = is_const
+            || self.type_alias_is_qualified(alias_name)
+            || self.type_alias_pointer_pointee_is_qualified(alias_name);
+        let stmt = Stmt::PointerDecl {
+            name,
+            ty: PointeeType::Struct(type_name),
+            expr,
+            is_const,
+            points_to_const,
+            is_qualified,
+            row_columns: Some(row_pointer_length(columns)),
+        };
+        if require_semi {
+            self.expect_semicolon_after("aggregate row pointer alias declaration")?;
+        }
+        Ok(stmt)
+    }
+
     fn parse_var_decl_with_semi(&mut self, require_semi: bool) -> CustResult<Stmt> {
         self.last_decl_had_initializer = false;
         self.consume_alignment_specifiers()?;
+        if let Some((alias_name, type_name, columns, points_to_const)) =
+            self.current_aggregate_row_pointer_alias()
+        {
+            return self.parse_aggregate_row_pointer_alias_decl(
+                &alias_name,
+                type_name,
+                columns,
+                points_to_const,
+                require_semi,
+            );
+        }
         let declaration_type_token = self.peek_located().clone();
         let declaration_alias_is_qualified = match &declaration_type_token.kind {
             Token::Ident(name) => self.type_alias_is_qualified(name),

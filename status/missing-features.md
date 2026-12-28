@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer aliases completed
+
+Added `typedef Row *RowPtr` for fixed aggregate row aliases. File/local objects,
+initializers, assignment, row arithmetic/indexing, field writes, const
+pointee/slot handling, width/bounds/owner checks, and non-evaluating `sizeof`
+pass focused tests and native C11 compatibility. Alias arrays, declaration
+lists, parameters/prototypes/returns, non-const qualified aliases, and deeper
+derivatives remain concrete follow-up boundaries. The complete host/Docker gate
+passes.
+
 ## 2026-12-28 — Fixed-array typedef row-pointer-array aliases completed
 
 Fixed-array typedef row pointers can now be composed into array aliases such as

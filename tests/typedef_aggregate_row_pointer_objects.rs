@@ -1055,3 +1055,152 @@ int main(void) {
         "{error}"
     );
 }
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_supports_object_field_access() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    RowPtr row = &values[1];
+    return row[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(8));
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_supports_file_objects_and_non_evaluating_sizeof() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+RowPtr file_row;
+int main(void) {
+    Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    RowPtr row = &values[1];
+    file_row = row;
+    if (file_row[0][1].y != 8) return 1;
+    if (sizeof(file_row) != sizeof(struct Pair *)) return 2;
+    int marker = 0;
+    if (sizeof(file_row[marker++][marker++].y) != sizeof(int)) return 3;
+    return marker;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_enforces_const_width_and_bounds() {
+    let const_source = r#"
+struct Pair { int x; int y; };
+typedef const struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    RowPtr row = &values[0];
+    row[0][0].x = 9;
+    return 0;
+}
+"#;
+    let error = interpret(const_source).unwrap_err().to_string();
+    assert!(
+        error.contains("read-only") || error.contains("const"),
+        "{error}"
+    );
+
+    let width_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+typedef struct Pair OtherRow[3];
+typedef OtherRow *OtherRowPtr;
+int main(void) {
+    Row rows[1] = {{{1, 2}, {3, 4}}};
+    OtherRow other[1] = {{{1, 2}, {3, 4}, {5, 6}}};
+    RowPtr row = &rows[0];
+    OtherRowPtr other_row = &other[0];
+    row = other_row;
+    return 0;
+}
+"#;
+    let error = interpret(width_source).unwrap_err().to_string();
+    assert!(
+        error.contains("incompatible aggregate row pointer initializer"),
+        "{error}"
+    );
+
+    let bounds_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    RowPtr row = &values[0];
+    return row[1][0].x;
+}
+"#;
+    let error = interpret(bounds_source).unwrap_err().to_string();
+    assert!(error.contains("out of bounds"), "{error}");
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_rejects_unsupported_derived_forms() {
+    let array_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtrs[2];
+int main(void) { return 0; }
+"#;
+    let error = interpret(array_source).unwrap_err().to_string();
+    assert!(
+        error.contains("aggregate row pointer array typedef aliases are not supported"),
+        "{error}"
+    );
+
+    let return_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+RowPtr make_row(void);
+int main(void) { return 0; }
+"#;
+    let error = interpret(return_source).unwrap_err().to_string();
+    assert!(
+        error.contains("aggregate row pointer typedef aliases require an object declaration"),
+        "{error}"
+    );
+
+    let parameter_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int read_row(RowPtr row) { return row[0][0].x; }
+int main(void) { return 0; }
+"#;
+    let error = interpret(parameter_source).unwrap_err().to_string();
+    assert!(
+        error.contains("aggregate row pointer typedef aliases require an object declaration"),
+        "{error}"
+    );
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_preserves_const_slot() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row * const RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    Row other[1] = {{{5, 6}, {7, 8}}};
+    RowPtr row = values;
+    row = other;
+    return 0;
+}
+"#;
+    let error = interpret(source).unwrap_err().to_string();
+    assert!(error.contains("const"), "{error}");
+}

@@ -2,6 +2,15 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer aliases
+
+- Preserve aggregate row aliases as dedicated parser metadata, then lower bare
+  object declarations to the existing `Stmt::PointerDecl`/`row_columns` runtime.
+  This retains owner/path, width, const, bounds, arithmetic, and non-evaluation
+  behavior without host addresses or a second pointer representation.
+- Supported and excluded shapes, plus the native-oracle boundary, are recorded
+  in [`references/cust-typedef-aggregate-row-pointer-aliases.md`](../references/cust-typedef-aggregate-row-pointer-aliases.md).
+
 ## 2026-12-28 — Fixed-array typedef row-pointer-array aliases
 
 - Lower `DeclType::Array(PointeeType::Scalar(element), columns)` plus an explicit

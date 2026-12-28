@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-28
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer aliases
+
+`typedef struct Pair Row[2]; typedef Row *RowPtr;` now supports file/local
+objects, initializers and assignment, row arithmetic/indexing, field writes,
+const pointee and const pointer slots, width/bounds/owner checks, and
+non-evaluating `sizeof` through the existing row-pointer declaration runtime.
+Alias arrays, declaration lists, parameters/prototypes/returns, non-const
+qualified aliases, and deeper derivatives remain explicit boundaries. Added five
+focused regressions and a warning-free native C11 compatibility fixture. The
+complete host/Docker gate passes.
+
 ## 2026-12-28 — Fixed-array typedef row-pointer-array aliases
 
 `typedef int Row[2]; typedef Row *Rows[2];` now defines an array of row

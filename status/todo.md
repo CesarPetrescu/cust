@@ -6,10 +6,16 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ### Next recommended semantic slice (2026-12-28)
 
-Evaluate adjusted parameters for fixed-array-typedef row-pointer-array aliases,
-including C array adjustment, caller ownership, row width, constness, and
-non-evaluating type queries. Keep function returns and deeper derivatives in
-separate slices.
+Extend typedef-backed aggregate row-pointer aliases such as `RowPtr` from object
+declarations to adjusted parameters and function returns/prototypes. Preserve
+caller ownership, row width, pointee and slot constness, bounds, and
+non-evaluating type queries; keep alias arrays and deeper derivatives separate.
+
+### Completed (2026-12-28) — Typedef-backed aggregate row-pointer aliases
+
+Added dedicated alias metadata and object-declaration lowering for aggregate
+row pointers, with five focused regressions and a registered warning-free native
+C11 fixture. The complete host/Docker gate passes.
 
 ### Completed (2026-12-28) — Fixed-array typedef row-pointer-array aliases
 
