@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-28
 
+## 2026-12-28 — Static row-pointer initializer storage boundaries
+
+Static direct scalar row pointers now reject non-constant initializers at file,
+local, and skipped-branch declarations while preserving valid static owners and
+non-evaluated expressions. Row-pointer arrays and typedef-backed aggregate row
+pointers retain the established static-storage-duration diagnostic for automatic
+owners. The declaration-only metadata walk does not evaluate ordinary
+expressions or alter runtime static-local IDs. Added focused regressions and
+`references/cust-static-row-pointer-initializer-metadata.md`.
+
 ## 2026-12-28 — Explicit scalar row-pointer declaration lists
 
 Direct declarations such as `int (*first)[2] = values, (*second)[2] = first + 1;`

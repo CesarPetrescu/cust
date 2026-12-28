@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for static row-pointer initializer boundaries. The
+  focused direct, array, and typedef-backed row-pointer suites pass after the
+  metadata/mode fix; formatting, strict Clippy, the complete Cargo suite, and
+  both Docker checks pass.
+
 - No active implementation blocker remains for explicit scalar row-pointer
   declaration lists. The final parser/runtime diff and added-line security
   review found no blocking findings; five focused regressions, native C11

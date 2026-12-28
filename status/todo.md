@@ -23,6 +23,15 @@ invalid-arithmetic rejection. Added focused regressions, including `for`
 initializers, and a warning-free native C11 fixture; the complete host/Docker
 gate passes.
 
+### Completed (2026-12-28) — Static row-pointer initializer storage boundaries
+
+Added metadata-only validation for static direct scalar row pointers, including
+non-constant and automatic-owner rejection in skipped branches. Preserved the
+established storage-duration diagnostic for row-pointer arrays and aggregate row
+pointer aliases, valid static owners, and unevaluated `sizeof` expressions.
+Focused row-pointer suites pass; see
+`references/cust-static-row-pointer-initializer-metadata.md`.
+
 ### Next recommended semantic slice (2026-12-28)
 
 Cover direct scalar row-pointer declaration lists with function-call

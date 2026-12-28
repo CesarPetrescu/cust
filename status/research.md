@@ -2,6 +2,16 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Static row-pointer initializer metadata
+
+- GCC/Clang C11 oracle checks reject automatic array owners in static direct row
+  pointer initializers with `initializer element is not constant`. Cust preserves
+  its two established diagnostics by separating direct-scalar constant validation
+  from row-pointer-array/aggregate storage validation.
+- Declaration-only walks retain type and storage metadata without evaluating
+  expressions or modifying runtime static-local ID tables. See
+  `references/cust-static-row-pointer-initializer-metadata.md`.
+
 ## 2026-12-28 — Explicit scalar row-pointer declaration lists
 
 - Parse the first direct parenthesized row declarator with the semicolon left

@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Static row-pointer initializer storage boundaries completed
+
+Static direct scalar row pointers reject non-constant initializers and automatic
+owners across file, local, and skipped-branch declarations. Row-pointer arrays
+and typedef-backed aggregate row pointers preserve their static-storage
+diagnostics. Valid static owners and non-evaluated expressions remain covered.
+See `references/cust-static-row-pointer-initializer-metadata.md`.
+
 ## 2026-12-28 — Explicit scalar row-pointer declaration lists completed
 
 Direct `int (*first)[2], (*second)[2]` lists now support file, automatic,

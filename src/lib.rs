@@ -25696,7 +25696,22 @@ enum StaticInitializerValidationMode {
     Full,
     ConstraintsOnly,
     SelectedStorage,
+    RowPointerArrayStorage,
+    DirectScalarRowPointerConstant,
     ConstantExpression,
+}
+
+impl StaticInitializerValidationMode {
+    fn is_selected_storage(self) -> bool {
+        matches!(self, Self::SelectedStorage | Self::RowPointerArrayStorage)
+    }
+
+    fn is_constant_expression(self) -> bool {
+        matches!(
+            self,
+            Self::ConstantExpression | Self::DirectScalarRowPointerConstant
+        )
+    }
 }
 
 struct Interpreter {
@@ -25737,7 +25752,7 @@ struct Interpreter {
     expired_full_expression_temporaries: HashSet<(usize, String)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct DoubleStorageFact {
     has_double_storage: bool,
     declared_type: Option<DeclType>,
@@ -25751,6 +25766,9 @@ struct DoubleStorageFact {
     aggregate_target: Option<DoubleStorageAggregateTarget>,
     aggregate_fields_written: bool,
     static_local_id: Option<usize>,
+    // Metadata-only declaration walks record whether an object has static
+    // storage without disturbing the runtime static-local ID tables.
+    metadata_static_storage: Option<bool>,
 }
 
 type DoubleStorageElementFields = HashMap<usize, HashSet<Vec<String>>>;
@@ -27164,6 +27182,14 @@ impl Interpreter {
             .set(MAX_DOUBLE_STORAGE_CALL_DEPTH);
         global_analysis?;
         self.double_storage_globals = global_aliases.pop().unwrap_or_default();
+        let functions = self.functions.values().cloned().collect::<Vec<_>>();
+        for function in functions {
+            let mut aliases = vec![
+                self.double_storage_globals.clone(),
+                Self::double_storage_parameter_scope(&function),
+            ];
+            self.validate_nested_static_row_pointer_initializers(&function.body, &mut aliases)?;
+        }
         self.push_scope();
         let result = (|| {
             for global in &globals {
@@ -32419,6 +32445,7 @@ impl Interpreter {
                         aggregate_target: None,
                         aggregate_fields_written: false,
                         static_local_id: None,
+                        metadata_static_storage: None,
                     },
                 )
             })
@@ -37324,6 +37351,7 @@ impl Interpreter {
                     aggregate_target: Some(synthetic_target.clone()),
                     aggregate_fields_written: false,
                     static_local_id: None,
+                    metadata_static_storage: None,
                 },
             );
             nested_parameter_targets.push((original_target, synthetic_name));
@@ -38791,6 +38819,7 @@ impl Interpreter {
                             aggregate_target: None,
                             aggregate_fields_written: false,
                             static_local_id: None,
+                            metadata_static_storage: None,
                         });
                 fact.has_double_storage = has_double_storage;
                 fact.declared_type = declared_type;
@@ -39821,6 +39850,7 @@ impl Interpreter {
                         aggregate_target: None,
                         aggregate_fields_written: false,
                         static_local_id: None,
+                        metadata_static_storage: None,
                     },
                 );
         }
@@ -42170,6 +42200,7 @@ impl Interpreter {
                         aggregate_target: None,
                         aggregate_fields_written: false,
                         static_local_id: None,
+                        metadata_static_storage: None,
                     }
                 }
                 SwitchValidationBinding::IntegerConstant(value) => DoubleStorageFact {
@@ -42185,6 +42216,7 @@ impl Interpreter {
                     aggregate_target: None,
                     aggregate_fields_written: false,
                     static_local_id: None,
+                    metadata_static_storage: None,
                 },
             };
             validation_scope.insert(name.clone(), fact);
@@ -42208,6 +42240,272 @@ impl Interpreter {
             completed_functions,
             &mut validation_aliases,
         )
+    }
+
+    // Static storage and enum constants are constraints even in an unreachable
+    // branch. This metadata-only walk deliberately does not evaluate or analyze
+    // ordinary expressions: doing so would reject valid automatic objects and
+    // could disturb the caller's provenance caches.
+    fn validate_nested_static_row_pointer_initializers(
+        &self,
+        statements: &[Stmt],
+        aliases: &mut Vec<HashMap<String, DoubleStorageFact>>,
+    ) -> CustResult<()> {
+        for statement in statements {
+            match statement {
+                Stmt::Many(statements) => {
+                    self.validate_nested_static_row_pointer_initializers(statements, aliases)?;
+                }
+                Stmt::Block(statements) => {
+                    aliases.push(HashMap::new());
+                    let result =
+                        self.validate_nested_static_row_pointer_initializers(statements, aliases);
+                    aliases.pop();
+                    result?;
+                }
+                Stmt::StaticLocal { decl, .. } => {
+                    self.validate_nested_static_row_pointer_decl(decl, aliases)?;
+                    Self::record_static_initializer_declaration(decl, aliases, true);
+                }
+                Stmt::If {
+                    then_branch,
+                    else_branch,
+                    ..
+                } => {
+                    let mut then_aliases = aliases.clone();
+                    self.validate_nested_static_row_pointer_initializers(
+                        then_branch,
+                        &mut then_aliases,
+                    )?;
+                    let mut else_aliases = aliases.clone();
+                    self.validate_nested_static_row_pointer_initializers(
+                        else_branch,
+                        &mut else_aliases,
+                    )?;
+                }
+                Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => {
+                    let mut body_aliases = aliases.clone();
+                    self.validate_nested_static_row_pointer_initializers(body, &mut body_aliases)?;
+                }
+                Stmt::For { init, body, .. } => {
+                    let mut body_aliases = aliases.clone();
+                    if let Some(init) = init {
+                        self.validate_nested_static_row_pointer_initializers(
+                            std::slice::from_ref(init.as_ref()),
+                            &mut body_aliases,
+                        )?;
+                    }
+                    self.validate_nested_static_row_pointer_initializers(body, &mut body_aliases)?;
+                }
+                Stmt::Switch { sections, .. } => {
+                    let mut section_aliases = aliases.clone();
+                    for section in sections {
+                        self.validate_nested_static_row_pointer_initializers(
+                            &section.statements,
+                            &mut section_aliases,
+                        )?;
+                    }
+                }
+                Stmt::EnumDecl { constants } => {
+                    for constant in constants {
+                        aliases.last_mut().expect("function scope").insert(
+                            constant.name.clone(),
+                            DoubleStorageFact {
+                                declared_type: Some(DeclType::Scalar(CType::Int)),
+                                integer_constant_value: Some(constant.value),
+                                ..DoubleStorageFact::default()
+                            },
+                        );
+                    }
+                }
+                decl @ (Stmt::VarDecl { .. }
+                | Stmt::PointerDecl { .. }
+                | Stmt::CharacterPointerOutputDecl { .. }
+                | Stmt::CharacterPointerOutputArrayDecl { .. }
+                | Stmt::Array2DPointerDecl { .. }
+                | Stmt::ArrayDecl { .. }
+                | Stmt::Array2DDecl { .. }
+                | Stmt::StructVarDecl { .. }
+                | Stmt::StructArrayDecl { .. }) => {
+                    Self::record_static_initializer_declaration(decl, aliases, false);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_nested_static_row_pointer_decl(
+        &self,
+        decl: &Stmt,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        Self::validate_static_local_pointer_literal_storage(decl)?;
+        self.validate_static_aggregate_output_decl(decl, aliases)?;
+        self.validate_nested_static_row_pointer_aggregate_decl(decl, aliases)
+    }
+
+    fn validate_nested_static_row_pointer_aggregate_decl(
+        &self,
+        decl: &Stmt,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        match decl {
+            Stmt::StructVarDecl {
+                init: Some(StructVarInitializer::Fields(fields)),
+                ..
+            } => self.validate_static_row_pointer_array_initializer_fields(fields, aliases),
+            Stmt::StructArrayDecl { init, .. } => {
+                for element in init {
+                    match element {
+                        StructArrayInitializer::Element(fields) => {
+                            self.validate_static_row_pointer_array_initializer_fields(
+                                fields, aliases,
+                            )?;
+                        }
+                        StructArrayInitializer::Designated { value, .. } => {
+                            self.validate_static_row_pointer_array_initializer_fields(
+                                value, aliases,
+                            )?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn record_static_initializer_declaration(
+        decl: &Stmt,
+        aliases: &mut [HashMap<String, DoubleStorageFact>],
+        is_static: bool,
+    ) {
+        let (name, declared_type, is_const, integer_constant_value) = match decl {
+            Stmt::VarDecl {
+                name, ty, is_const, ..
+            } => (name, DeclType::Scalar(*ty), *is_const, None),
+            Stmt::PointerDecl {
+                name,
+                ty,
+                is_const,
+                points_to_const,
+                ..
+            } => (
+                name,
+                DeclType::Pointer {
+                    pointee: ty.clone(),
+                    points_to_const: *points_to_const,
+                },
+                *is_const,
+                None,
+            ),
+            Stmt::CharacterPointerOutputDecl { name, pointee, .. } => {
+                (name, DeclType::PointerOutput(*pointee), false, None)
+            }
+            Stmt::CharacterPointerOutputArrayDecl {
+                name, pointee, len, ..
+            } => (
+                name,
+                DeclType::PointerOutputArray(*pointee, *len),
+                false,
+                None,
+            ),
+            Stmt::Array2DPointerDecl {
+                name,
+                elem_type,
+                columns,
+                is_const,
+                points_to_const,
+                ..
+            } => (
+                name,
+                DeclType::Array2DPointer {
+                    elem_type: *elem_type,
+                    columns: *columns,
+                    points_to_const: *points_to_const,
+                },
+                *is_const,
+                None,
+            ),
+            Stmt::ArrayDecl {
+                name,
+                elem_type,
+                len,
+                is_const,
+                ..
+            } => (
+                name,
+                DeclType::Array(PointeeType::Scalar(*elem_type), *len),
+                *is_const,
+                None,
+            ),
+            Stmt::Array2DDecl {
+                name,
+                elem_type,
+                rows,
+                columns,
+                is_const,
+                ..
+            } => (
+                name,
+                DeclType::Array2D(*elem_type, *rows, *columns),
+                *is_const,
+                None,
+            ),
+            Stmt::StructVarDecl {
+                type_name,
+                name,
+                is_const,
+                ..
+            } => (name, DeclType::Struct(type_name.clone()), *is_const, None),
+            Stmt::StructArrayDecl {
+                type_name,
+                name,
+                len,
+                is_const,
+                ..
+            } => (
+                name,
+                DeclType::Array(PointeeType::Struct(type_name.clone()), *len),
+                *is_const,
+                None,
+            ),
+            Stmt::Many(statements) => {
+                for statement in statements {
+                    Self::record_static_initializer_declaration(statement, aliases, is_static);
+                }
+                return;
+            }
+            Stmt::StaticLocal { decl, .. } => {
+                Self::record_static_initializer_declaration(decl, aliases, is_static);
+                return;
+            }
+            Stmt::EnumDecl { constants } => {
+                for constant in constants {
+                    aliases.last_mut().expect("function scope").insert(
+                        constant.name.clone(),
+                        DoubleStorageFact {
+                            declared_type: Some(DeclType::Scalar(CType::Int)),
+                            integer_constant_value: Some(constant.value),
+                            ..DoubleStorageFact::default()
+                        },
+                    );
+                }
+                return;
+            }
+            _ => return,
+        };
+        aliases.last_mut().expect("function scope").insert(
+            name.clone(),
+            DoubleStorageFact {
+                declared_type: Some(declared_type),
+                object_is_const: is_const,
+                integer_constant_value,
+                metadata_static_storage: Some(is_static),
+                ..DoubleStorageFact::default()
+            },
+        );
     }
 
     fn statements_may_return_double_storage_with_aliases(
@@ -42372,6 +42670,7 @@ impl Interpreter {
                                 aggregate_target: None,
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -42414,6 +42713,7 @@ impl Interpreter {
                                 aggregate_target: None,
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -42447,6 +42747,7 @@ impl Interpreter {
                                 aggregate_target: None,
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     for validation in init_validations {
@@ -42521,6 +42822,7 @@ impl Interpreter {
                                 aggregate_target: None,
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -42601,6 +42903,7 @@ impl Interpreter {
                                 aggregate_target,
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -42634,6 +42937,7 @@ impl Interpreter {
                                 aggregate_target: None,
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -42682,6 +42986,7 @@ impl Interpreter {
                                 aggregate_target: None,
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -42782,6 +43087,7 @@ impl Interpreter {
                                 }),
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -42863,6 +43169,7 @@ impl Interpreter {
                                 }),
                                 aggregate_fields_written: false,
                                 static_local_id: None,
+                                metadata_static_storage: None,
                             },
                         );
                     DoubleStorageAnalysis::default()
@@ -43698,6 +44005,7 @@ impl Interpreter {
                                     aggregate_target: None,
                                     aggregate_fields_written: false,
                                     static_local_id: None,
+                                    metadata_static_storage: None,
                                 },
                             );
                     }
@@ -43734,6 +44042,7 @@ impl Interpreter {
                                     aggregate_target: None,
                                     aggregate_fields_written: false,
                                     static_local_id: None,
+                                    metadata_static_storage: None,
                                 },
                             );
                     }
@@ -55807,17 +56116,18 @@ impl Interpreter {
     fn validate_static_row_pointer_array_initializer_value(
         &self,
         value: &StructInitializer,
+        aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
         match value {
             StructInitializer::Expr(expr) => {
-                self.validate_static_row_pointer_array_constant_expr(expr, &[])
+                self.validate_static_row_pointer_array_initializer_expr(expr, aliases)
             }
             StructInitializer::Array { values, .. } => {
                 for initializer in values {
                     match initializer {
                         ArrayInitializer::Expr(expr)
                         | ArrayInitializer::Designated { value: expr, .. } => {
-                            self.validate_static_row_pointer_array_constant_expr(expr, &[])?;
+                            self.validate_static_row_pointer_array_initializer_expr(expr, aliases)?;
                         }
                         ArrayInitializer::StringLiteral(_) => {}
                     }
@@ -55830,7 +56140,9 @@ impl Interpreter {
                         match initializer {
                             ArrayInitializer::Expr(expr)
                             | ArrayInitializer::Designated { value: expr, .. } => {
-                                self.validate_static_row_pointer_array_constant_expr(expr, &[])?;
+                                self.validate_static_row_pointer_array_initializer_expr(
+                                    expr, aliases,
+                                )?;
                             }
                             ArrayInitializer::StringLiteral(_) => {}
                         }
@@ -55839,23 +56151,27 @@ impl Interpreter {
                 Ok(())
             }
             StructInitializer::Struct { values, .. } => {
-                self.validate_static_row_pointer_array_initializer_fields(values)
+                self.validate_static_row_pointer_array_initializer_fields(values, aliases)
             }
             StructInitializer::StructArray { values, .. } => {
                 for element in values {
                     match element {
                         StructArrayInitializer::Element(fields) => {
-                            self.validate_static_row_pointer_array_initializer_fields(fields)?;
+                            self.validate_static_row_pointer_array_initializer_fields(
+                                fields, aliases,
+                            )?;
                         }
                         StructArrayInitializer::Designated { value, .. } => {
-                            self.validate_static_row_pointer_array_initializer_fields(value)?;
+                            self.validate_static_row_pointer_array_initializer_fields(
+                                value, aliases,
+                            )?;
                         }
                     }
                 }
                 Ok(())
             }
             StructInitializer::Designated { value, .. } => {
-                self.validate_static_row_pointer_array_initializer_value(value)
+                self.validate_static_row_pointer_array_initializer_value(value, aliases)
             }
         }
     }
@@ -55863,9 +56179,10 @@ impl Interpreter {
     fn validate_static_row_pointer_array_initializer_fields(
         &self,
         values: &[StructInitializer],
+        aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
         for value in values {
-            self.validate_static_row_pointer_array_initializer_value(value)?;
+            self.validate_static_row_pointer_array_initializer_value(value, aliases)?;
         }
         Ok(())
     }
@@ -55899,7 +56216,10 @@ impl Interpreter {
                         return Err(CustError::new("too many initializers for struct array"));
                     }
                     if check_static_row_pointer_array {
-                        self.validate_static_row_pointer_array_initializer_fields(element_init)?;
+                        self.validate_static_row_pointer_array_initializer_fields(
+                            element_init,
+                            &[],
+                        )?;
                     }
                     let fields = self.make_struct_fields(type_name, element_init.as_slice())?;
                     if check_static_row_pointer_array {
@@ -55910,7 +56230,7 @@ impl Interpreter {
                 }
                 StructArrayInitializer::Designated { index, value, .. } => {
                     if check_static_row_pointer_array {
-                        self.validate_static_row_pointer_array_initializer_fields(value)?;
+                        self.validate_static_row_pointer_array_initializer_fields(value, &[])?;
                     }
                     let fields = self.make_struct_fields(type_name, value.as_slice())?;
                     if check_static_row_pointer_array {
@@ -72203,15 +72523,49 @@ impl Interpreter {
         result
     }
 
-    fn validate_static_row_pointer_array_constant_expr(
+    fn validate_static_row_pointer_array_initializer_expr(
         &self,
         expr: &Expr,
         aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
+        self.validate_static_row_pointer_array_constant_expr_with_modes(
+            expr,
+            aliases,
+            StaticInitializerValidationMode::RowPointerArrayStorage,
+            StaticInitializerValidationMode::ConstantExpression,
+        )
+    }
+
+    fn validate_direct_scalar_row_pointer_constant_expr(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        self.validate_static_row_pointer_array_constant_expr_with_modes(
+            expr,
+            aliases,
+            StaticInitializerValidationMode::SelectedStorage,
+            StaticInitializerValidationMode::DirectScalarRowPointerConstant,
+        )
+    }
+
+    fn validate_static_row_pointer_array_constant_expr_with_modes(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+        storage_mode: StaticInitializerValidationMode,
+        constant_mode: StaticInitializerValidationMode,
+    ) -> CustResult<()> {
         self.validate_static_aggregate_output_expr_constraints(expr, aliases)?;
         let previous = self
             .static_initializer_validation_mode
-            .replace(StaticInitializerValidationMode::ConstantExpression);
+            .replace(storage_mode);
+        let storage_result = self.validate_static_aggregate_output_expr(expr, aliases);
+        self.static_initializer_validation_mode.set(previous);
+        storage_result?;
+        let previous = self
+            .static_initializer_validation_mode
+            .replace(constant_mode);
         let result = self.validate_static_aggregate_output_expr(expr, aliases);
         self.static_initializer_validation_mode.set(previous);
         result
@@ -72239,8 +72593,10 @@ impl Interpreter {
         expr: &Expr,
         aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
-        if self.static_initializer_validation_mode.get()
-            == StaticInitializerValidationMode::ConstantExpression
+        if self
+            .static_initializer_validation_mode
+            .get()
+            .is_constant_expression()
         {
             if matches!(
                 expr,
@@ -72290,19 +72646,29 @@ impl Interpreter {
                 return Err(Self::static_row_pointer_array_constant_expression_error());
             }
             if let Expr::Var(name) = expr {
-                let integer_constant = self.find_enum_constant(name).is_some()
-                    || aliases
-                        .iter()
-                        .rev()
-                        .find_map(|scope| scope.get(name))
-                        .and_then(|fact| fact.integer_constant_value)
-                        .is_some();
-                if !integer_constant
-                    && !matches!(
+                let alias_fact = aliases.iter().rev().find_map(|scope| scope.get(name));
+                let integer_constant = alias_fact
+                    .and_then(|fact| fact.integer_constant_value)
+                    .is_some()
+                    || (alias_fact.is_none() && self.find_enum_constant(name).is_some());
+                let reject_automatic_aggregate = self.static_initializer_validation_mode.get()
+                    == StaticInitializerValidationMode::DirectScalarRowPointerConstant;
+                let aggregate_object = alias_fact.is_some_and(|fact| {
+                    (!reject_automatic_aggregate || fact.metadata_static_storage != Some(false))
+                        && fact.declared_type.as_ref().is_some_and(|ty| {
+                            matches!(
+                                ty,
+                                DeclType::Array(..)
+                                    | DeclType::Array2D(_, _, _)
+                                    | DeclType::Struct(_)
+                            )
+                        })
+                }) || (alias_fact.is_none()
+                    && matches!(
                         self.find_variable(name),
                         Some(Value::Array(_) | Value::Struct { .. } | Value::StructArray { .. })
-                    )
-                {
+                    ));
+                if !integer_constant && !aggregate_object {
                     return Err(Self::static_row_pointer_array_constant_expression_error());
                 }
             }
@@ -72450,8 +72816,10 @@ impl Interpreter {
         aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
         self.validate_static_row_pointer_array_constant_expression_node(expr, aliases)?;
-        if self.static_initializer_validation_mode.get()
-            == StaticInitializerValidationMode::ConstantExpression
+        if self
+            .static_initializer_validation_mode
+            .get()
+            .is_constant_expression()
             && matches!(
                 expr,
                 Expr::Binary(_, BinaryOp::LogicalAnd | BinaryOp::LogicalOr, _)
@@ -72486,8 +72854,10 @@ impl Interpreter {
                         },
                         aliases,
                     )?;
-                } else if self.static_initializer_validation_mode.get()
-                    == StaticInitializerValidationMode::SelectedStorage
+                } else if self
+                    .static_initializer_validation_mode
+                    .get()
+                    .is_selected_storage()
                     && aliases.len() > 1
                 {
                     // Only the selected generic/conditional value contributes static storage
@@ -72530,8 +72900,10 @@ impl Interpreter {
                         },
                         aliases,
                     )?;
-                } else if self.static_initializer_validation_mode.get()
-                    == StaticInitializerValidationMode::SelectedStorage
+                } else if self
+                    .static_initializer_validation_mode
+                    .get()
+                    .is_selected_storage()
                     && aliases.len() > 1
                 {
                     self.validate_static_aggregate_output_initializer(
@@ -72548,8 +72920,10 @@ impl Interpreter {
                 }
             }
             Expr::SizeOfValue(inner) => {
-                if self.static_initializer_validation_mode.get()
-                    == StaticInitializerValidationMode::SelectedStorage
+                if self
+                    .static_initializer_validation_mode
+                    .get()
+                    .is_selected_storage()
                 {
                     return Ok(());
                 }
@@ -72559,8 +72933,10 @@ impl Interpreter {
                 // semantic validation here.
                 if aliases.is_empty()
                     && self.scopes.len() == 1
-                    && self.static_initializer_validation_mode.get()
-                        != StaticInitializerValidationMode::ConstantExpression
+                    && !self
+                        .static_initializer_validation_mode
+                        .get()
+                        .is_constant_expression()
                 {
                     self.validate_static_aggregate_output_expr(inner, aliases)?;
                 }
@@ -72639,8 +73015,10 @@ impl Interpreter {
                     self.validate_static_aggregate_output_expr(cond, aliases)?;
                     self.validate_static_aggregate_output_expr(then_expr, aliases)?;
                     self.validate_static_aggregate_output_expr(else_expr, aliases)?;
-                } else if self.static_initializer_validation_mode.get()
-                    == StaticInitializerValidationMode::ConstantExpression
+                } else if self
+                    .static_initializer_validation_mode
+                    .get()
+                    .is_constant_expression()
                 {
                     let condition =
                         self.validate_static_row_pointer_array_constant_condition(cond, aliases)?;
@@ -72676,8 +73054,10 @@ impl Interpreter {
                             "static initializer expression nesting limit of {MAX_STATIC_INITIALIZER_EXPRESSION_DEPTH} exceeded"
                         )));
                     }
-                    if self.static_initializer_validation_mode.get()
-                        == StaticInitializerValidationMode::ConstantExpression
+                    if self
+                        .static_initializer_validation_mode
+                        .get()
+                        .is_constant_expression()
                         && matches!(
                             current,
                             Expr::Binary(_, BinaryOp::LogicalAnd | BinaryOp::LogicalOr, _)
@@ -72821,6 +73201,14 @@ impl Interpreter {
                 self.validate_static_aggregate_output_expr(column, aliases)?;
             }
             Expr::ArrayLiteral { init, .. } => {
+                if self.static_initializer_validation_mode.get()
+                    == StaticInitializerValidationMode::DirectScalarRowPointerConstant
+                    && aliases.len() > 1
+                {
+                    return Err(CustError::new(
+                        "static pointer initializer requires static storage duration",
+                    ));
+                }
                 for initializer in init {
                     match initializer {
                         ArrayInitializer::Expr(value)
@@ -72832,6 +73220,14 @@ impl Interpreter {
                 }
             }
             Expr::Array2DLiteral { init, .. } => {
+                if self.static_initializer_validation_mode.get()
+                    == StaticInitializerValidationMode::DirectScalarRowPointerConstant
+                    && aliases.len() > 1
+                {
+                    return Err(CustError::new(
+                        "static pointer initializer requires static storage duration",
+                    ));
+                }
                 for row in init {
                     for initializer in row {
                         match initializer {
@@ -72844,12 +73240,41 @@ impl Interpreter {
                     }
                 }
             }
+            Expr::Var(name) => {
+                if self.static_initializer_validation_mode.get()
+                    == StaticInitializerValidationMode::RowPointerArrayStorage
+                {
+                    let automatic_aggregate = aliases
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        .find_map(|(scope_index, scope)| {
+                            scope.get(name).map(|fact| (scope_index, fact))
+                        })
+                        .is_some_and(|(scope_index, fact)| {
+                            scope_index > 0
+                                && fact.metadata_static_storage == Some(false)
+                                && fact.declared_type.as_ref().is_some_and(|ty| {
+                                    matches!(
+                                        ty,
+                                        DeclType::Array(..)
+                                            | DeclType::Array2D(_, _, _)
+                                            | DeclType::Struct(_)
+                                    )
+                                })
+                        });
+                    if automatic_aggregate {
+                        return Err(CustError::new(
+                            "static pointer initializer requires static storage duration",
+                        ));
+                    }
+                }
+            }
             Expr::Number(_)
             | Expr::DoubleNumber(_)
             | Expr::StringLiteral(_)
             | Expr::SizeOfType(_)
             | Expr::AlignOfType(_)
-            | Expr::Var(_)
             | Expr::StructGet { .. }
             | Expr::AddressOf(_)
             | Expr::AddressOfStructField { .. } => {}
@@ -72970,7 +73395,10 @@ impl Interpreter {
                                 facts.get(name).map(|fact| (scope, fact))
                             })
                         {
-                            if scope == 0 || fact.static_local_id.is_some() {
+                            if scope == 0
+                                || fact.static_local_id.is_some()
+                                || fact.metadata_static_storage == Some(true)
+                            {
                                 return Ok(());
                             }
                             return Err(CustError::new(
@@ -73147,12 +73575,21 @@ impl Interpreter {
                 aliases,
             ),
             Stmt::VarDecl { expr, .. }
-            | Stmt::PointerDecl { expr, .. }
-            | Stmt::Array2DPointerDecl { expr, .. }
             | Stmt::StaticAssert {
                 condition: expr, ..
             }
             | Stmt::CharacterPointerOutputDecl { expr, .. } => {
+                self.validate_static_aggregate_output_expr(expr, aliases)
+            }
+            Stmt::PointerDecl {
+                expr,
+                row_columns: Some(_),
+                ..
+            } => self.validate_static_row_pointer_array_initializer_expr(expr, aliases),
+            Stmt::Array2DPointerDecl { expr, .. } => {
+                self.validate_direct_scalar_row_pointer_constant_expr(expr, aliases)
+            }
+            Stmt::PointerDecl { expr, .. } => {
                 self.validate_static_aggregate_output_expr(expr, aliases)
             }
             Stmt::ArrayDecl { init, .. } => {
@@ -73199,6 +73636,7 @@ impl Interpreter {
                             aggregate_target: None,
                             aggregate_fields_written: false,
                             static_local_id: None,
+                            metadata_static_storage: None,
                         },
                     );
                 for validation in init_validations {
