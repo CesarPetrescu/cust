@@ -18,4 +18,7 @@ cargo test --test c_compat -- --nocapture
 cc -std=c11 -Wall -Wextra -Werror tests/fixtures/compat/valid/typedef_aggregate_row_pointer_alias_functions.c
 ```
 
-Declaration lists, higher-rank pointers, general pointer-to-array syntax, and unrelated qualified-alias forms are outside this slice.
+Object declaration lists are covered in
+`cust-typedef-aggregate-row-pointer-alias-declaration-lists.md`; higher-rank
+pointers, general pointer-to-array syntax, and unrelated qualified-alias forms
+are outside this slice.

@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-28
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer alias declaration lists
+
+`RowPtr first = values, second = first + 1;` now works for file, automatic,
+and static objects. Each declarator retains independent initializer evaluation,
+row width, owner/path identity, pointee constness, and pointer-slot constness.
+Static initialization and later indexing reuse the aggregate row-pointer path;
+automatic owners still cannot initialize static row pointers. Explicit deeper
+pointer derivatives and alias arrays remain deliberate rejections. Focused
+regressions, a warning-free native C11 fixture, and the complete host/Docker
+gate pass. See `references/cust-typedef-aggregate-row-pointer-alias-declaration-lists.md`.
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer aliases in function signatures
 
 `RowPtr` aliases for fixed aggregate row typedefs now work as function return

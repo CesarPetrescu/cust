@@ -5,6 +5,11 @@ Use this file to log blockers that need user input or deeper research.
 ## Active blockers
 
 - No active implementation blocker remains for typedef-backed aggregate
+  row-pointer alias declaration lists. Direct diff review found no blocking
+  findings; focused integration tests, native C11/Cust compatibility, formatting,
+  strict Clippy, the complete Cargo suite, and both Docker checks pass.
+
+- No active implementation blocker remains for typedef-backed aggregate
   row-pointer aliases in function signatures. The continuation diff and
   added-line security review found no blocking findings; the focused suite,
   native C11/Cust compatibility, formatting, strict Clippy, complete Cargo

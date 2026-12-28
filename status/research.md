@@ -2,6 +2,16 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-28 — Aggregate row-pointer alias declaration lists
+
+- C declarator lists give each identifier its own initializer and derived type;
+  plain `RowPtr` entries reuse the existing aggregate row-pointer `PointerDecl`
+  representation, while `RowPtr *` is a deeper derivative and remains rejected.
+- Static initialization must use the same row-width/owner conversion as ordinary
+  declarations, then enforce static storage duration and register the row
+  metadata for later indexing. Native `cc -std=c11 -Wall -Wextra -Werror` was
+  used only as an external oracle for the registered valid fixture.
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer aliases in function signatures
 
 - Reuse `AggregateRowPointerReturn`, `ParamType::StructArray2D`, and existing

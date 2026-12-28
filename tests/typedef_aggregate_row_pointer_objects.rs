@@ -1309,6 +1309,133 @@ int main(void) { return 0; }
 }
 
 #[test]
+fn typedef_aggregate_row_pointer_alias_supports_declaration_lists() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+    RowPtr first = values, second = first + 1;
+    return first[0][0].x + second[0][1].y;
+}
+"#;
+    assert_eq!(interpret(source), Ok(9));
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_declaration_lists_support_file_and_static_objects() {
+    let source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+Row values[2] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};
+RowPtr file_first = values, file_second = values + 1;
+int main(void) {
+    static RowPtr first = values, second = values + 1;
+    first[0][0].x = 9;
+    if (file_first[0][0].x != 9) return 1;
+    if (file_second[0][1].y != 8) return 2;
+    return first[0][0].x;
+}
+"#;
+    assert_eq!(interpret(source), Ok(9));
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_declaration_lists_preserve_const_and_non_evaluation() {
+    let const_pointee_source = r#"
+struct Pair { int x; int y; };
+typedef const struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    RowPtr first = values, second = values;
+    second[0][0].x = 9;
+    return 0;
+}
+"#;
+    let error = interpret(const_pointee_source).unwrap_err().to_string();
+    assert!(
+        error.contains("read-only") || error.contains("const"),
+        "{error}"
+    );
+
+    let const_slot_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row * const RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    RowPtr first = values, second = values;
+    second = first;
+    return 0;
+}
+"#;
+    let error = interpret(const_slot_source).unwrap_err().to_string();
+    assert!(error.contains("const"), "{error}");
+
+    let non_evaluating_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    RowPtr first = values, second = values;
+    int marker = 0;
+    if (sizeof(first[marker++][marker++].x) != sizeof(int)) return 1;
+    if (sizeof(second[marker++][marker++].y) != sizeof(int)) return 2;
+    return marker;
+}
+"#;
+    assert_eq!(interpret(non_evaluating_source), Ok(0));
+}
+
+#[test]
+fn typedef_aggregate_row_pointer_alias_declaration_lists_reject_unsupported_derivatives() {
+    let pointer_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    RowPtr first = values, *second;
+    return 0;
+}
+"#;
+    let error = interpret(pointer_source).unwrap_err().to_string();
+    assert!(error.contains("pointer-to-pointer"), "{error}");
+
+    let array_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    RowPtr first[2], second;
+    return 0;
+}
+"#;
+    let error = interpret(array_source).unwrap_err().to_string();
+    assert!(
+        error.contains("aggregate row pointer alias arrays are not supported"),
+        "{error}"
+    );
+
+    let static_storage_source = r#"
+struct Pair { int x; int y; };
+typedef struct Pair Row[2];
+typedef Row *RowPtr;
+int main(void) {
+    Row values[1] = {{{1, 2}, {3, 4}}};
+    static RowPtr first = values, second = values;
+    return 0;
+}
+"#;
+    let error = interpret(static_storage_source).unwrap_err().to_string();
+    assert!(error.contains("static storage duration"), "{error}");
+}
+
+#[test]
 fn typedef_aggregate_row_pointer_alias_preserves_const_slot() {
     let source = r#"
 struct Pair { int x; int y; };

@@ -12129,48 +12129,72 @@ impl Parser {
             ));
         }
         self.advance();
-        let name = self.parse_declarator_name("aggregate row pointer alias object name")?;
-        if self.check(&Token::LBracket) {
-            return Err(Self::error_at(
-                "aggregate row pointer alias arrays are not supported".to_string(),
-                self.peek_located(),
-            ));
-        }
-        let expr = if self.matches(&Token::Assign) {
-            self.last_decl_had_initializer = true;
-            self.reject_missing_declaration_initializer_expr(
-                "aggregate row pointer alias declaration",
-            )?;
-            self.parse_assignment_expr()?
-        } else if matches!(self.peek(), Token::Semi | Token::Comma) {
-            Expr::Number(0)
-        } else {
-            self.expect_assign_after("aggregate row pointer alias declaration")?;
-            unreachable!("expect_assign_after only returns Ok after consuming '='")
-        };
-        if self.check(&Token::Comma) {
-            return Err(Self::error_at(
-                "aggregate row pointer alias declaration lists are not supported".to_string(),
-                self.peek_located(),
-            ));
-        }
         let is_const = self.type_alias_is_const(alias_name);
         let is_qualified = is_const
             || self.type_alias_is_qualified(alias_name)
             || self.type_alias_pointer_pointee_is_qualified(alias_name);
-        let stmt = Stmt::PointerDecl {
-            name,
-            ty: PointeeType::Struct(type_name),
-            expr,
-            is_const,
-            points_to_const,
-            is_qualified,
-            row_columns: Some(row_pointer_length(columns)),
-        };
+        let mut declarations = Vec::new();
+        let mut first_declarator = true;
+        loop {
+            if self.check(&Token::Star) {
+                return Err(Self::error_at(
+                    "pointer-to-pointer declarations are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            let name = self.parse_declarator_name(if first_declarator {
+                "aggregate row pointer alias object name"
+            } else {
+                "aggregate row pointer alias object name after ','"
+            })?;
+            first_declarator = false;
+            if self.check(&Token::LBracket) {
+                return Err(Self::error_at(
+                    "aggregate row pointer alias arrays are not supported".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            let expr = if self.matches(&Token::Assign) {
+                self.last_decl_had_initializer = true;
+                self.reject_missing_declaration_initializer_expr(
+                    "aggregate row pointer alias declaration",
+                )?;
+                self.parse_assignment_expr()?
+            } else if matches!(self.peek(), Token::Semi | Token::Comma) {
+                Expr::Number(0)
+            } else {
+                self.expect_assign_after("aggregate row pointer alias declaration")?;
+                unreachable!("expect_assign_after only returns Ok after consuming '='")
+            };
+            let stmt = Stmt::PointerDecl {
+                name,
+                ty: PointeeType::Struct(type_name.clone()),
+                expr,
+                is_const,
+                points_to_const,
+                is_qualified,
+                row_columns: Some(row_pointer_length(columns)),
+            };
+            self.record_integer_constant_object_types(&stmt)?;
+            declarations.extend(
+                self.folded_constant_validations
+                    .take()
+                    .into_iter()
+                    .map(Stmt::Expr),
+            );
+            declarations.push(stmt);
+            if !self.matches(&Token::Comma) {
+                break;
+            }
+        }
         if require_semi {
             self.expect_semicolon_after("aggregate row pointer alias declaration")?;
         }
-        Ok(stmt)
+        if declarations.len() == 1 {
+            Ok(declarations.pop().expect("one declaration remains"))
+        } else {
+            Ok(Stmt::Many(declarations))
+        }
     }
 
     fn parse_var_decl_with_semi(&mut self, require_semi: bool) -> CustResult<Stmt> {
@@ -73238,21 +73262,33 @@ impl Interpreter {
                 ty,
                 expr,
                 points_to_const,
+                row_columns,
                 ..
             } => {
                 if self.expr_is_unsupported_double_pointer(expr) {
                     return Err(CustError::new("double pointers are not supported"));
                 }
                 self.ensure_pointer_conversion_preserves_const(*points_to_const, expr)?;
-                self.ensure_pointer_expr_type_matches(ty, expr)?;
+                if row_columns.is_none() {
+                    self.ensure_pointer_expr_type_matches(ty, expr)?;
+                }
                 let pointer = self.eval_pointer(expr)?;
-                let pointer = self.attach_array_pointer_owner(pointer);
+                let pointer = if row_columns.is_some() {
+                    pointer
+                } else {
+                    let pointer = self.attach_array_pointer_owner(pointer);
+                    self.coerce_object_byte_pointer(ty, pointer)?
+                };
+                let pointer = if let Some(columns) = row_columns {
+                    self.aggregate_row_pointer_initializer(ty, columns.get(), expr, pointer)?
+                } else {
+                    pointer
+                };
                 if !self.pointer_target_has_static_storage(&pointer) {
                     return Err(CustError::new(
                         "static pointer initializer requires static storage duration",
                     ));
                 }
-                let pointer = self.coerce_object_byte_pointer(ty, pointer)?;
                 self.ensure_pointer_type_matches(ty, &pointer)?;
                 Ok(Value::Pointer {
                     pointer,
@@ -73529,6 +73565,13 @@ impl Interpreter {
         } = decl
         {
             self.mark_current_array2d_pointer_type(name, *elem_type, *columns);
+        }
+        if let Stmt::PointerDecl {
+            row_columns: Some(columns),
+            ..
+        } = decl
+        {
+            self.mark_current_aggregate_row_pointer_type(name, columns.get());
         }
         Ok(ExecFlow::None)
     }

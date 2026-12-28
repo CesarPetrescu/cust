@@ -4,12 +4,20 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-28) — Typedef-backed aggregate row-pointer alias declaration lists
+
+Added plain `RowPtr` declarator lists for file, automatic, and static objects,
+with independent initializers, source-order metadata, const/owner/static-storage
+checks, and non-evaluating type queries. Added focused regressions and a
+warning-free native C11 fixture. Alias arrays and deeper pointer derivatives
+remain explicit exclusions.
+
 ### Next recommended semantic slice (2026-12-28)
 
-If a reproducible gap remains, extend typedef-backed aggregate row-pointer alias
-declaration lists (`RowPtr a, *b;`) as a separate slice. Preserve each declarator's
-storage, const, ownership, and row-width metadata; keep alias arrays and deeper
-derivatives separate.
+Reproduce and extend direct fixed-array typedef row-pointer declaration lists
+(`Row *first = values, second = first + 1;`) using the same per-declarator
+`PointerDecl` metadata. Keep alias arrays, explicit deeper derivatives, and
+higher dimensions outside that slice.
 
 ### Completed (2026-12-28) — Typedef-backed aggregate row-pointer aliases in function signatures
 

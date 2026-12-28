@@ -2,6 +2,14 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-28 — Typedef-backed aggregate row-pointer alias declaration lists completed
+
+Plain `RowPtr` declarator lists now support independent file, automatic, and
+static objects, including source-order initializers and non-evaluating `sizeof`.
+Pointee constness, const pointer slots, owner lifetime, static storage duration,
+and row width remain enforced. Alias arrays and explicit deeper pointer
+derivatives (`RowPtr *`) remain excluded with targeted diagnostics.
+
 ## 2026-12-28 — Typedef-backed aggregate row-pointer aliases in function signatures completed
 
 `RowPtr` now supports function returns, prototypes, named/unnamed parameters,
