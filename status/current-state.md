@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-29
 
+## 2026-12-29 — Fixed-array typedef `double` row-pointer-array alias returns
+
+The generic hidden row-pointer-array representation already supported
+`typedef double Row[N]; typedef Row *Rows[M];` aggregate fields and `Rows *`
+returns. Focused probes found no semantic defect, so this run adds four
+regressions and a registered warning-free native C11 fixture covering forwarding,
+adjusted parameters, width/count mismatches, const/lifetime safety, and
+non-evaluating `sizeof`. Multi-field union overlap, higher dimensions, deeper
+derivatives, and qualified non-const returns remain excluded. See
+`references/cust-double-fixed-array-typedef-row-pointer-array-alias-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef `double` row pointers
 
 `typedef double Row[N]; Row *row` now supports local objects, adjusted

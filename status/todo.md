@@ -37,13 +37,23 @@ row ownership, width, const, bounds, lifetime, and non-evaluating `sizeof`
 metadata. Six focused regressions and a registered native C11 fixture pass. See
 `references/cust-double-fixed-array-typedef-row-pointers.md`.
 
+### Completed (2026-12-29) — Fixed-array typedef `double` row-pointer-array alias returns
+
+The existing generic representation already supported `Rows *` returns and
+adjusted `Rows` parameters for `typedef double Row[N]; typedef Row *Rows[M];`.
+Added four focused regressions and a registered native C11 fixture covering
+forwarding, width/count mismatches, const/lifetime safety, and non-evaluating
+`sizeof`; no production change was needed. See
+`references/cust-double-fixed-array-typedef-row-pointer-array-alias-returns.md`.
+
 ### Next recommended semantic slice (candidate; reproduce before implementation)
 
-Probe `typedef double Row[N]; typedef Row *Rows[M];` with `Rows *` adjusted
-parameters and returns through aggregate fields. Acceptance tests should cover
-field-backed forwarding, row width and outer count, const slot/pointee
-separation, bounds/lifetime, arithmetic, and non-evaluating `sizeof`; keep
-higher dimensions and deeper derivatives outside that slice.
+Probe direct fixed-array typedef `double` row-pointer declaration lists such as
+`typedef double Row[2]; Row *first = values, *second = first + 1;` at file,
+automatic, static, and `for`-initializer scope. Acceptance tests should cover
+independent initializer evaluation, row width/owner identity, const slot and
+pointee separation, bounds/lifetime, and non-evaluating `sizeof`; keep deeper
+pointer derivatives and higher dimensions excluded.
 
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 

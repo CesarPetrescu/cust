@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for fixed-array typedef `double` row-pointer-array
+  alias returns. Focused valid/invalid regressions and the registered native C11
+  fixture pass; the candidate was coverage-only because the generic representation
+  already supported the probed behavior.
+
 - No active blocker remains for fixed-array typedef `double` row pointers.
   Focused valid/invalid regressions, native GCC/Clang C11 fixtures, independent
   review, and the complete host/Docker gate all pass.

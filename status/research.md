@@ -2,6 +2,17 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-29 — Fixed-array typedef `double` row-pointer-array alias returns
+
+- Probe programs for `typedef double Row[2]; typedef Row *Rows[2];` returned 4
+  under both Cust and a warning-free `cc -std=c11 -Wall -Wextra -Werror` build,
+  including adjusted `Rows rows` parameters and field-backed forwarding.
+- The existing hidden `ROW_POINTER_ARRAY_ALIAS_TYPE_PREFIX` metadata preserves
+  row width and outer count generically for `double`; no new representation or
+  host-address model is needed. The added fixture is an external oracle only.
+- Multi-field union overlap, multidimensional aliases, deeper derivatives, and
+  qualified non-const returns remain outside the verified boundary.
+
 ## 2026-12-29 — Fixed-array typedef `double` row pointers
 
 - Reuse `DeclType::Array(PointeeType::Scalar(CType::Double), columns)` plus the

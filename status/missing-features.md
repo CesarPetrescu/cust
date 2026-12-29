@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-29 — Fixed-array typedef `double` row-pointer-array alias returns completed
+
+Confirmed the existing generic representation already handles `Rows *` returns
+and adjusted `Rows` parameters for one-dimensional `double` row aliases. Added
+four focused regressions and a registered native C11 fixture for forwarding,
+width/count mismatches, const-pointee rejection, bounds, expired owners, and
+non-evaluating `sizeof`; no production code change was required. Multi-field
+union overlap, higher dimensions, deeper derivatives, and qualified non-const
+returns remain excluded. See
+`references/cust-double-fixed-array-typedef-row-pointer-array-alias-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef `double` row pointers completed
 
 Removed the two obsolete parser rejections for one-dimensional `double` array
