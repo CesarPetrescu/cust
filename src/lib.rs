@@ -15904,10 +15904,17 @@ impl Parser {
                         self.peek_located(),
                     ));
                 }
+                if has_explicit_star && matches!(decl_type, DeclType::Array2D(_, _, _)) {
+                    return Err(Self::error_at(
+                        format!("pointer-to-array {keyword} fields are not supported"),
+                        self.previous(),
+                    ));
+                }
                 if has_explicit_star
                     && matches!(
                         decl_type,
-                        DeclType::Array(_, _) | DeclType::Array2D(_, _, _)
+                        DeclType::Array(PointeeType::Struct(_), _)
+                            | DeclType::Array(PointeeType::Scalar(CType::Double), _)
                     )
                 {
                     return Err(Self::error_at(
@@ -15975,6 +15982,13 @@ impl Parser {
                     }
                     DeclType::Array(PointeeType::Void, _) => {
                         return Err(CustError::new("void arrays are not supported"));
+                    }
+                    DeclType::Array(PointeeType::Scalar(elem_type), columns)
+                        if has_explicit_star =>
+                    {
+                        row_columns = Some(columns);
+                        points_to_const = leading_const || embedded_qualifier || alias_is_qualified;
+                        StructFieldType::Pointer(PointeeType::Scalar(elem_type))
                     }
                     DeclType::Array(PointeeType::Scalar(ty), len) => {
                         StructFieldType::Array(ty, len)
@@ -64173,10 +64187,7 @@ impl Interpreter {
                 self.aggregate_type_field_metadata(type_name, fields)?
                 && points_to_const
             {
-                return Err(CustError::new(format!(
-                    "cannot assign to const struct field '{}'",
-                    Self::field_path_label(fields)
-                )));
+                return Err(CustError::new("cannot assign through pointer to const"));
             }
             return Ok(());
         }

@@ -8,6 +8,18 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: fixed-array typedef row-pointer aggregate fields
+
+`typedef int Row[2]; struct View { Row *row; };` now retains the alias's row
+width in aggregate-field metadata and reuses the existing row-pointer storage,
+owner, bounds, lifetime, const, and non-evaluating `sizeof` paths. Direct and
+arrow access, assignment, row-pointer field arrays, and a registered native C11
+fixture are covered. Higher-dimensional/deeper derivatives and existing double
+and aggregate/array safety boundaries remain excluded. Explicit scalar
+row-pointer declaration lists also evaluate call initializers exactly once in
+source order, while static initializers reject calls. See
+[`references/cust-fixed-array-typedef-row-pointer-fields.md`](../references/cust-fixed-array-typedef-row-pointer-fields.md).
+
 ## Completed semantic slice: explicit scalar row-pointer declaration lists
 
 Direct scalar row-pointer declarator lists such as

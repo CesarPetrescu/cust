@@ -4,6 +4,21 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-29) — Fixed-array typedef row-pointer fields
+
+Added fixed-array typedef row-pointer fields with row-width metadata, direct and
+arrow access, assignment, field arrays, const/lifetime/bounds checks, and
+non-evaluating `sizeof`. Added exactly-once source-order call coverage for
+explicit row-pointer declaration lists and static-call rejection. The registered
+native C11 fixture and complete host/Docker gate pass.
+
+### Next recommended semantic slice (2026-12-29)
+
+Probe fixed-array typedef row-pointer fields through adjusted function
+parameters and returns, preserving row width, caller-owned storage, constness,
+and non-evaluation. Keep higher dimensions, deeper derivatives, and unrelated
+aggregate layouts outside that slice.
+
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 
 Added direct parenthesized row-pointer declarator lists for file, automatic,
@@ -32,7 +47,7 @@ pointer aliases, valid static owners, and unevaluated `sizeof` expressions.
 Focused row-pointer suites pass; see
 `references/cust-static-row-pointer-initializer-metadata.md`.
 
-### Next recommended semantic slice (2026-12-28)
+### Historical recommendation (2026-12-28) — completed
 
 Cover direct scalar row-pointer declaration lists with function-call
 initializers, proving exactly-once source-order evaluation at file, automatic,

@@ -2,6 +2,18 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-29 — Fixed-array typedef row-pointer fields
+
+- Reuse `row_columns` plus the existing pointer-slot field representation for
+  `typedef int Row[2]; struct View { Row *row; };`; no host-address path or new
+  storage variant is needed.
+- A const containing struct qualifies the pointer slot, not its pointee. Do not
+  add a root-variable mutability check to this path; pointee constness comes
+  from field metadata. See
+  `references/cust-fixed-array-typedef-row-pointer-fields.md`.
+- The registered C11 fixture and focused row-pointer suites passed before the
+  final formatting, strict Clippy, Cargo, and both Docker gates.
+
 ## 2026-12-28 — Static row-pointer initializer metadata
 
 - GCC/Clang C11 oracle checks reject automatic array owners in static direct row

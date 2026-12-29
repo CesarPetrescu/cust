@@ -2,7 +2,18 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
+
+## 2026-12-29 — Fixed-array typedef row-pointer fields
+
+`typedef int Row[2]; struct View { Row *row; };` now retains the alias's column
+width and reuses the existing row-pointer field runtime. Direct/arrow access,
+assignment, row-pointer field arrays, bounds/lifetime checks, const slot/pointee
+separation, and non-evaluating `sizeof` are covered by focused regressions and a
+registered native C11 fixture. Explicit row-pointer declaration lists also
+prove exactly-once source-order call evaluation and static-call rejection. The
+complete host/Docker gate passes. See
+`references/cust-fixed-array-typedef-row-pointer-fields.md`.
 
 ## 2026-12-28 — Static row-pointer initializer storage boundaries
 

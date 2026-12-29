@@ -38489,6 +38489,56 @@ fn explicit_two_dimensional_row_pointer_declaration_lists_support_source_order_i
 }
 
 #[test]
+fn explicit_two_dimensional_row_pointer_declaration_lists_evaluate_calls_once_in_source_order() {
+    let program = r#"
+        int values[2][2] = {{1, 2}, {3, 4}};
+        int marker = 0;
+        int (*first_row(void))[2] {
+            marker = marker * 10 + 1;
+            return values;
+        }
+        int (*second_row(void))[2] {
+            marker = marker * 10 + 2;
+            return values + 1;
+        }
+        int main(void) {
+            int (*first)[2] = first_row(), (*second)[2] = second_row();
+            if (marker != 12) return 1;
+            if (first[0][0] != 1 || second[0][1] != 4) return 2;
+            return first[0][0] + second[0][1];
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(5));
+}
+
+#[test]
+fn explicit_two_dimensional_row_pointer_for_lists_evaluate_calls_once_in_source_order() {
+    let program = r#"
+        int values[2][2] = {{1, 2}, {3, 4}};
+        int marker = 0;
+        int (*first_row(void))[2] {
+            marker = marker * 10 + 1;
+            return values;
+        }
+        int (*second_row(void))[2] {
+            marker = marker * 10 + 2;
+            return values + 1;
+        }
+        int main(void) {
+            for (int (*first)[2] = first_row(), (*second)[2] = second_row();
+                 marker == 12; ) {
+                if (first[0][0] != 1 || second[0][1] != 4) return 1;
+                return first[0][0] + second[0][1];
+            }
+            return 2;
+        }
+    "#;
+
+    assert_eq!(interpret(program), Ok(5));
+}
+
+#[test]
 fn explicit_two_dimensional_row_pointer_declaration_lists_support_uninitialized_first_entry() {
     let program = r#"
         int main(void) {

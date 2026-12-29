@@ -2,6 +2,18 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-29 — Fixed-array typedef row-pointer fields completed
+
+Fixed-array typedef row-pointer fields such as `typedef int Row[2]; struct View
+{ Row *row; };` now preserve row width, owner/path identity, bounds, lifetime,
+const slot/pointee separation, and non-evaluating type queries through direct,
+arrow, and row-pointer-field-array routes. Explicit row-pointer declaration
+lists cover exactly-once source-order call initializers and static-call
+rejection. The registered native C11 fixture and complete host/Docker gate
+pass. Higher dimensions, deeper derivatives, and existing double/aggregate
+safety boundaries remain excluded. See
+`references/cust-fixed-array-typedef-row-pointer-fields.md`.
+
 ## 2026-12-28 — Static row-pointer initializer storage boundaries completed
 
 Static direct scalar row pointers reject non-constant initializers and automatic
