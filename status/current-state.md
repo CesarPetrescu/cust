@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-29
 
+## 2026-12-29 — Fixed-array typedef `double` row pointers
+
+`typedef double Row[N]; Row *row` now supports local objects, adjusted
+parameters, prototypes/definitions, and chained returns. Alias-derived fields
+and arrays of row-pointer fields reuse existing `Array2DRow` storage with row
+width, owner/path, const, bounds, lifetime, aggregate-copy, and non-evaluating
+`sizeof` behavior. Six focused regressions and a registered native C11 fixture
+pass. Independent review is clear; formatting, Clippy, the full host test suite,
+Docker tests, and the Docker `cust` smoke command all pass. Multidimensional
+aliases, deeper derivatives, union-backed storage, and qualified non-const
+returns remain excluded. See
+`references/cust-double-fixed-array-typedef-row-pointers.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer-array alias returns
 
 `typedef int Row[2]; typedef Row *Rows[2];` now supports `Rows *` adjusted

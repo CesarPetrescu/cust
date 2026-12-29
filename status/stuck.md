@@ -4,6 +4,10 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for fixed-array typedef `double` row pointers.
+  Focused valid/invalid regressions, native GCC/Clang C11 fixtures, independent
+  review, and the complete host/Docker gate all pass.
+
 - No active blocker remains for fixed-array typedef row-pointer-array alias
   returns. The continuation diff and added-line security review found no
   blocking findings; four focused regressions, native C11 compatibility,

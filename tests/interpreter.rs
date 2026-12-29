@@ -12025,14 +12025,25 @@ fn direct_double_typedef_aliases_preserve_safety_boundaries() {
         interpret("void *memset(void *, int, unsigned long int); typedef double Real; int main(void) { Real value = 1.0; memset(&value, 0, sizeof(value)); return value != 0.0; }").unwrap(),
         0
     );
+    assert_eq!(
+        interpret("typedef double Row[3]; Row *make(void) { return 0; } int main(void) { return make() != 0; }").unwrap(),
+        0
+    );
+    assert_eq!(
+        interpret(
+            "typedef double Row[3]; struct Sample { Row *field; }; int main(void) { return 0; }"
+        )
+        .unwrap(),
+        0
+    );
 
     for (program, expected) in [
         (
-            "typedef double Row[3]; Row *make(void) { return 0; } int main(void) { return make() != 0; }",
+            "typedef double Matrix[2][3]; Matrix *make(void) { return 0; } int main(void) { return make() != 0; }",
             "pointer-to-array return types are not supported",
         ),
         (
-            "typedef double Row[3]; struct Sample { Row *field; }; int main(void) { return 0; }",
+            "typedef double Matrix[2][3]; struct Sample { Matrix *field; }; int main(void) { return 0; }",
             "pointer-to-array struct fields are not supported",
         ),
         (

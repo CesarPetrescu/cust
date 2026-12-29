@@ -10223,9 +10223,7 @@ impl Parser {
                     })),
                 ));
             }
-            if let DeclType::Array(PointeeType::Scalar(elem_type), columns) = &decl_type
-                && *elem_type != CType::Double
-            {
+            if let DeclType::Array(PointeeType::Scalar(elem_type), columns) = &decl_type {
                 let first_star_qualifier = self.leading_type_qualifier_token();
                 if return_type_alias_has_non_const_qualifier
                     || (return_type_alias_pointee_is_qualified && !leading_const)
@@ -15965,11 +15963,7 @@ impl Parser {
                     ));
                 }
                 if has_explicit_star
-                    && matches!(
-                        decl_type,
-                        DeclType::Array(PointeeType::Struct(_), _)
-                            | DeclType::Array(PointeeType::Scalar(CType::Double), _)
-                    )
+                    && matches!(decl_type, DeclType::Array(PointeeType::Struct(_), _))
                 {
                     return Err(Self::error_at(
                         format!("pointer-to-array {keyword} fields are not supported"),

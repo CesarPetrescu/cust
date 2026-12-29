@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-29 — Fixed-array typedef `double` row pointers completed
+
+Removed the two obsolete parser rejections for one-dimensional `double` array
+aliases used as row-pointer fields and return types. Local objects, parameters,
+chained returns, aggregate fields, and row-pointer field arrays now reuse the
+existing checked row representation. Six focused regressions and a registered
+GCC/Clang C11 fixture pass; multidimensional and deeper derivatives remain
+excluded. See `references/cust-double-fixed-array-typedef-row-pointers.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer-array alias returns completed
 
 `Rows *` adjusted parameters and returns for `typedef int Row[2]; typedef Row

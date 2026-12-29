@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-29 — Fixed-array typedef `double` row pointers
+
+- Reuse `DeclType::Array(PointeeType::Scalar(CType::Double), columns)` plus the
+  existing `Array2DRow` runtime representation rather than adding a new pointer
+  or aggregate storage variant. Only the function-return and aggregate-field
+  rejection guards needed removal.
+- The field guard also enables `Row *rows[M]`; this is intentional parity with
+  existing non-double row-pointer field arrays and now has positive coverage.
+  Multidimensional aliases and `Row **` remain rejected.
+- Separate storage-context probes found `for`-initializer and static-local row
+  pointer array aliases already work through shared declaration paths. An
+  intermediate one-past row pointer remains rejected before a later `- 1`, as
+  required by existing safety tests; that unrelated boundary was not changed.
+- GCC and Clang both compiled and ran the registered C11 fixture with exit 0.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer-array alias returns
 
 - Give `typedef Row *Rows[N]` a distinct hidden metadata prefix so its outer
