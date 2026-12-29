@@ -4,6 +4,15 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-29
 
+## 2026-12-29 — Fixed-array typedef `double` row-pointer declaration lists coverage
+
+Probes of `typedef double Row[2]; Row *first = values, *second = first + 1;`
+already passed at file, automatic, static, and `for`-initializer scope, including
+source-order calls, alias lists, row-pointer arrays, const diagnostics, bounds,
+expired owners, non-evaluating `sizeof`, and invalid arithmetic. No production
+change was needed. Added four focused regressions and a registered warning-free
+native C11 fixture; deeper derivatives and higher dimensions remain excluded.
+
 ## 2026-12-29 — Fixed-array typedef `double` row-pointer-array alias returns
 
 The generic hidden row-pointer-array representation already supported

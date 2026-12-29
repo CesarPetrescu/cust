@@ -2,6 +2,16 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-29 — Fixed-array typedef `double` row-pointer declaration lists
+
+- CLI probes confirmed the existing implementation returns the expected values
+  for file/local/static/for declaration lists, source-order calls, alias lists,
+  and row-pointer arrays. Negative probes produced the existing const, bounds,
+  expired-owner, pointer-arithmetic, and unsupported-derivative diagnostics.
+- The new native fixture passed `cc -std=c11 -Wall -Wextra -Werror` and returned
+  0; Cust also returned 0. The full `c_compat` test function passed. No new
+  representation or production code was introduced.
+
 ## 2026-12-29 — Fixed-array typedef `double` row-pointer-array alias returns
 
 - Probe programs for `typedef double Row[2]; typedef Row *Rows[2];` returned 4

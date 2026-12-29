@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for fixed-array typedef `double` row-pointer
+  declaration lists. The candidate was coverage-only because the existing
+  implementation passed the focused probes; four regressions, the native C11
+  fixture, and `c_compat` pass.
+
 - No active blocker remains for fixed-array typedef `double` row-pointer-array
   alias returns. Focused valid/invalid regressions and the registered native C11
   fixture pass; the candidate was coverage-only because the generic representation

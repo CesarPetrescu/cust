@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-29 — Fixed-array typedef `double` row-pointer declaration lists coverage completed
+
+The recommended declaration-list family was coverage-only: existing parser and
+runtime paths already handled file, automatic, static, and `for` lists, alias
+lists, and row-pointer arrays. Four focused regressions now cover independent
+source-order initialization, const slot/pointee separation, bounds, expired
+owners, non-evaluating `sizeof`, invalid arithmetic, and excluded derivatives;
+a registered native C11 fixture matches Cust. Higher dimensions and deeper
+pointer derivatives remain outside the supported boundary.
+
 ## 2026-12-29 — Fixed-array typedef `double` row-pointer-array alias returns completed
 
 Confirmed the existing generic representation already handles `Rows *` returns

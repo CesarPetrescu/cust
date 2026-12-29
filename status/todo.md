@@ -46,14 +46,23 @@ forwarding, width/count mismatches, const/lifetime safety, and non-evaluating
 `sizeof`; no production change was needed. See
 `references/cust-double-fixed-array-typedef-row-pointer-array-alias-returns.md`.
 
-### Next recommended semantic slice (candidate; reproduce before implementation)
+### Completed (2026-12-29) — Fixed-array typedef `double` row-pointer declaration lists coverage
 
-Probe direct fixed-array typedef `double` row-pointer declaration lists such as
-`typedef double Row[2]; Row *first = values, *second = first + 1;` at file,
-automatic, static, and `for`-initializer scope. Acceptance tests should cover
-independent initializer evaluation, row width/owner identity, const slot and
-pointee separation, bounds/lifetime, and non-evaluating `sizeof`; keep deeper
-pointer derivatives and higher dimensions excluded.
+The probed `Row *first = values, *second = first + 1;` family already worked at
+file, automatic, static, and `for`-initializer scope, including source-order
+calls, aliases, const/bounds/lifetime safety, and non-evaluating `sizeof`.
+Four focused regressions and a registered native C11 fixture close the coverage
+gap without a production change. Higher dimensions and deeper derivatives stay
+excluded.
+
+### Next recommended semantic slice (stage-1 investigation)
+
+Investigate bounded whole-object byte access for fixed two-dimensional `double`
+objects selected through row-pointer fields. First define whether the existing
+typed row/owner metadata can provide a safe field-local representation; acceptance
+requires explicit const/lifetime/overlap boundaries and valid/invalid fixtures.
+If that representation is unsafe or disproportionate, document the blocker and
+select another roadmap family rather than broadening raw-memory access.
 
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 
