@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for bounded memory through fixed-array typedef
+  `double` row-pointer fields. The initial preserved attempt exposed two
+  regressions (an out-of-bounds non-evaluating lookup and overbroad union
+  tainting); focused fixes and the complete host/Docker gate now pass.
+
 - No active blocker remains for fixed-array typedef `double` row-pointer
   declaration lists. The candidate was coverage-only because the existing
   implementation passed the focused probes; four regressions, the native C11

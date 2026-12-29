@@ -2,6 +2,20 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-30 — Bounded memory row-pointer field implementation decision
+
+- Reused `PointerValue::Array2DRow` owner/path metadata and converted a selected
+  row to `PointerValue::ArrayElement` at `row * columns`; no new host-address or
+  raw-memory representation was introduced.
+- Non-evaluating validation reads stored pointer-field metadata without running
+  indexes or calls. Out-of-bounds/unknown indexes fall back to the existing
+  validator instead of indexing host storage.
+- Union-backed row storage stays excluded. The memory-specific union classifier
+  follows direct/pointer/array/address-of/cast routes without tainting an
+  ordinary `double *` field merely because it is declared in a union.
+- The registered C fixture was compiled and run by a native C11 compiler only
+  as an external oracle; Cust does not use a native compiler at runtime.
+
 ## 2026-12-29 — Fixed-array typedef `double` row-pointer declaration lists
 
 - CLI probes confirmed the existing implementation returns the expected values

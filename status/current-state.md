@@ -2,7 +2,19 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
+
+## 2026-12-30 — Bounded memory through fixed-array typedef `double` row-pointer fields
+
+Implemented selected-row bounded byte-memory access for `Row *row` and
+`Row *rows[M]` fields when `Row` is a fixed-array typedef of `double`.
+Direct, struct-array, pointer, pointer-array, nested, and cast routes preserve
+owner/path identity, row width, constness, lifetime, overlap/range checks, and
+non-evaluating `sizeof`. Added 12 focused regressions and a registered native
+C11 fixture. Union-backed storage, whole-2D-object access through one row,
+higher dimensions, and deeper derivatives remain excluded. The complete
+`cargo fmt --check`, strict Clippy, Cargo, Docker test, Docker cust, and diff
+checks pass. See `references/cust-bounded-memory-double-row-pointer-fields.md`.
 
 ## 2026-12-29 — Fixed-array typedef `double` row-pointer declaration lists coverage
 

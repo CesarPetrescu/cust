@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-30 — Fixed-array typedef `double` row-pointer fields bounded memory completed
+
+Added bounded `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` support for
+one selected row through fixed-array typedef `double` row-pointer aggregate
+fields, including field arrays, direct/arrow/struct-array/nested/cast routes,
+and non-evaluating validation. Twelve focused regressions and a registered
+native C11 fixture pass. Union-backed storage, whole-object access through a
+row, higher dimensions, and deeper derivatives remain excluded. See
+`references/cust-bounded-memory-double-row-pointer-fields.md`.
+
 ## 2026-12-29 — Fixed-array typedef `double` row-pointer declaration lists coverage completed
 
 The recommended declaration-list family was coverage-only: existing parser and

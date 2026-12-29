@@ -8,6 +8,20 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: bounded memory through fixed-array typedef `double` row-pointer fields
+
+`typedef double Row[N]` fields declared as `Row *row` or `Row *rows[M]` now
+support the bounded `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr`
+intrinsics for one selected row of a fixed 2D `double` object. Direct objects,
+struct-array elements, struct pointers, pointer-array routes, nested fields,
+and casts reuse the existing `Array2DRow` owner/path metadata and convert the
+selected row to flat storage without losing row-local bounds, const, overlap,
+lifetime, or non-evaluation behavior. Union-backed storage, whole-2D-object
+access through one row, higher dimensions, and deeper derivatives remain
+excluded. Twelve focused regressions and a registered warning-free native C11
+fixture pass with the complete host/Docker gate. See
+[`references/cust-bounded-memory-double-row-pointer-fields.md`](../references/cust-bounded-memory-double-row-pointer-fields.md).
+
 ## Completed conformance slice: fixed-array typedef `double` row-pointer-array alias returns
 
 `typedef double Row[N]; typedef Row *Rows[M];` already reuses the generic hidden

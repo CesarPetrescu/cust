@@ -29728,7 +29728,11 @@ impl Interpreter {
                         })
                     )
             }
-            Expr::StructGet { .. } | Expr::StructPtrGet { .. } => matches!(
+            Expr::StructGet { .. }
+            | Expr::StructPtrGet { .. }
+            | Expr::StructElementGet { .. }
+            | Expr::StructPtrArrayGet { .. }
+            | Expr::StructFieldArrayElementGet { .. } => matches!(
                 self.non_evaluating_row_pointer_assignment_target(expr, &[]),
                 Ok(Some(DeclType::Array2DPointer { .. }))
             ),
@@ -29762,26 +29766,110 @@ impl Interpreter {
         })
     }
 
+    fn memory_pointer_expr_has_union_container(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::PointerCast { expr: inner, .. } => {
+                self.memory_pointer_expr_has_union_container(inner)
+            }
+            Expr::StructPtrGet { pointer, fields }
+            | Expr::StructPtrArrayGet {
+                pointer, fields, ..
+            } => {
+                self.memory_pointer_expr_has_union_container(pointer)
+                    || self.pointer_expr_pointee_type(pointer).is_ok_and(|ty| {
+                        matches!(ty, Some(PointeeType::Struct(type_name)) if self
+                            .aggregate_type_field_path_has_union_container(&type_name, fields))
+                    })
+            }
+            Expr::AddressOfStructPtrField { pointer, fields }
+            | Expr::AddressOfStructPtrArrayField {
+                pointer, fields, ..
+            } => {
+                self.memory_pointer_expr_has_union_container(pointer)
+                    || self.pointer_expr_pointee_type(pointer).is_ok_and(|ty| {
+                        matches!(ty, Some(PointeeType::Struct(type_name)) if self
+                            .aggregate_type_field_path_has_union_container(&type_name, fields))
+                    })
+            }
+            Expr::AddressOfStructElementField { name, fields, .. } => {
+                self.aggregate_variable_field_path_has_union_container(name, fields)
+                    || match self.find_variable(name) {
+                        Some(Value::Struct { type_name, .. })
+                        | Some(Value::StructArray { type_name, .. }) => {
+                            self.aggregate_type_field_path_has_union_container(type_name, fields)
+                        }
+                        _ => false,
+                    }
+            }
+            _ => self.aggregate_pointer_expr_has_union_container(expr),
+        }
+    }
+
     fn memory_explicit_row_pointer_has_union_container(&self, expr: &Expr) -> CustResult<bool> {
         Ok(match expr {
             Expr::Deref(pointer) => {
                 self.memory_explicit_row_pointer_has_union_container(pointer)?
             }
-            Expr::StructGet { name, fields } => {
+            Expr::StructGet { name, fields } | Expr::StructElementGet { name, fields, .. } => {
                 let type_name = match self.find_variable(name) {
-                    Some(Value::Struct { type_name, .. }) => Some(type_name),
+                    Some(Value::Struct { type_name, .. })
+                    | Some(Value::StructArray { type_name, .. }) => Some(type_name),
                     _ => None,
                 };
                 type_name.is_some_and(|type_name| {
                     self.aggregate_type_field_path_has_union_container(type_name, fields)
                 }) || self.aggregate_pointer_expr_has_union_container(expr)
             }
+            Expr::StructFieldArrayElementGet {
+                name,
+                array_fields,
+                index,
+                fields,
+            } => {
+                let root_is_union = match self.find_variable(name) {
+                    Some(Value::Struct { type_name, .. })
+                    | Some(Value::StructArray { type_name, .. }) => self
+                        .struct_types
+                        .get(type_name)
+                        .is_some_and(|aggregate| aggregate.kind == AggregateKind::Union),
+                    _ => false,
+                };
+                let containing_type =
+                    self.struct_field_array_element_type_name(name, array_fields, index);
+                root_is_union
+                    || containing_type.is_some_and(|type_name| {
+                        self.aggregate_type_field_path_has_union_container(&type_name, fields)
+                    })
+                    || self.aggregate_variable_field_path_has_union_container(name, array_fields)
+                    || self.aggregate_pointer_expr_has_union_container(expr)
+            }
             Expr::StructPtrGet { pointer, fields } => {
                 let union_container = self.pointer_expr_pointee_type(pointer).is_ok_and(|ty| {
                     matches!(ty, Some(PointeeType::Struct(type_name)) if self
                         .aggregate_type_field_path_has_union_container(&type_name, fields))
                 });
-                union_container || self.aggregate_pointer_expr_has_union_container(expr)
+                let pointer_targets_ordinary_struct =
+                    !matches!(pointer.as_ref(), Expr::PointerCast { .. })
+                        && self
+                            .pointer_expr_pointee_type(pointer)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|ty| match ty {
+                                PointeeType::Struct(type_name) => {
+                                    !type_name.starts_with(ROW_POINTER_ARRAY_TYPE_PREFIX)
+                                        && !type_name
+                                            .starts_with(ROW_POINTER_ARRAY_ALIAS_TYPE_PREFIX)
+                                        && self.struct_types.get(&type_name).is_some_and(
+                                            |aggregate| aggregate.kind == AggregateKind::Struct,
+                                        )
+                                }
+                                _ => false,
+                            });
+                let pointer_union_container = !pointer_targets_ordinary_struct
+                    && self.memory_pointer_expr_has_union_container(pointer);
+                union_container
+                    || pointer_union_container
+                    || self.aggregate_pointer_expr_has_union_container(expr)
             }
             Expr::Binary(left, BinaryOp::Add, right) => {
                 if self.memory_expr_is_explicit_row_pointer(left)? {
@@ -44215,6 +44303,85 @@ impl Interpreter {
         Ok(analysis)
     }
 
+    fn non_evaluating_pointer_field_value(field: &StructFieldValue) -> Option<PointerValue> {
+        match field {
+            StructFieldValue::Pointer { pointer, .. } => Some(pointer.clone()),
+            _ => None,
+        }
+    }
+
+    fn non_evaluating_direct_field_pointer(
+        &self,
+        name: &str,
+        element_index: Option<usize>,
+        fields: &[String],
+    ) -> Option<PointerValue> {
+        let scope_id = self.find_variable_scope_id(name)?;
+        if let (Some(index), Some(Value::StructArray { elements, .. })) =
+            (element_index, self.find_variable(name))
+            && index >= elements.len()
+        {
+            return None;
+        }
+        Self::non_evaluating_pointer_field_value(
+            self.struct_field_by_scope(scope_id, name, element_index, fields)
+                .ok()?,
+        )
+    }
+
+    fn non_evaluating_row_pointer_array_slot(
+        &self,
+        name: &str,
+        array_fields: &[String],
+        index: usize,
+        fields: &[String],
+    ) -> Option<PointerValue> {
+        let scope_id = self.find_variable_scope_id(name)?;
+        let StructFieldValue::StructArray {
+            type_name,
+            elements,
+            ..
+        } = self
+            .struct_field_by_scope(scope_id, name, None, array_fields)
+            .ok()?
+        else {
+            return None;
+        };
+        let element = elements.get(index)?;
+        let (_, field) = Self::nested_field_value(type_name, element, fields).ok()?;
+        Self::non_evaluating_pointer_field_value(field)
+    }
+
+    fn non_evaluating_offset_struct_pointer(
+        pointer: &PointerValue,
+        index: usize,
+    ) -> Option<PointerValue> {
+        match pointer {
+            PointerValue::Struct { scope_id, name } => {
+                if index == 0 {
+                    Some(pointer.clone())
+                } else {
+                    Some(PointerValue::StructElement {
+                        scope_id: *scope_id,
+                        name: name.clone(),
+                        index,
+                    })
+                }
+            }
+            PointerValue::StructElement {
+                scope_id,
+                name,
+                index: current,
+            } => Some(PointerValue::StructElement {
+                scope_id: *scope_id,
+                name: name.clone(),
+                index: current.checked_add(index)?,
+            }),
+            _ if index == 0 => Some(pointer.clone()),
+            _ => None,
+        }
+    }
+
     fn non_evaluating_current_pointer_value(&self, expr: &Expr) -> Option<PointerValue> {
         match expr {
             Expr::Var(name) => match self.find_variable(name) {
@@ -44229,20 +44396,46 @@ impl Interpreter {
                     fields: values,
                 }) => Self::nested_field_value(type_name, values, fields)
                     .ok()
-                    .and_then(|(_, field)| match field {
-                        StructFieldValue::Pointer { pointer, .. } => Some(pointer.clone()),
-                        _ => None,
-                    }),
-                _ => None,
+                    .and_then(|(_, field)| Self::non_evaluating_pointer_field_value(field)),
+                _ => self.non_evaluating_direct_field_pointer(name, None, fields),
             },
+            Expr::StructElementGet {
+                name,
+                index,
+                fields,
+            } => {
+                let index = Self::non_evaluating_array_index(index)?;
+                self.non_evaluating_direct_field_pointer(name, Some(index), fields)
+            }
+            Expr::StructFieldArrayElementGet {
+                name,
+                array_fields,
+                index,
+                fields,
+            } => {
+                let index = Self::non_evaluating_array_index(index)?;
+                self.non_evaluating_row_pointer_array_slot(name, array_fields, index, fields)
+            }
+            Expr::StructPtrArrayGet {
+                pointer,
+                fields,
+                index,
+            } => {
+                let index = Self::non_evaluating_array_index(index)?;
+                let pointer = self.non_evaluating_current_pointer_value(pointer)?;
+                let pointer = Self::non_evaluating_offset_struct_pointer(&pointer, index)?;
+                let (type_name, values) = self.find_struct_pointer_fields(&pointer).ok()?;
+                Self::nested_field_value(&type_name, values, fields)
+                    .ok()
+                    .and_then(|(_, field)| Self::non_evaluating_pointer_field_value(field))
+            }
             Expr::StructPtrGet { pointer, fields } => self
                 .non_evaluating_current_pointer_value(pointer)
                 .and_then(|pointer| self.find_struct_pointer_fields(&pointer).ok())
                 .and_then(|(type_name, values)| {
-                    match Self::nested_field_value(&type_name, values, fields) {
-                        Ok((_, StructFieldValue::Pointer { pointer, .. })) => Some(pointer.clone()),
-                        _ => None,
-                    }
+                    Self::nested_field_value(&type_name, values, fields)
+                        .ok()
+                        .and_then(|(_, field)| Self::non_evaluating_pointer_field_value(field))
                 }),
             _ => None,
         }
@@ -50654,9 +50847,18 @@ impl Interpreter {
                 return false;
             };
             if index + 1 == path.len() {
-                return false;
+                return matches!(
+                    &field.ty,
+                    StructFieldType::Struct(nested_type)
+                    | StructFieldType::StructArray(nested_type, _)
+                        if self.struct_types.get(nested_type).is_some_and(|aggregate| {
+                            aggregate.kind == AggregateKind::Union
+                        })
+                );
             }
-            let StructFieldType::Struct(nested_type) = &field.ty else {
+            let (StructFieldType::Struct(nested_type)
+            | StructFieldType::StructArray(nested_type, _)) = &field.ty
+            else {
                 return false;
             };
             current_type_name = nested_type;
@@ -50724,6 +50926,14 @@ impl Interpreter {
             ..
         }) = self.find_variable(name)
         else {
+            if let Some(Value::Pointer {
+                ty: PointeeType::Struct(type_name),
+                ..
+            }) = self.find_variable(name)
+            {
+                return self.aggregate_type_field_path_has_union_container(type_name, fields)
+                    || self.aggregate_pointer_variable_has_union_container(name);
+            }
             return fallback();
         };
         let Some(element_index) = Self::non_evaluating_array_index(index) else {
@@ -51723,6 +51933,163 @@ impl Interpreter {
         }
     }
 
+    fn aggregate_pointer_expr_pointee_type_with_provenance(
+        &self,
+        expr: &Expr,
+        parameter_provenance: &UnionPointerProvenance,
+    ) -> Option<PointeeType> {
+        match expr {
+            Expr::Var(name) => {
+                if let Some(bindings) = parameter_provenance.get(name) {
+                    return bindings.last().and_then(|binding| {
+                        binding.aggregate_type.clone().map(PointeeType::Struct)
+                    });
+                }
+                self.pointer_expr_pointee_type(expr).ok().flatten()
+            }
+            Expr::AddressOfStructPtrField { pointer, fields }
+            | Expr::AddressOfStructPtrArrayField {
+                pointer, fields, ..
+            } => {
+                let Some(PointeeType::Struct(mut current_type_name)) = self
+                    .aggregate_pointer_expr_pointee_type_with_provenance(
+                        pointer,
+                        parameter_provenance,
+                    )
+                else {
+                    return None;
+                };
+                for (index, field_name) in fields.iter().enumerate() {
+                    let aggregate = self.struct_types.get(&current_type_name)?;
+                    let field = aggregate
+                        .fields
+                        .iter()
+                        .find(|field| field.name == *field_name)?;
+                    let is_last = index + 1 == fields.len();
+                    match &field.ty {
+                        StructFieldType::Scalar(ty) if is_last => {
+                            return Some(PointeeType::Scalar(*ty));
+                        }
+                        StructFieldType::Array(elem_type, _) if is_last => {
+                            return Some(PointeeType::Scalar(*elem_type));
+                        }
+                        StructFieldType::Struct(nested_type) if is_last => {
+                            return Some(PointeeType::Struct(nested_type.clone()));
+                        }
+                        StructFieldType::Struct(nested_type) => {
+                            current_type_name = nested_type.clone();
+                        }
+                        StructFieldType::StructArray(nested_type, _) if is_last => {
+                            return Some(PointeeType::Struct(nested_type.clone()));
+                        }
+                        StructFieldType::Pointer(pointee) if is_last => {
+                            return Some(pointee.clone());
+                        }
+                        _ => return None,
+                    }
+                }
+                None
+            }
+            Expr::StructPtrGet { pointer, fields }
+            | Expr::StructPtrArrayGet {
+                pointer, fields, ..
+            } => {
+                let Some(PointeeType::Struct(mut current_type_name)) = self
+                    .aggregate_pointer_expr_pointee_type_with_provenance(
+                        pointer,
+                        parameter_provenance,
+                    )
+                else {
+                    return None;
+                };
+                for (index, field_name) in fields.iter().enumerate() {
+                    let aggregate = self.struct_types.get(&current_type_name)?;
+                    let field = aggregate
+                        .fields
+                        .iter()
+                        .find(|field| field.name == *field_name)?;
+                    let is_last = index + 1 == fields.len();
+                    match &field.ty {
+                        StructFieldType::Scalar(_) | StructFieldType::Array(_, _) if is_last => {
+                            return None;
+                        }
+                        StructFieldType::Struct(nested_type) if is_last => {
+                            return Some(PointeeType::Struct(nested_type.clone()));
+                        }
+                        StructFieldType::Struct(nested_type) => {
+                            current_type_name = nested_type.clone();
+                        }
+                        StructFieldType::StructArray(nested_type, _) if is_last => {
+                            return Some(PointeeType::Struct(nested_type.clone()));
+                        }
+                        StructFieldType::Pointer(pointee) if is_last => {
+                            return Some(pointee.clone());
+                        }
+                        _ => return None,
+                    }
+                }
+                None
+            }
+            Expr::PointerCast { pointee, .. } => Some(pointee.clone()),
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => self
+                .aggregate_pointer_expr_pointee_type_with_provenance(left, parameter_provenance)
+                .or_else(|| {
+                    self.aggregate_pointer_expr_pointee_type_with_provenance(
+                        right,
+                        parameter_provenance,
+                    )
+                }),
+            Expr::Binary(left, BinaryOp::Sub, right) => {
+                let left_type = self.aggregate_pointer_expr_pointee_type_with_provenance(
+                    left,
+                    parameter_provenance,
+                );
+                let right_type = self.aggregate_pointer_expr_pointee_type_with_provenance(
+                    right,
+                    parameter_provenance,
+                );
+                if left_type.is_some() && right_type.is_none() {
+                    left_type
+                } else {
+                    None
+                }
+            }
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => self
+                .aggregate_pointer_expr_pointee_type_with_provenance(
+                    then_expr,
+                    parameter_provenance,
+                )
+                .or_else(|| {
+                    self.aggregate_pointer_expr_pointee_type_with_provenance(
+                        else_expr,
+                        parameter_provenance,
+                    )
+                }),
+            Expr::Comma(_, right) => self
+                .aggregate_pointer_expr_pointee_type_with_provenance(right, parameter_provenance),
+            Expr::GenericSelection { .. } => {
+                self.selected_generic_association(expr)
+                    .ok()
+                    .and_then(|selected| {
+                        self.aggregate_pointer_expr_pointee_type_with_provenance(
+                            selected,
+                            parameter_provenance,
+                        )
+                    })
+            }
+            _ => {
+                if !self.expr_is_pointer_value(expr) {
+                    return None;
+                }
+                self.pointer_expr_pointee_type(expr).ok().flatten()
+            }
+        }
+    }
+
     fn aggregate_pointer_expr_has_union_container(&self, expr: &Expr) -> bool {
         self.aggregate_pointer_expr_has_union_container_with_calls(
             expr,
@@ -51804,8 +52171,31 @@ impl Interpreter {
                             .is_some_and(|aggregate| aggregate.kind == AggregateKind::Union)
                 )
             }
-            Expr::AddressOfStructArrayField { name, fields, .. }
-            | Expr::AddressOfStructField { name, fields }
+            Expr::AddressOfStructArrayField { name, fields, .. } => {
+                let direct = self.aggregate_variable_field_path_has_union_container(name, fields);
+                let selected_union = match self.find_variable(name) {
+                    Some(Value::Struct { type_name, .. })
+                    | Some(Value::StructArray { type_name, .. }) => {
+                        self.aggregate_type_field_metadata(type_name, fields)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|(field_type, _, _)| match field_type {
+                                StructFieldType::Struct(nested_type)
+                                | StructFieldType::StructArray(nested_type, _) => self
+                                    .struct_types
+                                    .get(&nested_type)
+                                    .is_some_and(|aggregate| {
+                                        aggregate.kind == AggregateKind::Union
+                                    }),
+                                _ => false,
+                            })
+                            || self.aggregate_type_field_path_has_union_container(type_name, fields)
+                    }
+                    _ => false,
+                };
+                direct || selected_union
+            }
+            Expr::AddressOfStructField { name, fields }
             | Expr::AddressOfStructElementField { name, fields, .. }
             | Expr::AddressOfStructElementArrayField { name, fields, .. } => {
                 self.aggregate_variable_field_path_has_union_container(name, fields)
@@ -51876,23 +52266,22 @@ impl Interpreter {
             | Expr::StructPtrArrayGet {
                 pointer, fields, ..
             } => {
-                let pointer_type_name = match pointer.as_ref() {
-                    Expr::Var(name) => {
-                        Self::active_union_pointer_binding(parameter_provenance, name)
-                            .and_then(|binding| binding.aggregate_type.clone())
-                    }
-                    _ => None,
-                }
-                .or_else(|| match self.pointer_expr_pointee_type(pointer) {
-                    Ok(Some(PointeeType::Struct(type_name))) => Some(type_name),
-                    _ => None,
-                });
-                let selected_field_is_pointer = pointer_type_name.is_some_and(|type_name| {
-                    matches!(
-                        self.aggregate_type_field_metadata(&type_name, fields),
-                        Ok(Some((StructFieldType::Pointer(_), _, _)))
+                let pointer_type_name = self
+                    .aggregate_pointer_expr_pointee_type_with_provenance(
+                        pointer,
+                        parameter_provenance,
                     )
-                });
+                    .and_then(|ty| match ty {
+                        PointeeType::Struct(type_name) => Some(type_name),
+                        _ => None,
+                    });
+                let selected_field_is_pointer =
+                    pointer_type_name.as_ref().is_some_and(|type_name| {
+                        matches!(
+                            self.aggregate_type_field_metadata(type_name, fields),
+                            Ok(Some((StructFieldType::Pointer(_), _, _)))
+                        )
+                    });
                 let selected_field_is_union_backed = self
                     .aggregate_pointer_argument_union_field_paths_with_calls(
                         pointer,
@@ -52006,18 +52395,40 @@ impl Interpreter {
                         )
                     })
             }
-            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript | BinaryOp::Sub, right) => {
-                self.aggregate_pointer_expr_has_union_container_with_calls(
+            Expr::Binary(
+                left,
+                op @ (BinaryOp::Add | BinaryOp::Subscript | BinaryOp::Sub),
+                right,
+            ) => {
+                let left_type = self.aggregate_pointer_expr_pointee_type_with_provenance(
                     left,
                     parameter_provenance,
-                    visited_functions,
-                    call_results,
-                ) || self.aggregate_pointer_expr_has_union_container_with_calls(
+                );
+                let right_type = self.aggregate_pointer_expr_pointee_type_with_provenance(
                     right,
+                    parameter_provenance,
+                );
+                let follow_left = match (left_type.is_some(), right_type.is_some(), op) {
+                    (true, false, _) => true,
+                    (false, true, _) => false,
+                    (_, _, BinaryOp::Sub) => left_type.is_some(),
+                    _ => true,
+                };
+                let followed = if follow_left { left } else { right };
+                let other = if follow_left { right } else { left };
+                self.aggregate_pointer_expr_has_union_container_with_calls(
+                    followed,
                     parameter_provenance,
                     visited_functions,
                     call_results,
-                )
+                ) || (left_type.is_some()
+                    && right_type.is_some()
+                    && self.aggregate_pointer_expr_has_union_container_with_calls(
+                        other,
+                        parameter_provenance,
+                        visited_functions,
+                        call_results,
+                    ))
             }
             _ => false,
         }
@@ -52107,10 +52518,12 @@ impl Interpreter {
             aggregate_type: match expr {
                 Expr::AggregateLiteral { type_name, .. }
                 | Expr::AddressOfAggregateLiteral { type_name, .. } => Some(type_name.clone()),
-                _ => match self.pointer_expr_pointee_type(expr) {
-                    Ok(Some(PointeeType::Struct(type_name))) => Some(type_name),
-                    _ => None,
-                },
+                _ => self
+                    .aggregate_pointer_expr_pointee_type_with_provenance(expr, parameter_provenance)
+                    .and_then(|ty| match ty {
+                        PointeeType::Struct(type_name) => Some(type_name),
+                        _ => None,
+                    }),
             },
             aggregate_target: self
                 .union_pointer_aggregate_target(expr, parameter_provenance)

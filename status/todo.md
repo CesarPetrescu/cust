@@ -4,6 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-30) — Bounded memory through fixed-array typedef `double` row-pointer fields
+
+Added selected-row bounded memory intrinsics for `Row *row` and `Row *rows[M]`
+fields, with direct/arrow/struct-array/pointer-array/nested/cast coverage,
+owner/width/const/lifetime/overlap safety, and non-evaluating validation.
+Twelve focused regressions, a registered native C11 fixture, and the complete
+host/Docker gate pass. See
+`references/cust-bounded-memory-double-row-pointer-fields.md`.
+
 ### Completed (2026-12-29) — Fixed-array typedef row-pointer returns
 
 Added `Row *` prototypes/definitions for fixed-array typedef fields, adjusted
@@ -57,12 +66,11 @@ excluded.
 
 ### Next recommended semantic slice (stage-1 investigation)
 
-Investigate bounded whole-object byte access for fixed two-dimensional `double`
-objects selected through row-pointer fields. First define whether the existing
-typed row/owner metadata can provide a safe field-local representation; acceptance
-requires explicit const/lifetime/overlap boundaries and valid/invalid fixtures.
-If that representation is unsafe or disproportionate, document the blocker and
-select another roadmap family rather than broadening raw-memory access.
+Investigate the same bounded selected-row memory slice for fixed two-dimensional
+`int` aggregate fields selected through fixed-array typedef row pointers. Start
+with one concrete direct field and one arrow field, require per-type width and
+owner metadata, and add const/lifetime/overlap plus non-evaluation fixtures.
+Keep unions, whole-object access through a row, and deeper derivatives excluded.
 
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 
