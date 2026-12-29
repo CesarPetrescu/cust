@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for fixed-array typedef row-pointer returns. The
+  final parser diff and added-line security review found no blocking findings;
+  focused regressions, native C11 compatibility, formatting, strict Clippy, the
+  complete Cargo suite, and both Docker checks pass.
+
 - No active blocker remains for fixed-array typedef row-pointer fields. The
   continuation diff and added-line security review found no blocking findings;
   focused tests, native C11 compatibility, formatting, strict Clippy, the

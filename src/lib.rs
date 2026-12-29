@@ -10202,6 +10202,38 @@ impl Parser {
                     })),
                 ));
             }
+            if let DeclType::Array(PointeeType::Scalar(elem_type), columns) = &decl_type
+                && *elem_type != CType::Double
+            {
+                let first_star_qualifier = self.leading_type_qualifier_token();
+                if return_type_alias_has_non_const_qualifier
+                    || (return_type_alias_pointee_is_qualified && !leading_const)
+                    || return_type_alias_pointee_has_non_const_qualifier
+                    || return_type_has_non_const_qualifier
+                    || first_star_qualifier.is_some()
+                {
+                    return Err(Self::error_at(
+                        "qualified row pointer array return types are not supported".to_string(),
+                        &return_type_alias_token,
+                    ));
+                }
+                self.consume_type_qualifiers();
+                if self.check(&Token::Star) {
+                    return Err(Self::error_at(
+                        "pointer-to-pointer return types are not supported".to_string(),
+                        self.peek_located(),
+                    ));
+                }
+                return Ok((
+                    ReturnType::Array2DPointer {
+                        elem_type: *elem_type,
+                        columns: *columns,
+                        points_to_const: leading_const,
+                    },
+                    false,
+                    None,
+                ));
+            }
             if matches!(
                 decl_type,
                 DeclType::Array(_, _) | DeclType::Array2D(_, _, _)

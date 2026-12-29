@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-29 — Fixed-array typedef row-pointer returns
+
+- Lower `typedef int Row[2]; Row *f(...)` to the existing `Array2DPointer`
+  return representation instead of adding host addresses or new storage. The
+  adjusted `struct View views[1]` parameter path already preserves caller-owned
+  storage; the field's `row_columns` metadata supplies the return width.
+- Preserve the existing non-double boundary: `typedef double Row[3]; Row *f()`
+  remains rejected. Non-const qualified aliases and post-star qualifiers use a
+  targeted `qualified row pointer array return types are not supported` error.
+- `sizeof(Row *)` remains a separate unsupported pointer-to-array type-name
+  form; coverage uses the portable `sizeof(f(...)) == sizeof(int *)` relation.
+  See `references/cust-fixed-array-typedef-row-pointer-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer fields
 
 - Reuse `row_columns` plus the existing pointer-slot field representation for

@@ -4,6 +4,14 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-29) — Fixed-array typedef row-pointer returns
+
+Added `Row *` prototypes/definitions for fixed-array typedef fields, adjusted
+aggregate parameter forwarding, row-width/bounds/lifetime and const checks, and
+non-evaluating `sizeof`. Added a registered native C11 fixture; the complete
+host/Docker gate passes. See
+`references/cust-fixed-array-typedef-row-pointer-returns.md`.
+
 ### Completed (2026-12-29) — Fixed-array typedef row-pointer fields
 
 Added fixed-array typedef row-pointer fields with row-width metadata, direct and
@@ -14,10 +22,11 @@ native C11 fixture and complete host/Docker gate pass.
 
 ### Next recommended semantic slice (2026-12-29)
 
-Probe fixed-array typedef row-pointer fields through adjusted function
-parameters and returns, preserving row width, caller-owned storage, constness,
-and non-evaluation. Keep higher dimensions, deeper derivatives, and unrelated
-aggregate layouts outside that slice.
+Probe `typedef int Row[2]; typedef Row *Rows[2];` through `Rows *` adjusted
+parameters and returns, reusing the hidden row-pointer-array metadata. Cover
+caller-owned slots, row width, constness, bounds/lifetime, and non-evaluating
+`sizeof`; keep higher dimensions, deeper derivatives, and existing
+double/aggregate safety boundaries outside that slice.
 
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 

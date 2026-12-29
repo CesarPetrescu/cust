@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-29 — Fixed-array typedef row-pointer returns completed
+
+Fixed-array typedef row-pointer fields now work through `Row *` function
+prototypes/definitions and adjusted aggregate parameters, including forwarding,
+row-width and bounds checks, const discard rejection, expired-owner rejection,
+and non-evaluating `sizeof`. The registered native C11 fixture and complete
+host/Docker gate pass. Double returns, higher dimensions, deeper derivatives,
+qualified non-const aliases, and `sizeof(Row *)` remain separate boundaries. See
+`references/cust-fixed-array-typedef-row-pointer-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer fields completed
 
 Fixed-array typedef row-pointer fields such as `typedef int Row[2]; struct View

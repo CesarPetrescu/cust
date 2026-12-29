@@ -8,6 +8,19 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: fixed-array typedef row-pointer returns
+
+`typedef int Row[2]; struct View { Row *row; };` now supports `Row *`
+prototypes and definitions, adjusted `struct View views[1]` parameters, and
+forwarding of field-backed row pointers. The parser reuses the existing
+`Array2DPointer` return representation, preserving row width, caller-owned
+storage, constness, bounds/lifetime checks, and non-evaluating `sizeof`. Added
+focused valid/invalid regressions and a warning-free native C11 fixture; the
+complete host/Docker gate passes. Double returns, higher dimensions, deeper
+derivatives, qualified non-const aliases, and the separate `sizeof(Row *)`
+type-name boundary remain excluded. See
+`references/cust-fixed-array-typedef-row-pointer-returns.md`.
+
 ## Completed semantic slice: fixed-array typedef row-pointer aggregate fields
 
 `typedef int Row[2]; struct View { Row *row; };` now retains the alias's row

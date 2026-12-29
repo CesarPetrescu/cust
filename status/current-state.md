@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-29
 
+## 2026-12-29 — Fixed-array typedef row-pointer returns
+
+`typedef int Row[2]; struct View { Row *row; };` now supports `Row *`
+prototypes and definitions, adjusted `struct View views[1]` parameters, and
+forwarding of field-backed row pointers. The parser lowers non-double scalar
+array aliases to the existing `Array2DPointer` return representation, preserving
+row width, caller-owned storage, constness, bounds/lifetime checks, and
+non-evaluating `sizeof`. Added valid/invalid regressions and a registered native
+C11 fixture; the complete host/Docker gate passes. Double returns, higher
+dimensions, deeper derivatives, qualified non-const aliases, and the separate
+`sizeof(Row *)` type-name boundary remain excluded. See
+`references/cust-fixed-array-typedef-row-pointer-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer fields
 
 `typedef int Row[2]; struct View { Row *row; };` now retains the alias's column
