@@ -7440,6 +7440,7 @@ const MAX_INTEGER_CONSTANT_EXPRESSION_DEPTH: usize = 64;
 const MAX_INTEGER_CONSTANT_OPERAND_DEPTH: usize = 32;
 const MAX_MIXED_EXPRESSION_STACK_UNITS: usize = 84;
 const ROW_POINTER_ARRAY_TYPE_PREFIX: &str = "__cust_row_pointer_array#";
+const ROW_POINTER_ARRAY_ALIAS_TYPE_PREFIX: &str = "__cust_row_pointer_array_alias#";
 // Lowered accesses use a name that cannot appear as a C identifier.
 const ROW_POINTER_ARRAY_FIELD: &str = "__cust_row#";
 const ROW_POINTER_ARRAY_SOURCE_FIELD: &str = "__cust_row";
@@ -7473,7 +7474,9 @@ fn row_pointer_array_type_parts(
     struct_types: &HashMap<String, StructTypeDef>,
     element: &str,
 ) -> Option<RowPointerArraySlot> {
-    if !element.starts_with(ROW_POINTER_ARRAY_TYPE_PREFIX) {
+    if !element.starts_with(ROW_POINTER_ARRAY_TYPE_PREFIX)
+        && !element.starts_with(ROW_POINTER_ARRAY_ALIAS_TYPE_PREFIX)
+    {
         return None;
     }
     let aggregate = struct_types.get(element)?;
@@ -7491,6 +7494,13 @@ fn row_pointer_array_type_parts(
         slot_is_const: field.is_const,
         points_to_const: field.points_to_const,
     })
+}
+
+fn row_pointer_array_alias_count(element: &str) -> Option<usize> {
+    let suffix = element.strip_prefix(ROW_POINTER_ARRAY_ALIAS_TYPE_PREFIX)?;
+    let (_, count) = suffix.rsplit_once('#')?;
+    let count = count.parse::<usize>().ok()?;
+    count.checked_sub(1).map(|_| count)
 }
 
 fn row_pointer_array_slots_compatible(
@@ -9290,9 +9300,10 @@ impl Parser {
                             self.peek_located(),
                         ));
                     }
-                    let type_name = self.make_row_pointer_array_type(
+                    let type_name = self.make_row_pointer_array_alias_type(
                         elem_type,
                         columns,
+                        len,
                         post_star_const,
                         points_to_const,
                     );
@@ -10187,6 +10198,16 @@ impl Parser {
                     return Err(Self::error_at(
                         "pointer-to-pointer return types are not supported".to_string(),
                         self.peek_located(),
+                    ));
+                }
+                if row_pointer_array_type_parts(&self.struct_types, type_name).is_some() {
+                    return Ok((
+                        ReturnType::Pointer {
+                            ty: PointeeType::Struct(type_name.clone()),
+                            points_to_const: leading_const,
+                        },
+                        false,
+                        None,
                     ));
                 }
                 return Ok((
@@ -13129,12 +13150,13 @@ impl Parser {
         };
         Ok(Stmt::PointerDecl {
             name,
-            ty: PointeeType::Struct(type_name),
+            ty: PointeeType::Struct(type_name.clone()),
             expr,
             is_const,
             points_to_const,
             is_qualified: points_to_const || is_const,
-            row_columns: Some(row_pointer_length(columns)),
+            row_columns: (!self.row_pointer_array_element_type_is_hidden(&type_name))
+                .then(|| row_pointer_length(columns)),
         })
     }
 
@@ -22016,7 +22038,9 @@ impl Parser {
             self.unary_expression_depth = depth;
             let mut expr = operand?;
             for _ in 0..count {
-                expr = if self.row_pointer_array_expr_type_name(&expr).is_some() {
+                expr = if self.row_pointer_array_expr_type_name(&expr).is_some()
+                    && self.row_pointer_array_pointer_alias_count(&expr).is_none()
+                {
                     if let Expr::Binary(left, op, right) = &expr
                         && matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Subscript)
                     {
@@ -24094,7 +24118,8 @@ impl Parser {
     ) -> String {
         if let Some((existing_name, _)) = self.struct_types.iter().find_map(|(name, _)| {
             let parts = row_pointer_array_type_parts(&self.struct_types, name)?;
-            (parts.elem_type == elem_type
+            (row_pointer_array_alias_count(name).is_none()
+                && parts.elem_type == elem_type
                 && parts.columns == columns
                 && parts.slot_is_const == is_const
                 && parts.points_to_const == points_to_const)
@@ -24105,6 +24130,46 @@ impl Parser {
         let type_id = self.next_aggregate_type_id;
         self.next_aggregate_type_id += 1;
         let type_name = format!("{ROW_POINTER_ARRAY_TYPE_PREFIX}{type_id}");
+        self.struct_types.insert(
+            type_name.clone(),
+            StructTypeDef {
+                fields: vec![StructFieldDef {
+                    name: ROW_POINTER_ARRAY_FIELD.to_string(),
+                    ty: StructFieldType::Pointer(PointeeType::Scalar(elem_type)),
+                    is_const,
+                    points_to_const,
+                    row_columns: Some(columns),
+                    dimensions: None,
+                }],
+                kind: AggregateKind::Struct,
+                display_name: type_name.clone(),
+            },
+        );
+        type_name
+    }
+
+    fn make_row_pointer_array_alias_type(
+        &mut self,
+        elem_type: CType,
+        columns: usize,
+        len: usize,
+        is_const: bool,
+        points_to_const: bool,
+    ) -> String {
+        if let Some(existing_name) = self.struct_types.keys().find_map(|name| {
+            let parts = row_pointer_array_type_parts(&self.struct_types, name)?;
+            (row_pointer_array_alias_count(name) == Some(len)
+                && parts.elem_type == elem_type
+                && parts.columns == columns
+                && parts.slot_is_const == is_const
+                && parts.points_to_const == points_to_const)
+                .then(|| name.clone())
+        }) {
+            return existing_name;
+        }
+        let type_id = self.next_aggregate_type_id;
+        self.next_aggregate_type_id += 1;
+        let type_name = format!("{ROW_POINTER_ARRAY_ALIAS_TYPE_PREFIX}{type_id}#{len}");
         self.struct_types.insert(
             type_name.clone(),
             StructTypeDef {
@@ -24247,6 +24312,14 @@ impl Parser {
         }
         self.pointer_expr_aggregate_type_name(expr)
             .filter(|type_name| self.row_pointer_array_element_type_is_hidden(type_name))
+    }
+
+    fn row_pointer_array_pointer_alias_count(&self, expr: &Expr) -> Option<usize> {
+        let type_name = match expr {
+            Expr::Var(name) => self.row_pointer_array_pointer_type_name_for_name(name)?,
+            _ => self.row_pointer_array_expr_type_name(expr)?,
+        };
+        row_pointer_array_alias_count(&type_name)
     }
 
     fn row_pointer_array_slot_type_for_expr(&self, expr: &Expr) -> Option<RowPointerArraySlot> {
@@ -24412,6 +24485,13 @@ impl Parser {
                 BinaryOp::Subscript,
                 Box::new(expr),
             )));
+        }
+        if let Expr::Deref(pointer) = &expr
+            && self
+                .row_pointer_array_pointer_alias_count(pointer)
+                .is_some()
+        {
+            return self.parse_postfix_bracket((**pointer).clone(), index);
         }
         if self.row_pointer_array_uses_computed_subscript(&expr)? {
             return Ok(Self::row_pointer_array_slot(Expr::Binary(
@@ -27349,15 +27429,21 @@ impl Interpreter {
         let expected_row_pointer_array = match &param.ty {
             ParamType::Struct(type_name) => {
                 row_pointer_array_type_parts(&self.struct_types, type_name)
+                    .map(|parts| (type_name.clone(), parts))
             }
             _ => None,
         };
-        if let Some(expected) = expected_row_pointer_array
+        if let Some((expected_name, expected)) = &expected_row_pointer_array
             && let Some(PointeeType::Struct(actual_name)) =
                 self.pointer_expr_pointee_type(arg_expr)?
             && let Some(actual) = row_pointer_array_type_parts(&self.struct_types, &actual_name)
         {
-            self.validate_row_pointer_array_argument_parts(expected, actual)?;
+            self.validate_row_pointer_array_argument_parts(
+                expected_name,
+                &actual_name,
+                *expected,
+                actual,
+            )?;
         }
         self.ensure_pointer_conversion_preserves_const(param.points_to_const, arg_expr)?;
         if self.expr_is_unsupported_double_pointer(arg_expr) {
@@ -27378,7 +27464,7 @@ impl Interpreter {
             self.coerce_object_byte_pointer(&ty, pointer)?
         };
         self.ensure_pointer_type_matches(&ty, &pointer)?;
-        let points_to_const = if let Some(expected) = expected_row_pointer_array {
+        let points_to_const = if let Some((_, expected)) = expected_row_pointer_array {
             expected.slot_is_const
         } else {
             param.points_to_const
@@ -34101,7 +34187,12 @@ impl Interpreter {
                         row_pointer_array_type_parts(&self.struct_types, actual_name),
                     )
                 {
-                    self.validate_row_pointer_array_argument_parts(expected, actual)?;
+                    self.validate_row_pointer_array_argument_parts(
+                        expected_name,
+                        actual_name,
+                        expected,
+                        actual,
+                    )?;
                     return Ok(());
                 }
                 self.ensure_pointer_conversion_type_matches(pointee, value_pointee)?;
@@ -34508,6 +34599,21 @@ impl Interpreter {
                 points_to_const: base_is_const
                     || self.aggregate_type_field_path_is_const(&type_name, fields),
             }),
+            (
+                false,
+                DeclType::Pointer {
+                    pointee: PointeeType::Struct(type_name),
+                    points_to_const,
+                },
+            ) if row_pointer_array_type_parts(&self.struct_types, &type_name).is_some() => {
+                let points_to_const = points_to_const
+                    || base_is_const
+                    || self.aggregate_type_field_path_is_const(&type_name, fields);
+                Some(DeclType::Pointer {
+                    pointee: PointeeType::Struct(type_name),
+                    points_to_const,
+                })
+            }
             (
                 false,
                 DeclType::Pointer {
@@ -45906,19 +46012,24 @@ impl Interpreter {
             }
             (
                 ParamKind::Pointer,
-                ParamType::Struct(expected),
+                ParamType::Struct(expected_name),
                 DeclType::Pointer {
-                    pointee: PointeeType::Struct(actual),
+                    pointee: PointeeType::Struct(actual_name),
                     ..
                 },
-            ) if row_pointer_array_type_parts(&self.struct_types, expected).is_some()
-                && row_pointer_array_type_parts(&self.struct_types, &actual).is_some() =>
+            ) if row_pointer_array_type_parts(&self.struct_types, expected_name).is_some()
+                && row_pointer_array_type_parts(&self.struct_types, &actual_name).is_some() =>
             {
-                let expected = row_pointer_array_type_parts(&self.struct_types, expected)
+                let expected = row_pointer_array_type_parts(&self.struct_types, expected_name)
                     .expect("hidden row pointer array metadata");
-                let actual = row_pointer_array_type_parts(&self.struct_types, &actual)
+                let actual = row_pointer_array_type_parts(&self.struct_types, &actual_name)
                     .expect("hidden row pointer array metadata");
-                self.validate_row_pointer_array_argument_parts(expected, actual)?;
+                self.validate_row_pointer_array_argument_parts(
+                    expected_name,
+                    &actual_name,
+                    expected,
+                    actual,
+                )?;
             }
             (
                 ParamKind::Pointer,
@@ -54973,7 +55084,12 @@ impl Interpreter {
                 row_pointer_array_type_parts(&self.struct_types, actual_name),
             )
         {
-            self.validate_row_pointer_array_argument_parts(expected, actual)?;
+            self.validate_row_pointer_array_argument_parts(
+                expected_name,
+                actual_name,
+                expected,
+                actual,
+            )?;
             return Ok(());
         }
         // Row pointers carry a column count outside `PointeeType`; reject
@@ -55012,9 +55128,18 @@ impl Interpreter {
 
     fn validate_row_pointer_array_argument_parts(
         &self,
+        expected_name: &str,
+        actual_name: &str,
         expected: RowPointerArraySlot,
         actual: RowPointerArraySlot,
     ) -> CustResult<()> {
+        if row_pointer_array_alias_count(expected_name).is_some()
+            && row_pointer_array_alias_count(actual_name).is_some()
+            && row_pointer_array_alias_count(expected_name)
+                != row_pointer_array_alias_count(actual_name)
+        {
+            return Err(CustError::new("incompatible row pointer array outer count"));
+        }
         if expected.elem_type != actual.elem_type || expected.columns != actual.columns {
             return Err(CustError::new("incompatible row pointer array row type"));
         }
@@ -55048,7 +55173,11 @@ impl Interpreter {
             row_pointer_array_type_parts(&self.struct_types, right_name),
         ) {
             (Some(left), Some(right)) => {
-                left.elem_type == right.elem_type && left.columns == right.columns
+                let left_count = row_pointer_array_alias_count(left_name);
+                let right_count = row_pointer_array_alias_count(right_name);
+                (left_count.is_none() || right_count.is_none() || left_count == right_count)
+                    && left.elem_type == right.elem_type
+                    && left.columns == right.columns
             }
             _ => false,
         }
@@ -59069,6 +59198,16 @@ impl Interpreter {
                 source_name: Some(Self::field_path_label(fields).to_string()),
                 owner: None,
             }),
+            StructFieldValue::StructArray { type_name, .. }
+                if row_pointer_array_type_parts(&self.struct_types, type_name).is_some() =>
+            {
+                Ok(PointerValue::StructField {
+                    scope_id,
+                    name: name.to_string(),
+                    element_index: None,
+                    fields: fields.to_vec(),
+                })
+            }
             StructFieldValue::StructArray { .. } => Err(CustError::new(format!(
                 "struct field '{}' requires indexed field access",
                 Self::field_path_label(fields)
@@ -59255,6 +59394,16 @@ impl Interpreter {
                 source_name: Some(Self::field_path_label(&field_path).to_string()),
                 owner: None,
             }),
+            StructFieldValue::StructArray { type_name, .. }
+                if row_pointer_array_type_parts(&self.struct_types, type_name).is_some() =>
+            {
+                Ok(PointerValue::StructField {
+                    scope_id,
+                    name,
+                    element_index,
+                    fields: field_path,
+                })
+            }
             StructFieldValue::StructArray { .. } => Err(CustError::new(format!(
                 "struct field '{}' requires indexed field access",
                 Self::field_path_label(&field_path)
@@ -62806,9 +62955,26 @@ impl Interpreter {
             PointerValue::Null => Err(CustError::new("null pointer arithmetic is not supported")),
             PointerValue::Scalar { .. }
             | PointerValue::Struct { .. }
-            | PointerValue::StructField { .. }
             | PointerValue::StructFieldElementField { .. } => {
                 Err(CustError::new("scalar pointer arithmetic is not supported"))
+            }
+            PointerValue::StructField {
+                scope_id,
+                name,
+                element_index,
+                fields,
+            } => {
+                let is_row_pointer_array =
+                    match self.struct_field_by_scope(*scope_id, name, *element_index, fields)? {
+                        StructFieldValue::StructArray { type_name, .. } => {
+                            row_pointer_array_type_parts(&self.struct_types, type_name).is_some()
+                        }
+                        _ => false,
+                    };
+                if !is_row_pointer_array {
+                    return Err(CustError::new("scalar pointer arithmetic is not supported"));
+                }
+                self.struct_field_array_pointer_at(*scope_id, name, *element_index, fields, offset)
             }
             PointerValue::StructElement {
                 scope_id,
@@ -71066,6 +71232,13 @@ impl Interpreter {
     }
 
     fn sizeof_deref(&self, pointer: &Expr) -> CustResult<i64> {
+        if let Some(PointeeType::Struct(type_name)) = self.pointer_expr_pointee_type(pointer)?
+            && let Some(count) = row_pointer_array_alias_count(&type_name)
+        {
+            self.sizeof_expr(pointer)?;
+            return checked_array_size(POINTER_SIZE, count)
+                .map_err(|_| CustError::new("row pointer array size overflow"));
+        }
         if self.array2d_row_pointer_element_type(pointer).is_some()
             || matches!(
                 self.pointer_expr_pointee_type(pointer),

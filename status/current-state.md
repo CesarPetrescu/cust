@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-29
 
+## 2026-12-29 — Fixed-array typedef row-pointer-array alias returns
+
+`typedef int Row[2]; typedef Row *Rows[2];` now supports `Rows *` adjusted
+parameters and returns through aggregate fields, including forwarding. Distinct
+hidden alias metadata preserves row width and outer count while reusing existing
+owner/path, const, bounds, lifetime, arithmetic, and non-evaluating `sizeof`
+paths. Four focused regressions and a registered native C11 fixture pass; the
+complete host/Docker gate passes. Higher dimensions, deeper derivatives, and
+existing double/aggregate boundaries remain excluded. See
+`references/cust-fixed-array-typedef-row-pointer-array-alias-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer returns
 
 `typedef int Row[2]; struct View { Row *row; };` now supports `Row *`

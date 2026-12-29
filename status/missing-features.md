@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-29 — Fixed-array typedef row-pointer-array alias returns completed
+
+`Rows *` adjusted parameters and returns for `typedef int Row[2]; typedef Row
+*Rows[2];` now preserve field-backed owner/path identity, row width, outer
+count, constness, bounds, lifetime, arithmetic, and non-evaluating `sizeof`.
+Four focused regressions and a registered native C11 fixture pass with the
+complete host/Docker gate. Higher dimensions, deeper derivatives, and existing
+double/aggregate boundaries remain excluded. See
+`references/cust-fixed-array-typedef-row-pointer-array-alias-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer returns completed
 
 Fixed-array typedef row-pointer fields now work through `Row *` function

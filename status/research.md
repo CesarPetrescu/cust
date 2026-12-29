@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-29 — Fixed-array typedef row-pointer-array alias returns
+
+- Give `typedef Row *Rows[N]` a distinct hidden metadata prefix so its outer
+  array count is not confused with an uncounted row-pointer-array representation.
+  Reuse the existing hidden aggregate field and `row_columns` metadata rather
+  than adding host addresses or a new runtime storage variant.
+- Adjusted parameters and returns must compare both element/row width and outer
+  count; field-backed pointer conversion must retain the selected owner/path.
+  Preserve const slot/pointee separation and check bounds/lifetime before use.
+- `sizeof(*rows)` is the complete array of `N` row-pointer slots, not one pointer;
+  `sizeof` classification must continue to avoid evaluating calls or indexes.
+  See `references/cust-fixed-array-typedef-row-pointer-array-alias-returns.md`.
+
 ## 2026-12-29 — Fixed-array typedef row-pointer returns
 
 - Lower `typedef int Row[2]; Row *f(...)` to the existing `Array2DPointer`

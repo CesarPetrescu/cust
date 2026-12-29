@@ -20,13 +20,23 @@ non-evaluating `sizeof`. Added exactly-once source-order call coverage for
 explicit row-pointer declaration lists and static-call rejection. The registered
 native C11 fixture and complete host/Docker gate pass.
 
-### Next recommended semantic slice (2026-12-29)
+### Completed (2026-12-29) — Fixed-array typedef row-pointer-array alias returns
 
-Probe `typedef int Row[2]; typedef Row *Rows[2];` through `Rows *` adjusted
-parameters and returns, reusing the hidden row-pointer-array metadata. Cover
-caller-owned slots, row width, constness, bounds/lifetime, and non-evaluating
-`sizeof`; keep higher dimensions, deeper derivatives, and existing
-double/aggregate safety boundaries outside that slice.
+Added distinct hidden alias metadata for `typedef int Row[2]; typedef Row
+*Rows[2];`, with `Rows *` adjusted parameters/returns, field-backed forwarding,
+row-width and outer-count checks, const/bounds/lifetime safety, arithmetic, and
+non-evaluating `sizeof`. Four focused regressions and a registered native C11
+fixture pass; the complete host/Docker gate passes. See
+`references/cust-fixed-array-typedef-row-pointer-array-alias-returns.md`.
+
+### Next recommended semantic slice (candidate; reproduce before implementation)
+
+Probe fixed-array typedef row-pointer-array aliases in `for` initializers and
+static-local storage, for example `for (Rows rows = {values, values + 1}; ...)`
+and static declarations with automatic owners. Acceptance tests should cover
+initializer source order, caller-owned slots, row width/count, constness,
+bounds/lifetime, static-storage rejection, and non-evaluating `sizeof`; keep
+higher dimensions and deeper derivatives outside that slice.
 
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 
