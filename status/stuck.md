@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for non-evaluating constant memory counts on
+  explicit nonzero 2D rows. The initial broad row-zero change exposed two
+  existing whole-field compatibility failures; narrowing to nonzero selections
+  restored all 31 whole-field tests and the complete canonical gate passes.
+
 - No active blocker remains for non-evaluating explicit row-pointer bounds
   validation. The initial direct-array and union-classifier regressions were
   reproduced and fixed; focused tests, native `c_compat`, all 238 focused

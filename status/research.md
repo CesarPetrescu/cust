@@ -2,6 +2,20 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-30 — Non-evaluating constant memory counts for explicit rows
+
+- Root cause: evaluated bounded-memory calls validate constant counts against
+  selected-row storage, while the `sizeof` path returned after pointer and
+  storage checks without applying the count to that storage.
+- Decision: reuse the AST/metadata integer-constant folder and existing
+  count/range validators. Validate only explicit nonzero `Array2DRow` selections;
+  do not evaluate unknown or side-effecting counts, and preserve one-dimensional
+  and row-zero/whole-object behavior covered by existing compatibility tests.
+- Verification: focused scalar regressions cover direct and aggregate-field
+  rows, all memory-call operand roles, and non-evaluation. The final canonical
+  gate passes formatting, strict Clippy, complete Cargo tests, and both Docker
+  commands. See `references/cust-non-evaluating-memory-constant-counts.md`.
+
 ## 2026-12-30 — Non-evaluating explicit row-pointer bounds validation
 
 - Root cause: non-evaluating bounded-memory validation returned early for

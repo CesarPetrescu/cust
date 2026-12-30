@@ -32721,6 +32721,22 @@ impl Interpreter {
             )));
         }
         self.sizeof_expr(&args[2])?;
+        self.validate_non_evaluating_memory_count(
+            name,
+            "input",
+            1,
+            "comparison",
+            &args[0],
+            &args[2],
+        )?;
+        self.validate_non_evaluating_memory_count(
+            name,
+            "input",
+            2,
+            "comparison",
+            &args[1],
+            &args[2],
+        )?;
         Ok(INT_SIZE)
     }
 
@@ -32760,6 +32776,7 @@ impl Interpreter {
             )));
         }
         self.sizeof_expr(&args[2])?;
+        self.validate_non_evaluating_memory_count(name, "input", 1, "search", &args[0], &args[2])?;
         Ok(POINTER_SIZE)
     }
 
@@ -32798,6 +32815,15 @@ impl Interpreter {
             )));
         }
         self.sizeof_expr(&args[2])?;
+        self.validate_non_evaluating_memory_count(
+            name,
+            "destination",
+            1,
+            "copy",
+            &args[0],
+            &args[2],
+        )?;
+        self.validate_non_evaluating_memory_count(name, "source", 2, "copy", &args[1], &args[2])?;
         Ok(POINTER_SIZE)
     }
 
@@ -32844,6 +32870,14 @@ impl Interpreter {
             )));
         }
         self.sizeof_expr(&args[2])?;
+        self.validate_non_evaluating_memory_count(
+            name,
+            "destination",
+            1,
+            "fill",
+            &args[0],
+            &args[2],
+        )?;
         Ok(POINTER_SIZE)
     }
 
@@ -45405,6 +45439,53 @@ impl Interpreter {
             ));
         }
         Ok(())
+    }
+
+    fn non_evaluating_memory_count(
+        &self,
+        name: &str,
+        operation: &str,
+        expr: &Expr,
+    ) -> CustResult<Option<usize>> {
+        let Some(count) = self.generic_integer_constant_expr_value(expr) else {
+            return Ok(None);
+        };
+        Self::validate_memory_operation_count(name, count, operation).map(Some)
+    }
+
+    fn validate_non_evaluating_memory_count(
+        &self,
+        name: &str,
+        role: &str,
+        argument: usize,
+        operation: &str,
+        pointer_expr: &Expr,
+        count_expr: &Expr,
+    ) -> CustResult<()> {
+        let Some(count) = self.non_evaluating_memory_count(name, operation, count_expr)? else {
+            return Ok(());
+        };
+        let pointer = self
+            .non_evaluating_direct_field_row_pointer(pointer_expr)?
+            .or_else(|| self.non_evaluating_current_pointer_value(pointer_expr));
+        let Some(pointer) = pointer else {
+            return Ok(());
+        };
+        // Byte-count checks are row-local only for explicit nonzero row
+        // selections. Row-zero/whole-object decay and one-dimensional pointers
+        // retain their existing behavior.
+        if !matches!(
+            &pointer,
+            PointerValue::Array2DRow { array, row, .. }
+                if *row > 0 && array.borrow().dimensions.is_some()
+        ) {
+            return Ok(());
+        }
+        let Some(storage) = self.memory_explicit_row_pointer_storage(pointer_expr, &pointer)?
+        else {
+            return Ok(());
+        };
+        self.validate_memory_range(name, role, argument, &storage, count)
     }
 
     fn validate_non_evaluating_memory_double_storage(

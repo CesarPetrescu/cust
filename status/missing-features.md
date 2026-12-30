@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-30 — Non-evaluating constant memory counts for explicit rows completed
+
+Added AST/metadata-only constant-count validation for bounded-memory calls in
+`sizeof` when the destination/source/input is an explicit nonzero 2D row
+selection. Covered `memset`, `memcpy`, `memmove`, both `memcmp` inputs, and
+`memchr`, with exact evaluated-call range diagnostics and no side effects.
+One-dimensional, row-zero/whole-object, and unknown-count behavior remain
+unchanged. Focused regressions and the complete host/Docker gate pass. See
+`references/cust-non-evaluating-memory-constant-counts.md`.
+
 ## 2026-12-30 — Non-evaluating explicit row-pointer bounds validation completed
 
 Closed the gap between evaluated and `sizeof`-only bounded-memory row

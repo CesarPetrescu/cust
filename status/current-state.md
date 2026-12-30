@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-30
 
+## 2026-12-30 — Non-evaluating constant memory counts for explicit rows
+
+Closed the evaluated/`sizeof` parity gap for constant byte counts on explicit
+nonzero 2D row selections. `memset`, `memcpy`, `memmove`, `memcmp`, and `memchr`
+now reuse the existing count-limit and row-local range diagnostics without
+evaluating side effects. Unknown counts, one-dimensional pointers, and
+row-zero/whole-object decay retain their established behavior. Added focused
+regressions for direct and aggregate-field rows, every memory-call operand role,
+and non-evaluation. The final canonical gate passes all five required checks.
+See `references/cust-non-evaluating-memory-constant-counts.md`.
+
 ## 2026-12-30 — Non-evaluating explicit row-pointer bounds validation
 
 Fixed a correctness gap where bounded-memory calls inside `sizeof` accepted

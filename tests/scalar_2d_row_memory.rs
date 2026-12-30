@@ -284,3 +284,150 @@ fn scalar_2d_row_memory_preserves_expired_owner_diagnostics() {
         );
     }
 }
+
+#[test]
+fn explicit_saved_rows_reject_constant_overcount_in_sizeof() {
+    for (element_type, initializer, expected) in [
+        (
+            "int",
+            "{{1, 2}, {3, 4}}",
+            "requires 32 bytes, but only 16 bytes are available",
+        ),
+        (
+            "char",
+            "{{1, 2}, {3, 4}}",
+            "requires 4 bytes, but only 2 bytes are available",
+        ),
+        (
+            "double",
+            "{{1.0, 2.0}, {3.0, 4.0}}",
+            "requires 32 bytes, but only 16 bytes are available",
+        ),
+    ] {
+        let source = format!(
+            "void *memset(void *, int, unsigned long int);\n\
+             int main(void) {{\n\
+                 {element_type} values[2][2] = {initializer};\n\
+                 {element_type} (*saved)[2] = values + 1;\n\
+                 return sizeof(memset(saved, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;\n\
+             }}\n"
+        );
+        let error = interpret(&source)
+            .expect_err("constant over-count must be rejected")
+            .to_string();
+        assert!(
+            error.contains(expected),
+            "unexpected diagnostic for {element_type}: {error}"
+        );
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_side_effects() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    int (*saved)[2] = values + 1;
+    int calls = 0;
+    sizeof(memset(saved, 0, (calls += 1, 4)));
+    return calls;
+}
+"#;
+    assert_eq!(
+        interpret(source).expect("count expression must remain unevaluated"),
+        0
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_ignores_non_row_pointer_storage() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char values[4] = {1, 2, 3, 4};
+    char *saved = values + 2;
+    return sizeof(memset(saved, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(
+        interpret(source).expect("one-dimensional pointers are outside row validation"),
+        0
+    );
+}
+
+#[test]
+fn non_evaluating_memory_calls_reject_constant_row_overcount() {
+    let cases = [
+        (
+            "memcpy destination",
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { char source[2][2] = {{1, 2}, {3, 4}}; char destination[2][2] = {{5, 6}, {7, 8}}; char (*saved)[2] = destination + 1; return sizeof(memcpy(saved, source, sizeof(destination))) == sizeof(void *) ? 0 : 1; }",
+            "destination argument 1 to function 'memcpy' requires 4 bytes, but only 2 bytes are available",
+        ),
+        (
+            "memcpy source",
+            "void *memcpy(void *, const void *, unsigned long int); int main(void) { char source[2][2] = {{1, 2}, {3, 4}}; char destination[2][2] = {{5, 6}, {7, 8}}; char (*saved)[2] = source + 1; return sizeof(memcpy(destination, saved, sizeof(source))) == sizeof(void *) ? 0 : 1; }",
+            "source argument 2 to function 'memcpy' requires 4 bytes, but only 2 bytes are available",
+        ),
+        (
+            "memmove destination",
+            "void *memmove(void *, const void *, unsigned long int); int main(void) { char source[2][2] = {{1, 2}, {3, 4}}; char destination[2][2] = {{5, 6}, {7, 8}}; char (*saved)[2] = destination + 1; return sizeof(memmove(saved, source, sizeof(destination))) == sizeof(void *) ? 0 : 1; }",
+            "destination argument 1 to function 'memmove' requires 4 bytes, but only 2 bytes are available",
+        ),
+        (
+            "memmove source",
+            "void *memmove(void *, const void *, unsigned long int); int main(void) { char source[2][2] = {{1, 2}, {3, 4}}; char destination[2][2] = {{5, 6}, {7, 8}}; char (*saved)[2] = source + 1; return sizeof(memmove(destination, saved, sizeof(source))) == sizeof(void *) ? 0 : 1; }",
+            "source argument 2 to function 'memmove' requires 4 bytes, but only 2 bytes are available",
+        ),
+        (
+            "memcmp first input",
+            "int memcmp(const void *, const void *, unsigned long int); int main(void) { char left[2][2] = {{1, 2}, {3, 4}}; char right[2][2] = {{1, 2}, {3, 4}}; char (*saved)[2] = left + 1; return sizeof(memcmp(saved, right, sizeof(left))) == sizeof(int) ? 0 : 1; }",
+            "input argument 1 to function 'memcmp' requires 4 bytes, but only 2 bytes are available",
+        ),
+        (
+            "memcmp second input",
+            "int memcmp(const void *, const void *, unsigned long int); int main(void) { char left[2][2] = {{1, 2}, {3, 4}}; char right[2][2] = {{1, 2}, {3, 4}}; char (*saved)[2] = right + 1; return sizeof(memcmp(left, saved, sizeof(right))) == sizeof(int) ? 0 : 1; }",
+            "input argument 2 to function 'memcmp' requires 4 bytes, but only 2 bytes are available",
+        ),
+        (
+            "memchr input",
+            "void *memchr(const void *, int, unsigned long int); int main(void) { char values[2][2] = {{1, 2}, {3, 4}}; char (*saved)[2] = values + 1; return sizeof(memchr(saved, 1, sizeof(values))) == sizeof(void *) ? 0 : 1; }",
+            "input argument 1 to function 'memchr' requires 4 bytes, but only 2 bytes are available",
+        ),
+    ];
+    for (label, source, expected) in cases {
+        let error = interpret(source).expect_err(label).to_string();
+        assert!(error.contains(expected), "{label}: {error}");
+    }
+}
+
+#[test]
+fn bool_saved_field_row_rejects_whole_object_count_in_sizeof() {
+    let evaluated = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Flags { _Bool values[2][2]; };
+        int main(void) {
+            struct Flags flags = {{{0, 1}, {1, 0}}};
+            _Bool (*saved)[2] = flags.values + 1;
+            (void)memset(saved, 0, sizeof(flags.values));
+            return 0;
+        }
+    "#;
+    let non_evaluating = r#"
+        void *memset(void *, int, unsigned long int);
+        struct Flags { _Bool values[2][2]; };
+        int main(void) {
+            struct Flags flags = {{{0, 1}, {1, 0}}};
+            _Bool (*saved)[2] = flags.values + 1;
+            return sizeof(memset(saved, 0, sizeof(flags.values))) == sizeof(void *) ? 0 : 1;
+        }
+    "#;
+
+    for program in [evaluated, non_evaluating] {
+        let error = interpret(program).expect_err(program).to_string();
+        assert!(
+            error.contains("requires 4 bytes, but only 2 bytes are available"),
+            "{error:?} for {program}"
+        );
+    }
+}

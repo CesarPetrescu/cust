@@ -4,6 +4,20 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-30) — Non-evaluating constant memory counts for explicit rows
+
+Fixed constant byte-capacity validation for `sizeof` calls to `memset`,
+`memcpy`, `memmove`, `memcmp`, and `memchr` on explicit nonzero 2D row
+selections. The implementation folds only AST/metadata constants, preserves
+side-effecting and unknown counts, and leaves one-dimensional and row-zero/
+whole-object behavior unchanged. Added focused direct/aggregate-field and
+operand-role regressions; the complete host/Docker gate passes. See
+`references/cust-non-evaluating-memory-constant-counts.md`.
+
+Next recommendation: reconcile row-zero selected-row constant-count behavior
+with evaluated calls, migrating the existing supported `sizeof` fixtures only
+after an explicit compatibility decision.
+
 ### Completed (2026-12-30) — Non-evaluating explicit row-pointer bounds validation
 
 Fixed constant row-bounds validation for bounded-memory calls inside `sizeof`
