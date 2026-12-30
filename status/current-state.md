@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-30
 
+## 2026-12-30 — Direct 2D aggregate-field rows in bounded memory
+
+Added the aggregate-field continuation of direct fixed 2D selected-row memory
+support. `holder.values + N`, indexed struct-array fields, `slot->values + N`,
+reversed addition, and row subscripts reuse owner/path, row width, constness,
+lifetime, bounds, and overlap checks. Non-evaluating validation handles constant
+bounds and expired arrow owners without evaluating unknown offsets. Twenty-nine
+focused regressions and the registered native C11 fixture pass; the complete
+host/Docker gate passes. Review fixes cover direction-aware offset classification,
+captured direct/nested arrow owners, scalar-field chained arithmetic, and folded
+row offsets in non-evaluating `sizeof`. Union-backed storage, whole-object access through an
+offset row, higher dimensions, and deeper derivatives remain excluded.
+
 ## 2026-12-30 — Direct 2D array row expressions in bounded memory
 
 Fixed `values + N` and `N + values` arguments for direct fixed 2D scalar arrays,

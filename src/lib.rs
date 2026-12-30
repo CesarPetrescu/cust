@@ -29717,16 +29717,167 @@ impl Interpreter {
     }
 
     fn memory_expr_is_direct_array_row(&self, expr: &Expr) -> bool {
-        let Expr::Var(name) = expr else {
-            return false;
+        if let Expr::Var(name) = expr {
+            return matches!(
+                self.find_variable(name),
+                Some(Value::Array(array)) if array.borrow().dimensions.is_some()
+            );
+        }
+        if let Expr::StructPtrGet { pointer, fields } = expr
+            && matches!(pointer.as_ref(), Expr::Var(_))
+        {
+            return self
+                .struct_pointer_expr_field_metadata(pointer, fields)
+                .ok()
+                .flatten()
+                .is_some_and(|(field_type, _, _)| {
+                    matches!(
+                        field_type,
+                        StructFieldType::Array2D(
+                            CType::Bool | CType::Double | CType::Char | CType::Int,
+                            _,
+                            _,
+                        )
+                    )
+                });
+        }
+        self.direct_scalar_field_memory_object(expr)
+            .unwrap_or(false)
+    }
+
+    fn memory_expr_has_direct_array_field_root(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
+                let left_is_pointer = self.expr_is_pointer_value(left);
+                let right_is_pointer = self.expr_is_pointer_value(right);
+                match (left_is_pointer, right_is_pointer) {
+                    (true, false) => self.memory_expr_has_direct_array_field_root(left),
+                    (false, true) => self.memory_expr_has_direct_array_field_root(right),
+                    _ => false,
+                }
+            }
+            Expr::Binary(left, BinaryOp::Sub, right) => {
+                self.expr_is_pointer_value(left)
+                    && !self.expr_is_pointer_value(right)
+                    && self.memory_expr_has_direct_array_field_root(left)
+            }
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.memory_expr_has_direct_array_field_root(then_expr)
+                    || self.memory_expr_has_direct_array_field_root(else_expr)
+            }
+            Expr::Comma(_, right) => self.memory_expr_has_direct_array_field_root(right),
+            Expr::Deref(inner)
+            | Expr::Cast { expr: inner, .. }
+            | Expr::PointerCast { expr: inner, .. }
+            | Expr::VoidCast(inner)
+            | Expr::UnaryPlus(inner)
+            | Expr::UnaryMinus(inner)
+            | Expr::BitwiseNot(inner)
+            | Expr::LogicalNot(inner)
+            | Expr::Assign { value: inner, .. }
+            | Expr::Increment { target: inner, .. } => {
+                self.memory_expr_has_direct_array_field_root(inner)
+            }
+            Expr::GenericSelection {
+                controlling,
+                associations,
+                default,
+                ..
+            } => {
+                self.memory_expr_has_direct_array_field_root(controlling)
+                    || associations
+                        .iter()
+                        .any(|(_, value)| self.memory_expr_has_direct_array_field_root(value))
+                    || default
+                        .as_deref()
+                        .is_some_and(|value| self.memory_expr_has_direct_array_field_root(value))
+            }
+            Expr::Call { args, .. } if self.expr_is_pointer_value(expr) => args
+                .iter()
+                .any(|arg| self.memory_expr_has_direct_array_field_root(arg)),
+            Expr::Call { .. } => false,
+            _ => self.memory_expr_is_direct_array_row(expr),
+        }
+    }
+
+    fn memory_expr_has_nested_direct_array_field_root(&self, expr: &Expr) -> bool {
+        let is_direct_base = |expr: &Expr| {
+            matches!(
+                expr,
+                Expr::StructGet { .. } | Expr::StructElementGet { .. } | Expr::StructPtrGet { .. }
+            ) && self.memory_expr_is_direct_array_row(expr)
         };
-        matches!(
-            self.find_variable(name),
-            Some(Value::Array(array)) if array.borrow().dimensions.is_some()
-        )
+        match expr {
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
+                let left_is_pointer = self.expr_is_pointer_value(left);
+                let right_is_pointer = self.expr_is_pointer_value(right);
+                match (left_is_pointer, right_is_pointer) {
+                    (true, false) => {
+                        !is_direct_base(left) && self.memory_expr_has_direct_array_field_root(left)
+                    }
+                    (false, true) => {
+                        !is_direct_base(right)
+                            && self.memory_expr_has_direct_array_field_root(right)
+                    }
+                    _ => false,
+                }
+            }
+            Expr::Binary(left, BinaryOp::Sub, right) => {
+                self.expr_is_pointer_value(left)
+                    && !self.expr_is_pointer_value(right)
+                    && self.memory_expr_has_direct_array_field_root(left)
+            }
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.memory_expr_has_direct_array_field_root(then_expr)
+                    || self.memory_expr_has_direct_array_field_root(else_expr)
+            }
+            Expr::Comma(_, right) => self.memory_expr_has_nested_direct_array_field_root(right),
+            Expr::Deref(inner)
+            | Expr::Cast { expr: inner, .. }
+            | Expr::PointerCast { expr: inner, .. }
+            | Expr::VoidCast(inner)
+            | Expr::UnaryPlus(inner)
+            | Expr::UnaryMinus(inner)
+            | Expr::BitwiseNot(inner)
+            | Expr::LogicalNot(inner)
+            | Expr::Assign { value: inner, .. }
+            | Expr::Increment { target: inner, .. } => {
+                self.memory_expr_has_nested_direct_array_field_root(inner)
+            }
+            Expr::GenericSelection {
+                controlling,
+                associations,
+                default,
+                ..
+            } => {
+                self.memory_expr_has_direct_array_field_root(controlling)
+                    || associations
+                        .iter()
+                        .any(|(_, value)| self.memory_expr_has_direct_array_field_root(value))
+                    || default
+                        .as_deref()
+                        .is_some_and(|value| self.memory_expr_has_direct_array_field_root(value))
+            }
+            Expr::Call { args, .. } if self.expr_is_pointer_value(expr) => args
+                .iter()
+                .any(|arg| self.memory_expr_has_direct_array_field_root(arg)),
+            Expr::Call { .. } => false,
+            _ => false,
+        }
     }
 
     fn memory_expr_is_explicit_row_pointer(&self, expr: &Expr) -> CustResult<bool> {
+        if self.memory_expr_has_nested_direct_array_field_root(expr) {
+            return Ok(false);
+        }
         Ok(match expr {
             Expr::Var(name) => {
                 self.array2d_pointer_variable_type(name).is_some()
@@ -29748,19 +29899,49 @@ impl Interpreter {
             ),
             Expr::Deref(pointer) => self.array2d_row_pointer_element_type(pointer).is_some(),
             Expr::Binary(left, BinaryOp::Add, right) => {
-                self.memory_expr_is_direct_array_row(left)
-                    || self.memory_expr_is_direct_array_row(right)
-                    || self.memory_expr_is_explicit_row_pointer(left)?
-                    || self.memory_expr_is_explicit_row_pointer(right)?
+                match (
+                    self.expr_is_pointer_value(left) || self.memory_expr_is_direct_array_row(left),
+                    self.expr_is_pointer_value(right)
+                        || self.memory_expr_is_direct_array_row(right),
+                ) {
+                    (true, false) => {
+                        self.memory_expr_is_direct_array_row(left)
+                            || self.memory_expr_is_explicit_row_pointer(left)?
+                    }
+                    (false, true) => {
+                        self.memory_expr_is_direct_array_row(right)
+                            || self.memory_expr_is_explicit_row_pointer(right)?
+                    }
+                    _ => false,
+                }
             }
             Expr::Binary(left, BinaryOp::Subscript, right) => {
-                self.memory_expr_is_direct_array_row(left)
-                    || self.memory_expr_is_direct_array_row(right)
-                    || self.memory_expr_is_explicit_row_pointer(left)?
-                    || self.memory_expr_is_explicit_row_pointer(right)?
+                match (
+                    self.expr_is_pointer_value(left) || self.memory_expr_is_direct_array_row(left),
+                    self.expr_is_pointer_value(right)
+                        || self.memory_expr_is_direct_array_row(right),
+                ) {
+                    (true, false) => {
+                        self.memory_expr_is_direct_array_row(left)
+                            || self.memory_expr_is_explicit_row_pointer(left)?
+                    }
+                    (false, true) => {
+                        self.memory_expr_is_direct_array_row(right)
+                            || self.memory_expr_is_explicit_row_pointer(right)?
+                    }
+                    _ => false,
+                }
             }
             Expr::Binary(left, BinaryOp::Sub, right) => {
-                self.memory_expr_is_explicit_row_pointer(left)?
+                let left_has_direct_field_root = match left.as_ref() {
+                    Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
+                        self.memory_expr_has_direct_array_field_root(left)
+                            || self.memory_expr_has_direct_array_field_root(right)
+                    }
+                    _ => false,
+                };
+                !left_has_direct_field_root
+                    && self.memory_expr_is_explicit_row_pointer(left)?
                     && !self.memory_expr_is_explicit_row_pointer(right)?
             }
             Expr::Conditional {
@@ -29886,14 +30067,22 @@ impl Interpreter {
                     || self.aggregate_pointer_expr_has_union_container(expr)
             }
             Expr::Binary(left, BinaryOp::Add, right) => {
-                if self.memory_expr_is_explicit_row_pointer(left)? {
+                if self.memory_expr_is_direct_array_row(left) {
+                    self.memory_explicit_row_pointer_has_union_container(left)?
+                } else if self.memory_expr_is_direct_array_row(right) {
+                    self.memory_explicit_row_pointer_has_union_container(right)?
+                } else if self.memory_expr_is_explicit_row_pointer(left)? {
                     self.memory_explicit_row_pointer_has_union_container(left)?
                 } else {
                     self.memory_explicit_row_pointer_has_union_container(right)?
                 }
             }
             Expr::Binary(left, BinaryOp::Subscript, right) => {
-                if self.memory_expr_is_explicit_row_pointer(left)? {
+                if self.memory_expr_is_direct_array_row(left) {
+                    self.memory_explicit_row_pointer_has_union_container(left)?
+                } else if self.memory_expr_is_direct_array_row(right) {
+                    self.memory_explicit_row_pointer_has_union_container(right)?
+                } else if self.memory_expr_is_explicit_row_pointer(left)? {
                     self.memory_explicit_row_pointer_has_union_container(left)?
                 } else {
                     self.memory_explicit_row_pointer_has_union_container(right)?
@@ -29930,10 +30119,35 @@ impl Interpreter {
         expr: &Expr,
         pointer: &PointerValue,
     ) -> CustResult<Option<PointerValue>> {
-        if !self.memory_expr_is_explicit_row_pointer(expr)? {
+        let explicit_row_pointer = self.memory_expr_is_explicit_row_pointer(expr)?;
+        let captured_direct_field_row = match pointer {
+            PointerValue::Array2DRow {
+                owner: Some(owner), ..
+            } if owner.element_index.is_none() => match expr {
+                Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
+                    match (
+                        self.expr_is_pointer_value(left)
+                            || self.memory_expr_is_direct_array_row(left),
+                        self.expr_is_pointer_value(right)
+                            || self.memory_expr_is_direct_array_row(right),
+                    ) {
+                        (true, false) => self.memory_expr_is_direct_array_row(left),
+                        (false, true) => self.memory_expr_is_direct_array_row(right),
+                        _ => false,
+                    }
+                }
+                Expr::StructPtrArrayGet { pointer, .. } => {
+                    matches!(pointer.as_ref(), Expr::Var(_))
+                }
+                Expr::StructElementArrayGet { .. } => true,
+                _ => false,
+            },
+            _ => false,
+        };
+        if !explicit_row_pointer && !captured_direct_field_row {
             return Ok(None);
         }
-        if self.memory_explicit_row_pointer_has_union_container(expr)?
+        if (explicit_row_pointer && self.memory_explicit_row_pointer_has_union_container(expr)?)
             || self.memory_pointer_targets_union_field(pointer)?
         {
             return Err(CustError::new(
@@ -38099,6 +38313,8 @@ impl Interpreter {
             }
             Expr::UnaryPlus(expr) => Self::non_evaluating_array_offset(expr),
             Expr::UnaryMinus(expr) => Self::non_evaluating_array_offset(expr)?.checked_neg(),
+            Expr::Binary(left, BinaryOp::Add, right) => Self::non_evaluating_array_offset(left)?
+                .checked_add(Self::non_evaluating_array_offset(right)?),
             _ => None,
         }
     }
@@ -44396,6 +44612,233 @@ impl Interpreter {
         }
     }
 
+    fn non_evaluating_array2d_field_pointer(field: &StructFieldValue) -> Option<PointerValue> {
+        let StructFieldValue::Array { value, .. } = field else {
+            return None;
+        };
+        value.borrow().dimensions?;
+        Some(PointerValue::Array2DRow {
+            array: Rc::clone(value),
+            source_name: None,
+            row: 0,
+            owner: None,
+        })
+    }
+
+    fn non_evaluating_direct_array2d_field_pointer(
+        &self,
+        name: &str,
+        element_index: Option<usize>,
+        fields: &[String],
+    ) -> Option<PointerValue> {
+        let scope_id = self.find_variable_scope_id(name)?;
+        if let (Some(index), Some(Value::StructArray { elements, .. })) =
+            (element_index, self.find_variable(name))
+            && index >= elements.len()
+        {
+            return None;
+        }
+        let field = self
+            .struct_field_by_scope(scope_id, name, element_index, fields)
+            .ok()?;
+        let pointer = Self::non_evaluating_array2d_field_pointer(field)?;
+        Some(self.attach_array_pointer_owner(pointer))
+    }
+
+    fn non_evaluating_direct_field_row_base(&self, expr: &Expr) -> Option<PointerValue> {
+        match expr {
+            Expr::StructGet { name, fields } => {
+                if let Some(Value::Struct {
+                    type_name,
+                    fields: values,
+                }) = self.find_variable(name)
+                {
+                    return Self::nested_field_value(type_name, values, fields)
+                        .ok()
+                        .and_then(|(_, field)| Self::non_evaluating_array2d_field_pointer(field))
+                        .map(|pointer| self.attach_array_pointer_owner(pointer));
+                }
+                self.non_evaluating_direct_array2d_field_pointer(name, None, fields)
+            }
+            Expr::StructElementGet {
+                name,
+                index,
+                fields,
+            } => {
+                let index = Self::non_evaluating_array_index(index)?;
+                self.non_evaluating_direct_array2d_field_pointer(name, Some(index), fields)
+            }
+            Expr::StructPtrGet { pointer, fields } => {
+                let pointer = self.non_evaluating_current_pointer_value(pointer)?;
+                if Self::memory_pointer_has_struct_array_owner(&pointer) {
+                    return None;
+                }
+                let (type_name, values) = self.find_struct_pointer_fields(&pointer).ok()?;
+                Self::nested_field_value(&type_name, values, fields)
+                    .ok()
+                    .and_then(|(_, field)| Self::non_evaluating_array2d_field_pointer(field))
+                    .map(|pointer| self.attach_array_pointer_owner(pointer))
+            }
+            _ => None,
+        }
+    }
+
+    fn non_evaluating_direct_field_row_operand(&self, expr: &Expr) -> CustResult<bool> {
+        if !matches!(
+            expr,
+            Expr::StructGet { .. } | Expr::StructElementGet { .. } | Expr::StructPtrGet { .. }
+        ) {
+            return Ok(false);
+        }
+        if let Expr::StructPtrGet { pointer, .. } = expr
+            && matches!(
+                self.non_evaluating_current_pointer_value(pointer),
+                Some(PointerValue::Null)
+            )
+        {
+            return Ok(false);
+        }
+        self.direct_scalar_field_memory_object(expr)
+    }
+
+    fn non_evaluating_direct_field_row_pointer(
+        &self,
+        expr: &Expr,
+    ) -> CustResult<Option<PointerValue>> {
+        match expr {
+            Expr::Deref(pointer) => match pointer.as_ref() {
+                Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
+                    if self.non_evaluating_direct_field_row_operand(right)? {
+                        self.non_evaluating_direct_field_row_at(right, left)
+                    } else if self.non_evaluating_direct_field_row_operand(left)? {
+                        self.non_evaluating_direct_field_row_at(left, right)
+                    } else {
+                        Ok(None)
+                    }
+                }
+                _ => Ok(None),
+            },
+            Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
+                let (base, offset_expr) = if self.non_evaluating_direct_field_row_operand(left)? {
+                    (left, right)
+                } else if self.non_evaluating_direct_field_row_operand(right)? {
+                    (right, left)
+                } else {
+                    return Ok(None);
+                };
+                self.non_evaluating_direct_field_row_at(base, offset_expr)
+            }
+            Expr::StructArrayGet {
+                name,
+                fields,
+                index,
+            } => {
+                let base = Expr::StructGet {
+                    name: name.clone(),
+                    fields: fields.clone(),
+                };
+                self.non_evaluating_direct_field_row_at(&base, index)
+            }
+            Expr::StructElementArrayGet {
+                name,
+                index,
+                fields,
+                array_index,
+            } => {
+                let base = Expr::StructElementGet {
+                    name: name.clone(),
+                    index: index.clone(),
+                    fields: fields.clone(),
+                };
+                self.non_evaluating_direct_field_row_at(&base, array_index)
+            }
+            Expr::StructPtrArrayGet {
+                pointer,
+                fields,
+                index,
+            } => {
+                let base = Expr::StructPtrGet {
+                    pointer: pointer.clone(),
+                    fields: fields.clone(),
+                };
+                self.non_evaluating_direct_field_row_at(&base, index)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn non_evaluating_direct_field_row_unknown_element_bounds(
+        &self,
+        name: &str,
+        fields: &[String],
+        offset_expr: &Expr,
+    ) -> CustResult<()> {
+        let Some(Value::StructArray { type_name, .. }) = self.find_variable(name) else {
+            return Ok(());
+        };
+        let Some((StructFieldType::Array2D(_, rows, _), _, _)) =
+            self.aggregate_type_field_metadata(type_name, fields)?
+        else {
+            return Ok(());
+        };
+        if let Some(offset) = Self::non_evaluating_array_offset(offset_expr)
+            && (offset < 0 || usize::try_from(offset).is_ok_and(|row| row >= rows))
+        {
+            return Err(CustError::new(format!(
+                "two-dimensional array row pointer index {offset} out of bounds for length {rows}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn non_evaluating_direct_field_row_at(
+        &self,
+        base: &Expr,
+        offset_expr: &Expr,
+    ) -> CustResult<Option<PointerValue>> {
+        if !self.non_evaluating_direct_scalar_field_memory_object(base)? {
+            return Ok(None);
+        }
+        if let Expr::StructElementGet {
+            name,
+            index,
+            fields,
+        } = base
+            && Self::non_evaluating_array_index(index).is_none()
+        {
+            self.non_evaluating_direct_field_row_unknown_element_bounds(name, fields, offset_expr)?;
+            return Ok(None);
+        }
+        if let Expr::StructPtrGet { pointer, .. } = base
+            && let Some(pointer_value) = self.non_evaluating_current_pointer_value(pointer)
+        {
+            if matches!(&pointer_value, PointerValue::Null) {
+                return Ok(None);
+            }
+            self.find_struct_pointer_fields(&pointer_value)?;
+        }
+        let Some(pointer) = self.non_evaluating_direct_field_row_base(base) else {
+            return Ok(None);
+        };
+        let PointerValue::Array2DRow {
+            array,
+            source_name,
+            row,
+            owner,
+        } = pointer
+        else {
+            return Ok(None);
+        };
+        let Some(offset) = Self::non_evaluating_array_offset(offset_expr) else {
+            return Ok(None);
+        };
+        let row = (row as i64)
+            .checked_add(offset)
+            .ok_or_else(|| CustError::new("two-dimensional array row index overflow"))?;
+        self.two_dimensional_array_row_pointer_at(&array, source_name, owner, row)
+            .map(Some)
+    }
+
     fn non_evaluating_current_pointer_value(&self, expr: &Expr) -> Option<PointerValue> {
         match expr {
             Expr::Var(name) => match self.find_variable(name) {
@@ -44879,7 +45322,9 @@ impl Interpreter {
             self.validate_whole_struct_memory_layout(name, argument, type_name)?;
             return Ok(());
         }
-        let current_pointer = self.non_evaluating_current_pointer_value(expr);
+        let current_pointer = self
+            .non_evaluating_direct_field_row_pointer(expr)?
+            .or_else(|| self.non_evaluating_current_pointer_value(expr));
         if let Some(pointer) = &current_pointer
             && let Some(storage) = self.memory_explicit_row_pointer_storage(expr, pointer)?
         {
@@ -63315,6 +63760,7 @@ impl Interpreter {
         match (left_is_pointer, right_is_pointer) {
             (true, false) => {
                 let pointer = self.eval_pointer(left)?;
+                let pointer = self.attach_array_pointer_owner(pointer);
                 let offset = self.eval(right)?;
                 if offset == 0
                     && matches!(

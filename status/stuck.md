@@ -4,6 +4,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for direct 2D aggregate-field rows in bounded
+  memory. Constant row/element bounds, constness, union rejection, range and
+  overlap checks, expired arrow owners, and non-evaluating unknown offsets all
+  retain focused regression coverage. The continuation's review regressions for
+  direction-aware offsets, captured owners, scalar-field chained arithmetic, and
+  folded row offsets are green; no blocker remains.
+
 - No active blocker remains for direct 2D array row expressions in bounded
   memory. An initial broad classifier change altered an existing pointer-
   difference diagnostic; the final additive/subscript-only classifier passes

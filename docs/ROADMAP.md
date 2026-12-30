@@ -22,6 +22,22 @@ int regressions, a registered native C11 fixture, and the complete host/Docker
 gate pass. See
 [`references/cust-direct-array-row-memory-arguments.md`](../references/cust-direct-array-row-memory-arguments.md).
 
+## Completed semantic slice: direct 2D aggregate-field rows in bounded memory
+
+Direct fixed 2D scalar-array fields now support the existing bounded selected-row
+memory contract through `holder.values + N`, indexed struct-array fields,
+`slot->values + N`, reversed addition, and row subscripts. The implementation
+reuses `Array2DRow` ownership/path metadata and centralized row-local capacity,
+constness, lifetime, bounds, and overlap checks. Non-evaluating memory validation
+handles constant bounds and expired arrow owners without evaluating unknown
+indexes or side effects. Union-backed storage, whole-object access through an
+offset row, higher dimensions, and deeper pointer derivatives remain excluded.
+Twenty-nine focused regressions and the registered native C11 fixture
+`direct_2d_aggregate_field_row_memory.c` pass; the complete local gate passes.
+Review regressions cover direction-aware offset classification, captured direct
+and nested arrow owners after offset calls, scalar-field chained arithmetic,
+and constant-folded row offsets in non-evaluating `sizeof`.
+
 ## Completed semantic slice: bounded memory through fixed-array typedef `double` row-pointer fields
 
 `typedef double Row[N]` fields declared as `Row *row` or `Row *rows[M]` now

@@ -2,6 +2,23 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-30 — Direct 2D aggregate-field row memory classification
+
+- Reused `PointerValue::Array2DRow` for direct fixed 2D scalar-array fields and
+  attached the containing object's owner before applying the selected row
+  offset. Constant field and struct-array indexes are bounds-checked without
+  evaluation; arrow owners are resolved before unknown offsets can fall back.
+- Limited classifier changes to additive and subscript memory arguments.
+  Pointer differences, union-backed storage, whole-object access through offset
+  rows, higher dimensions, and deeper pointer derivatives remain excluded.
+- Verified with twenty-nine focused regressions and the registered native C11 fixture
+  `direct_2d_aggregate_field_row_memory.c`; see
+  `references/cust-direct-array-row-memory-arguments.md`.
+- Review closure added direction-aware offset classification, preserved the
+  original direct or nested arrow owner across offset calls, rejected scalar
+  fields in chained row arithmetic, and used checked addition for folded row
+  offsets during non-evaluating `sizeof` validation.
+
 ## 2026-12-30 — Direct 2D array row memory classification
 
 - Root cause: `memory_expr_is_explicit_row_pointer` handled tracked row-pointer

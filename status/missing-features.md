@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-30 — Direct 2D aggregate-field rows in bounded memory completed
+
+Completed selected-row bounded memory access for direct fixed 2D scalar-array
+aggregate fields, including direct, indexed struct-array, arrow, reversed, and
+row-subscript routes. Added twenty-nine focused regressions and the registered
+`direct_2d_aggregate_field_row_memory.c` native C11 fixture. Constant bounds,
+constness, union rejection, row-local ranges/overlap, and expired owners retain
+their diagnostics; non-evaluating `sizeof` does not run unknown offsets. Union-
+backed rows, whole-object access through an offset row, higher dimensions, and
+deeper pointer derivatives remain excluded. The complete host/Docker gate passes.
+
 ## 2026-12-30 — Direct 2D array row expressions in bounded memory completed
 
 Direct fixed 2D scalar array row expressions (`values + N` and `N + values`)

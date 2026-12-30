@@ -4,6 +4,22 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-30) — Direct 2D aggregate-field rows in bounded memory
+
+Extended selected-row bounded memory access to direct fixed 2D scalar-array
+fields through direct, indexed struct-array, arrow, reversed-addition, and row-
+subscript routes. Twenty-nine focused regressions and the registered native C11
+fixture cover owner/path metadata, constness, lifetime, row bounds, overlap,
+and non-evaluation. Union-backed rows, whole-object access through offset rows,
+higher dimensions, and deeper derivatives remain excluded. See
+`references/cust-direct-array-row-memory-arguments.md`.
+
+Next recommendation: probe bounded selected-row memory for direct fixed 2D
+`char` and `_Bool` aggregate fields and their fixed-array typedef row-pointer
+fields, including direct/arrow/indexed routes, const/lifetime/overlap checks,
+and non-evaluation. Keep union, whole-object, higher-dimension, and deeper-
+derivative exclusions.
+
 ### Completed (2026-12-30) — Direct 2D array row expressions in bounded memory
 
 Added additive/subscript classification for direct fixed 2D array roots so
@@ -82,14 +98,13 @@ owner metadata, and add const/lifetime/overlap plus non-evaluation fixtures.
 Keep unions, whole-object access through a row, and deeper derivatives excluded.
 This investigation is closed by the direct-array row-expression slice above.
 
-### Next recommended semantic slice (stage-1 investigation)
+### Historical recommendation (2026-12-30) — superseded
 
-Extend the direct-array row-expression bounded-memory contract to fixed-array
-typedef `double`, `char`, and `_Bool` row-pointer fields. Probe direct and arrow
-fields plus field arrays, then add per-type width/owner, const/lifetime/overlap,
-and non-evaluation fixtures. Keep unions, whole-object access through an offset
-row, and deeper derivatives excluded; investigate any remaining representation
-gap before choosing broader memory access.
+The earlier stage-1 investigation to extend the direct-array row-expression
+bounded-memory contract to fixed-array typedef `double`, `char`, and `_Bool`
+row-pointer fields is superseded by the single next recommendation above.
+The `double` field slice is already completed below; do not treat this historical
+entry as a second current task.
 
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 
