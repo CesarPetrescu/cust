@@ -2,6 +2,18 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-30 — Non-evaluating explicit row-pointer bounds validation completed
+
+Closed the gap between evaluated and `sizeof`-only bounded-memory row
+validation. Direct 2D arrays, explicit/typedef row pointers, row subscripts,
+reversed addition, subtraction, and folded offsets now retain constant row
+bounds diagnostics without evaluating side effects. Union-backed field
+diagnostics and const/lifetime/range behavior remain intact. Six focused
+regressions, a registered native C11 fixture, `c_compat`, and the focused
+two-dimensional interpreter suite pass. The final canonical gate passes all
+five required checks plus `git diff --check`. See
+`references/cust-non-evaluating-explicit-row-pointer-bounds.md`.
+
 ## 2026-12-30 — Direct 2D aggregate-field rows in bounded memory completed
 
 Completed selected-row bounded memory access for direct fixed 2D scalar-array

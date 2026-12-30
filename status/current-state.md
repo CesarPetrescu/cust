@@ -4,6 +4,20 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-30
 
+## 2026-12-30 — Non-evaluating explicit row-pointer bounds validation
+
+Fixed a correctness gap where bounded-memory calls inside `sizeof` accepted
+constant out-of-range row offsets that the same evaluated calls rejected. The
+shared non-evaluating validator now handles direct 2D array roots, explicit and
+typedef-backed row pointers, parser-specialized row subscripts, reversed
+addition, subtraction, and folded/nested offsets without running indexes,
+calls, or initializers. Union-backed field diagnostics and owner/const/range
+checks remain unchanged. Six focused regressions, the registered native C11
+fixture, `c_compat`, and 238 focused two-dimensional interpreter tests pass.
+The final canonical gate also passes: formatting, warning-denied Clippy,
+complete Cargo tests, both Docker commands, and `git diff --check`.
+See `references/cust-non-evaluating-explicit-row-pointer-bounds.md`.
+
 ## 2026-12-30 — Direct 2D aggregate-field rows in bounded memory
 
 Added the aggregate-field continuation of direct fixed 2D selected-row memory

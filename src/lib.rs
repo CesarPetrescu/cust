@@ -29808,7 +29808,10 @@ impl Interpreter {
         let is_direct_base = |expr: &Expr| {
             matches!(
                 expr,
-                Expr::StructGet { .. } | Expr::StructElementGet { .. } | Expr::StructPtrGet { .. }
+                Expr::Var(_)
+                    | Expr::StructGet { .. }
+                    | Expr::StructElementGet { .. }
+                    | Expr::StructPtrGet { .. }
             ) && self.memory_expr_is_direct_array_row(expr)
         };
         match expr {
@@ -29828,6 +29831,7 @@ impl Interpreter {
             }
             Expr::Binary(left, BinaryOp::Sub, right) => {
                 self.expr_is_pointer_value(left)
+                    && !is_direct_base(left)
                     && !self.expr_is_pointer_value(right)
                     && self.memory_expr_has_direct_array_field_root(left)
             }
@@ -29877,6 +29881,11 @@ impl Interpreter {
     fn memory_expr_is_explicit_row_pointer(&self, expr: &Expr) -> CustResult<bool> {
         if self.memory_expr_has_nested_direct_array_field_root(expr) {
             return Ok(false);
+        }
+        if self.array2d_indexed_row_element_type(expr).is_some()
+            && !self.memory_pointer_expr_has_union_container(expr)
+        {
+            return Ok(true);
         }
         Ok(match expr {
             Expr::Var(name) => {
@@ -44898,6 +44907,98 @@ impl Interpreter {
         }
     }
 
+    fn non_evaluating_explicit_row_pointer_value(
+        &self,
+        expr: &Expr,
+    ) -> CustResult<Option<PointerValue>> {
+        if self.array2d_indexed_row_element_type(expr).is_some()
+            && let Some((base, index)) = Self::array2d_indexed_row_base(expr)
+        {
+            return self.non_evaluating_explicit_row_pointer_value(&Expr::Binary(
+                Box::new(base),
+                BinaryOp::Add,
+                Box::new(index.clone()),
+            ));
+        }
+        if let Expr::Binary(left, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Subscript, right) = expr
+        {
+            let (base, offset, subtract) = if self.expr_is_pointer_value(left)
+                || self.memory_expr_is_explicit_row_pointer(left)?
+                || self.memory_expr_is_direct_array_row(left)
+            {
+                (
+                    left,
+                    right,
+                    matches!(expr, Expr::Binary(_, BinaryOp::Sub, _)),
+                )
+            } else if self.expr_is_pointer_value(right)
+                || self.memory_expr_is_explicit_row_pointer(right)?
+                || self.memory_expr_is_direct_array_row(right)
+            {
+                (right, left, false)
+            } else {
+                return Ok(None);
+            };
+            let Some(pointer) = self.non_evaluating_explicit_row_pointer_value(base)? else {
+                return Ok(None);
+            };
+            let Some(offset) = Self::non_evaluating_array_offset(offset) else {
+                return Ok(None);
+            };
+            let offset = if subtract {
+                offset.checked_neg().ok_or_else(|| {
+                    CustError::new(
+                        "two-dimensional array row pointer index overflow during pointer arithmetic",
+                    )
+                })?
+            } else {
+                offset
+            };
+            let PointerValue::Array2DRow {
+                array,
+                source_name,
+                row,
+                owner,
+            } = pointer
+            else {
+                return Ok(None);
+            };
+            let row = i64::try_from(row)
+                .ok()
+                .and_then(|row| row.checked_add(offset))
+                .ok_or_else(|| {
+                CustError::new(
+                    "two-dimensional array row pointer index overflow during pointer arithmetic",
+                )
+            })?;
+            return Ok(Some(self.two_dimensional_array_row_pointer_at(
+                &array,
+                source_name,
+                owner,
+                row,
+            )?));
+        }
+        let direct_array_pointer = match expr {
+            Expr::Var(name) => match self.find_variable(name) {
+                Some(Value::Array(array)) if array.borrow().dimensions.is_some() => {
+                    Some(self.attach_array_pointer_owner(PointerValue::Array2DRow {
+                        array: Rc::clone(array),
+                        source_name: Some(name.clone()),
+                        row: 0,
+                        owner: None,
+                    }))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        Ok(self
+            .non_evaluating_direct_field_row_pointer(expr)?
+            .or_else(|| self.non_evaluating_current_pointer_value(expr))
+            .or(direct_array_pointer)
+            .filter(|pointer| matches!(pointer, PointerValue::Array2DRow { .. })))
+    }
+
     fn non_evaluating_field_expr_targets_supported_double_memory_object(
         &self,
         expr: &Expr,
@@ -45336,6 +45437,12 @@ impl Interpreter {
                 return Err(CustError::new(format!(
                     "function '{name}' does not yet support union-backed row pointer object storage for argument {argument}"
                 )));
+            }
+            if let Some(pointer) = self.non_evaluating_explicit_row_pointer_value(expr)?
+                && let Some(storage) = self.memory_explicit_row_pointer_storage(expr, &pointer)?
+            {
+                self.validate_memory_object_pointer_argument(name, argument, &storage)?;
+                return Ok(());
             }
             return Ok(());
         }

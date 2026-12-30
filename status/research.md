@@ -2,6 +2,20 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-30 — Non-evaluating explicit row-pointer bounds validation
+
+- Root cause: non-evaluating bounded-memory validation returned early for
+  explicit row-pointer expressions whose pointer value was not already a
+  simple variable/field value. Parser-specialized `row[N]` and direct 2D array
+  roots also bypassed the arithmetic bounds check.
+- Decision: derive only constant row offsets from syntax/metadata, apply the
+  existing checked `Array2DRow` conversion, and leave unknown offsets or calls
+  unevaluated. Keep union-backed field diagnostics and all owner/const/range
+  checks on their existing paths.
+- Verification: six focused regressions, a warning-free native C11 fixture,
+  `c_compat`, and 238 focused two-dimensional interpreter tests pass. Native
+  compilation was used only as an external oracle.
+
 ## 2026-12-30 — Direct 2D aggregate-field row memory classification
 
 - Reused `PointerValue::Array2DRow` for direct fixed 2D scalar-array fields and

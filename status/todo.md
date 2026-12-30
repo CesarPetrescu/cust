@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-30) — Non-evaluating explicit row-pointer bounds validation
+
+Fixed constant row-bounds validation for bounded-memory calls inside `sizeof`
+across direct 2D arrays, explicit/typedef row pointers, row subscripts,
+reversed addition, subtraction, and folded offsets. Six focused regressions,
+the registered native C11 fixture, `c_compat`, and focused two-dimensional
+interpreter tests pass. See
+`references/cust-non-evaluating-explicit-row-pointer-bounds.md`.
+
+Next recommendation: choose the next roadmap semantic slice only after a
+reproducible unsupported or incorrect C behavior is identified; do not repeat
+the completed `char`/`_Bool` selected-row coverage probes.
+
 ### Completed (2026-12-30) — Direct 2D aggregate-field rows in bounded memory
 
 Extended selected-row bounded memory access to direct fixed 2D scalar-array
