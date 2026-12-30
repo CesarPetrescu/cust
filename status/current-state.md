@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-30
 
+## 2026-12-30 — Direct 2D array row expressions in bounded memory
+
+Fixed `values + N` and `N + values` arguments for direct fixed 2D scalar arrays,
+including fixed-array typedef `int` row-pointer fields. The memory classifier
+now recognizes direct array roots only in additive/subscript routes, preserving
+pointer-difference behavior and the existing owner/width/const/lifetime/range
+checks. Added five focused regressions and a registered native C11 fixture;
+the complete host/Docker gate passes. See
+`references/cust-direct-array-row-memory-arguments.md`.
+
 ## 2026-12-30 — Bounded memory through fixed-array typedef `double` row-pointer fields
 
 Implemented selected-row bounded byte-memory access for `Row *row` and

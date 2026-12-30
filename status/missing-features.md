@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-30 — Direct 2D array row expressions in bounded memory completed
+
+Direct fixed 2D scalar array row expressions (`values + N` and `N + values`)
+now work with the bounded memory intrinsics, including fixed-array typedef
+`int` row-pointer fields. The implementation is limited to additive/subscript
+classification so pointer-difference diagnostics remain unchanged. Five focused
+regressions cover direct/arrow/field-array routes, non-evaluation, overlap,
+row bounds, constness, and expired owners; the registered native C11 fixture
+and complete host/Docker gate pass. See
+`references/cust-direct-array-row-memory-arguments.md`.
+
 ## 2026-12-30 — Fixed-array typedef `double` row-pointer fields bounded memory completed
 
 Added bounded `memcpy`, `memmove`, `memcmp`, `memset`, and `memchr` support for

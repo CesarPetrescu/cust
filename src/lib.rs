@@ -29716,6 +29716,16 @@ impl Interpreter {
         Ok(true)
     }
 
+    fn memory_expr_is_direct_array_row(&self, expr: &Expr) -> bool {
+        let Expr::Var(name) = expr else {
+            return false;
+        };
+        matches!(
+            self.find_variable(name),
+            Some(Value::Array(array)) if array.borrow().dimensions.is_some()
+        )
+    }
+
     fn memory_expr_is_explicit_row_pointer(&self, expr: &Expr) -> CustResult<bool> {
         Ok(match expr {
             Expr::Var(name) => {
@@ -29738,11 +29748,15 @@ impl Interpreter {
             ),
             Expr::Deref(pointer) => self.array2d_row_pointer_element_type(pointer).is_some(),
             Expr::Binary(left, BinaryOp::Add, right) => {
-                self.memory_expr_is_explicit_row_pointer(left)?
+                self.memory_expr_is_direct_array_row(left)
+                    || self.memory_expr_is_direct_array_row(right)
+                    || self.memory_expr_is_explicit_row_pointer(left)?
                     || self.memory_expr_is_explicit_row_pointer(right)?
             }
             Expr::Binary(left, BinaryOp::Subscript, right) => {
-                self.memory_expr_is_explicit_row_pointer(left)?
+                self.memory_expr_is_direct_array_row(left)
+                    || self.memory_expr_is_direct_array_row(right)
+                    || self.memory_expr_is_explicit_row_pointer(left)?
                     || self.memory_expr_is_explicit_row_pointer(right)?
             }
             Expr::Binary(left, BinaryOp::Sub, right) => {

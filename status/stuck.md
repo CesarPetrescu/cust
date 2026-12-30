@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for direct 2D array row expressions in bounded
+  memory. An initial broad classifier change altered an existing pointer-
+  difference diagnostic; the final additive/subscript-only classifier passes
+  the focused regression, all five new tests, and the complete host/Docker gate.
+
 - No active blocker remains for bounded memory through fixed-array typedef
   `double` row-pointer fields. The initial preserved attempt exposed two
   regressions (an out-of-bounds non-evaluating lookup and overbroad union

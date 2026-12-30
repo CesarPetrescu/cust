@@ -4,6 +4,15 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-30) — Direct 2D array row expressions in bounded memory
+
+Added additive/subscript classification for direct fixed 2D array roots so
+`values + N` and `N + values` reach bounded memory storage with row-local
+owner/width/const/lifetime/range checks and non-evaluation. Five focused `int`
+regressions, a registered native C11 fixture, and the complete host/Docker gate
+pass. Pointer-difference diagnostics remain unchanged. See
+`references/cust-direct-array-row-memory-arguments.md`.
+
 ### Completed (2026-12-30) — Bounded memory through fixed-array typedef `double` row-pointer fields
 
 Added selected-row bounded memory intrinsics for `Row *row` and `Row *rows[M]`
@@ -64,13 +73,23 @@ Four focused regressions and a registered native C11 fixture close the coverage
 gap without a production change. Higher dimensions and deeper derivatives stay
 excluded.
 
-### Next recommended semantic slice (stage-1 investigation)
+### Historical recommendation (2026-12-30) — completed
 
 Investigate the same bounded selected-row memory slice for fixed two-dimensional
 `int` aggregate fields selected through fixed-array typedef row pointers. Start
 with one concrete direct field and one arrow field, require per-type width and
 owner metadata, and add const/lifetime/overlap plus non-evaluation fixtures.
 Keep unions, whole-object access through a row, and deeper derivatives excluded.
+This investigation is closed by the direct-array row-expression slice above.
+
+### Next recommended semantic slice (stage-1 investigation)
+
+Extend the direct-array row-expression bounded-memory contract to fixed-array
+typedef `double`, `char`, and `_Bool` row-pointer fields. Probe direct and arrow
+fields plus field arrays, then add per-type width/owner, const/lifetime/overlap,
+and non-evaluation fixtures. Keep unions, whole-object access through an offset
+row, and deeper derivatives excluded; investigate any remaining representation
+gap before choosing broader memory access.
 
 ### Completed (2026-12-28) — Explicit scalar row-pointer declaration lists
 

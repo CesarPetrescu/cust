@@ -78,6 +78,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/row_pointer_fixed_array_typedef_array_returns.c",
     "tests/fixtures/compat/valid/double_fixed_array_typedef_row_pointers.c",
     "tests/fixtures/compat/valid/double_fixed_array_typedef_row_pointer_field_array_memory.c",
+    "tests/fixtures/compat/valid/int_fixed_array_typedef_row_pointer_field_memory.c",
     "tests/fixtures/compat/valid/double_fixed_array_typedef_row_pointer_lists.c",
     "tests/fixtures/compat/valid/double_fixed_array_typedef_array_returns.c",
     "tests/fixtures/compat/valid/row_pointer_scalar_type_typedefs.c",

@@ -8,6 +8,20 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: direct 2D array row expressions in bounded memory
+
+A direct fixed 2D scalar array used as `values + N` or `N + values` now reaches
+Cust's bounded memory intrinsics as a selected row, including when the other
+argument is a fixed-array typedef row-pointer aggregate field. The classifier
+recognizes direct array roots only in additive/subscript routes, preserving the
+existing pointer-difference diagnostics. Owner, row width, constness, lifetime,
+overlap/range checks, and non-evaluating `sizeof` reuse the existing storage
+metadata. Union-backed storage, whole-object access through an offset row,
+higher dimensions, and deeper derivatives remain excluded. Five focused
+int regressions, a registered native C11 fixture, and the complete host/Docker
+gate pass. See
+[`references/cust-direct-array-row-memory-arguments.md`](../references/cust-direct-array-row-memory-arguments.md).
+
 ## Completed semantic slice: bounded memory through fixed-array typedef `double` row-pointer fields
 
 `typedef double Row[N]` fields declared as `Row *row` or `Row *rows[M]` now

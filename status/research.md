@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-30 — Direct 2D array row memory classification
+
+- Root cause: `memory_expr_is_explicit_row_pointer` handled tracked row-pointer
+  variables but not direct two-dimensional `Value::Array` roots in additive
+  expressions, so `values + 1` reached scalar-pointer validation as `Array2DRow`.
+- Decision: recognize direct array roots only in additive/subscript routes and
+  reuse the existing `row * columns` storage conversion. Do not classify direct
+  arrays as pointer-difference operands; the existing union/difference regression
+  must retain its exact diagnostic.
+- Verified with five new interpreter regressions, the registered warning-free
+  native C11 fixture, `c_compat`, and the complete host/Docker gate. See
+  `references/cust-direct-array-row-memory-arguments.md`.
+
 ## 2026-12-30 — Bounded memory row-pointer field implementation decision
 
 - Reused `PointerValue::Array2DRow` owner/path metadata and converted a selected
