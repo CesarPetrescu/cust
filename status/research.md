@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-31 — Whole-array bounded-memory addresses
+
+- Root cause: nested non-evaluating memory validation received empty runtime
+  alias metadata, so generic selections and assignment/discard wrappers could
+  leak `cannot determine generic selection pointer type` or accept a
+  one-dimensional array address.
+- Decision: supply runtime aliases only for expressions containing a direct
+  whole-array `&name`, recurse through assignment results, and retain the
+  established conditional embedded-field and row-arithmetic boundaries.
+- Verification: the focused nine-test review suite, 90-test scalar/2D suite,
+  native `c_compat`, formatting, strict Clippy, complete Cargo tests, and both
+  Docker commands pass. See `references/cust-whole-array-address-memory-objects.md`.
+
 ## 2026-12-31 — Non-evaluating comma side effects
 
 - Root cause: the top-level nested-intrinsic walk validated a memory call in a

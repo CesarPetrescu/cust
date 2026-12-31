@@ -30350,6 +30350,9 @@ impl Interpreter {
     }
 
     fn eval_memory_object_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
+        if let Some(pointer) = self.whole_array_address_memory_object(expr) {
+            return Ok(pointer);
+        }
         // A direct two-dimensional aggregate array names the whole object for
         // byte operations, even though its ordinary pointer decay is row-based.
         if let Expr::Var(name) = expr
@@ -31459,6 +31462,21 @@ impl Interpreter {
             .saturating_sub(Self::object_byte_offset(pointer)))
     }
 
+    fn validate_memory_range_bytes(
+        name: &str,
+        role: &str,
+        argument: usize,
+        available: usize,
+        count: usize,
+    ) -> CustResult<()> {
+        if count > available {
+            return Err(CustError::new(format!(
+                "{role} argument {argument} to function '{name}' requires {count} bytes, but only {available} bytes are available"
+            )));
+        }
+        Ok(())
+    }
+
     fn validate_memory_range(
         &self,
         name: &str,
@@ -31468,12 +31486,7 @@ impl Interpreter {
         count: usize,
     ) -> CustResult<()> {
         let available = self.scalar_memory_available_bytes(pointer)?;
-        if count > available {
-            return Err(CustError::new(format!(
-                "{role} argument {argument} to function '{name}' requires {count} bytes, but only {available} bytes are available"
-            )));
-        }
-        Ok(())
+        Self::validate_memory_range_bytes(name, role, argument, available, count)
     }
 
     fn offset_memory_cell_pointer(
@@ -32843,7 +32856,155 @@ impl Interpreter {
         )
     }
 
-    fn sizeof_memory_comparison_call(&self, name: &str, args: &[Expr]) -> CustResult<i64> {
+    fn memory_expr_is_pointer_value_with_aliases(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> bool {
+        if self.expr_is_pointer_value(expr) {
+            return true;
+        }
+        match expr {
+            Expr::Var(name) => matches!(
+                Self::scoped_double_storage_declared_type(aliases, name),
+                Some(
+                    DeclType::Pointer { .. }
+                        | DeclType::PointerOutput(_)
+                        | DeclType::Array2DPointer { .. }
+                        | DeclType::Array(_, _)
+                        | DeclType::Array2D(_, _, _)
+                )
+            ),
+            Expr::GenericSelection { .. } => self
+                .non_evaluating_selected_generic_association(expr, aliases)
+                .map(|selected| self.memory_expr_is_pointer_value_with_aliases(selected, aliases))
+                .unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    fn memory_pointer_expr_has_direct_array_address(&self, expr: &Expr) -> bool {
+        match expr {
+            Expr::AddressOf(name) => matches!(self.find_variable(name), Some(Value::Array(_))),
+            Expr::GenericSelection {
+                controlling,
+                associations,
+                default,
+                ..
+            } => {
+                self.memory_pointer_expr_has_direct_array_address(controlling)
+                    || associations.iter().any(|(_, association)| {
+                        self.memory_pointer_expr_has_direct_array_address(association)
+                    })
+                    || default.as_deref().is_some_and(|default| {
+                        self.memory_pointer_expr_has_direct_array_address(default)
+                    })
+            }
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.memory_pointer_expr_has_direct_array_address(cond)
+                    || self.memory_pointer_expr_has_direct_array_address(then_expr)
+                    || self.memory_pointer_expr_has_direct_array_address(else_expr)
+            }
+            Expr::Comma(left, right) => {
+                self.memory_pointer_expr_has_direct_array_address(left)
+                    || self.memory_pointer_expr_has_direct_array_address(right)
+            }
+            Expr::Assign { value, .. } | Expr::CompoundAssign { value, .. } => {
+                self.memory_pointer_expr_has_direct_array_address(value)
+            }
+            Expr::PointerCast { expr, .. } | Expr::Cast { expr, .. } => {
+                self.memory_pointer_expr_has_direct_array_address(expr)
+            }
+            Expr::VoidCast(inner) => self.memory_pointer_expr_has_direct_array_address(inner),
+            _ => false,
+        }
+    }
+
+    fn validate_non_evaluating_memory_pointer_sizeof(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        if aliases.is_empty() && self.memory_pointer_expr_has_direct_array_address(expr) {
+            let runtime_aliases = self.current_runtime_double_storage_aliases()?;
+            if runtime_aliases.iter().any(|scope| !scope.is_empty()) {
+                return self.validate_non_evaluating_memory_pointer_sizeof(expr, &runtime_aliases);
+            }
+        }
+        if self.whole_array_address_memory_object(expr).is_some() {
+            return Ok(());
+        }
+        if let Some((object_name, declared_type, _)) =
+            self.addressed_array_memory_metadata(expr, aliases)
+        {
+            return match declared_type {
+                DeclType::Array2D(_, _, _) => Ok(()),
+                DeclType::Array(PointeeType::Struct(_), _) => Ok(()),
+                DeclType::Array(PointeeType::Scalar(_), _) => Err(CustError::new(format!(
+                    "array '{object_name}' requires indexed address-of"
+                ))),
+                DeclType::Array(PointeeType::Void, _) => {
+                    Err(CustError::new("void arrays are not supported"))
+                }
+                _ => unreachable!("array metadata helper returned a non-array type"),
+            };
+        }
+        if let Expr::Var(name) = expr
+            && Self::scoped_double_storage_declared_type(aliases, name).is_some()
+        {
+            return self
+                .non_evaluating_generic_selection_type(expr, aliases)
+                .map(|_| ());
+        }
+        if let Expr::GenericSelection { .. } = expr
+            && let Ok(selected) = self.non_evaluating_selected_generic_association(expr, aliases)
+        {
+            return self.validate_non_evaluating_memory_pointer_sizeof(selected, aliases);
+        }
+        if let Expr::Assign { value, .. } = expr {
+            self.validate_non_evaluating_memory_pointer_sizeof(value, aliases)?;
+        }
+        if let Expr::Conditional {
+            cond,
+            then_expr,
+            else_expr,
+        } = expr
+        {
+            self.validate_non_evaluating_scalar_condition(cond)?;
+            self.validate_memory_conditional_pointer_types(then_expr, else_expr, aliases)?;
+            self.validate_non_evaluating_memory_pointer_sizeof(then_expr, aliases)?;
+            return self.validate_non_evaluating_memory_pointer_sizeof(else_expr, aliases);
+        }
+        if let Expr::Comma(left, right) = expr {
+            self.validate_non_evaluating_discard_expr(left)?;
+            let previous_side_effect = self.non_evaluating_comma_side_effect.get();
+            if !Self::memory_comma_left_is_inert(left) {
+                self.non_evaluating_comma_side_effect.set(true);
+            }
+            let result = self.validate_non_evaluating_memory_pointer_sizeof(right, aliases);
+            self.non_evaluating_comma_side_effect
+                .set(previous_side_effect);
+            return result;
+        }
+        if let Expr::AddressOf(name) = expr
+            && matches!(self.find_variable(name), Some(Value::Array(_)))
+            && let Err(error) = self.address_of_scalar(name)
+        {
+            return Err(error);
+        }
+        self.sizeof_expr(expr).map(|_| ())
+    }
+
+    fn sizeof_memory_comparison_call(
+        &self,
+        name: &str,
+        args: &[Expr],
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<i64> {
         if args.len() != 3 {
             return Err(CustError::new(format!(
                 "function '{name}' expected 3 arguments, got {}",
@@ -32851,15 +33012,15 @@ impl Interpreter {
             )));
         }
         for (index, argument) in args[..2].iter().enumerate() {
-            if !self.expr_is_pointer_value(argument)
+            if !self.memory_expr_is_pointer_value_with_aliases(argument, aliases)
                 && !self.generic_expr_is_null_pointer_constant(argument)
             {
                 return Err(CustError::new(format!(
                     "function '{name}' requires pointer input arguments"
                 )));
             }
-            self.validate_non_evaluating_memory_double_storage(name, index + 1, argument)?;
-            self.sizeof_expr(argument)?;
+            self.validate_non_evaluating_memory_double_storage(name, index + 1, argument, aliases)?;
+            self.validate_non_evaluating_memory_pointer_sizeof(argument, aliases)?;
         }
         if self.expr_is_pointer_value(&args[2])
             || self.expr_is_character_pointer_output_value(&args[2])
@@ -32870,7 +33031,7 @@ impl Interpreter {
                 "function '{name}' requires an integer count"
             )));
         }
-        self.sizeof_expr(&args[2])?;
+        self.validate_non_evaluating_memory_scalar_expr(&args[2], aliases)?;
         self.validate_non_evaluating_memory_count(
             name,
             "input",
@@ -32878,6 +33039,7 @@ impl Interpreter {
             "comparison",
             &args[0],
             &args[2],
+            aliases,
         )?;
         self.validate_non_evaluating_memory_count(
             name,
@@ -32886,26 +33048,32 @@ impl Interpreter {
             "comparison",
             &args[1],
             &args[2],
+            aliases,
         )?;
         Ok(INT_SIZE)
     }
 
-    fn sizeof_memory_character_search_call(&self, name: &str, args: &[Expr]) -> CustResult<i64> {
+    fn sizeof_memory_character_search_call(
+        &self,
+        name: &str,
+        args: &[Expr],
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<i64> {
         if args.len() != 3 {
             return Err(CustError::new(format!(
                 "function '{name}' expected 3 arguments, got {}",
                 args.len()
             )));
         }
-        if !self.expr_is_pointer_value(&args[0])
+        if !self.memory_expr_is_pointer_value_with_aliases(&args[0], aliases)
             && !self.generic_expr_is_null_pointer_constant(&args[0])
         {
             return Err(CustError::new(format!(
                 "function '{name}' requires a pointer input argument"
             )));
         }
-        self.validate_non_evaluating_memory_double_storage(name, 1, &args[0])?;
-        self.sizeof_expr(&args[0])?;
+        self.validate_non_evaluating_memory_double_storage(name, 1, &args[0], aliases)?;
+        self.validate_non_evaluating_memory_pointer_sizeof(&args[0], aliases)?;
         if self.expr_is_pointer_value(&args[1])
             || self.expr_is_character_pointer_output_value(&args[1])
             || self.aggregate_expr_type_name(&args[1]).is_ok()
@@ -32925,12 +33093,19 @@ impl Interpreter {
                 "function '{name}' requires an integer count"
             )));
         }
-        self.sizeof_expr(&args[2])?;
-        self.validate_non_evaluating_memory_count(name, "input", 1, "search", &args[0], &args[2])?;
+        self.validate_non_evaluating_memory_scalar_expr(&args[2], aliases)?;
+        self.validate_non_evaluating_memory_count(
+            name, "input", 1, "search", &args[0], &args[2], aliases,
+        )?;
         Ok(POINTER_SIZE)
     }
 
-    fn sizeof_memory_copy_call(&self, name: &str, args: &[Expr]) -> CustResult<i64> {
+    fn sizeof_memory_copy_call(
+        &self,
+        name: &str,
+        args: &[Expr],
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<i64> {
         if args.len() != 3 {
             return Err(CustError::new(format!(
                 "function '{name}' expected 3 arguments, got {}",
@@ -32938,18 +33113,18 @@ impl Interpreter {
             )));
         }
         for (index, argument) in args[..2].iter().enumerate() {
-            if !self.expr_is_pointer_value(argument)
+            if !self.memory_expr_is_pointer_value_with_aliases(argument, aliases)
                 && !self.generic_expr_is_null_pointer_constant(argument)
             {
                 return Err(CustError::new(format!(
                     "function '{name}' requires pointer destination and source arguments"
                 )));
             }
-            self.validate_non_evaluating_memory_double_storage(name, index + 1, argument)?;
-            self.sizeof_expr(argument)?;
+            self.validate_non_evaluating_memory_double_storage(name, index + 1, argument, aliases)?;
+            self.validate_non_evaluating_memory_pointer_sizeof(argument, aliases)?;
         }
         if !self.generic_expr_is_null_pointer_constant(&args[0])
-            && self.pointer_expr_points_to_const(&args[0])
+            && self.memory_pointer_points_to_const_with_aliases(&args[0], aliases)
         {
             return Err(CustError::new(
                 "cannot discard const qualifier from pointer target",
@@ -32964,7 +33139,7 @@ impl Interpreter {
                 "function '{name}' requires an integer count"
             )));
         }
-        self.sizeof_expr(&args[2])?;
+        self.validate_non_evaluating_memory_scalar_expr(&args[2], aliases)?;
         self.validate_non_evaluating_memory_count(
             name,
             "destination",
@@ -32972,29 +33147,37 @@ impl Interpreter {
             "copy",
             &args[0],
             &args[2],
+            aliases,
         )?;
-        self.validate_non_evaluating_memory_count(name, "source", 2, "copy", &args[1], &args[2])?;
+        self.validate_non_evaluating_memory_count(
+            name, "source", 2, "copy", &args[1], &args[2], aliases,
+        )?;
         Ok(POINTER_SIZE)
     }
 
-    fn sizeof_memory_fill_call(&self, name: &str, args: &[Expr]) -> CustResult<i64> {
+    fn sizeof_memory_fill_call(
+        &self,
+        name: &str,
+        args: &[Expr],
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<i64> {
         if args.len() != 3 {
             return Err(CustError::new(format!(
                 "function '{name}' expected 3 arguments, got {}",
                 args.len()
             )));
         }
-        if !self.expr_is_pointer_value(&args[0])
+        if !self.memory_expr_is_pointer_value_with_aliases(&args[0], aliases)
             && !self.generic_expr_is_null_pointer_constant(&args[0])
         {
             return Err(CustError::new(format!(
                 "function '{name}' requires a pointer destination argument"
             )));
         }
-        self.validate_non_evaluating_memory_double_storage(name, 1, &args[0])?;
-        self.sizeof_expr(&args[0])?;
+        self.validate_non_evaluating_memory_double_storage(name, 1, &args[0], aliases)?;
+        self.validate_non_evaluating_memory_pointer_sizeof(&args[0], aliases)?;
         if !self.generic_expr_is_null_pointer_constant(&args[0])
-            && self.pointer_expr_points_to_const(&args[0])
+            && self.memory_pointer_points_to_const_with_aliases(&args[0], aliases)
         {
             return Err(CustError::new(
                 "cannot discard const qualifier from pointer target",
@@ -33019,7 +33202,7 @@ impl Interpreter {
                 "function '{name}' requires an integer count"
             )));
         }
-        self.sizeof_expr(&args[2])?;
+        self.validate_non_evaluating_memory_scalar_expr(&args[2], aliases)?;
         self.validate_non_evaluating_memory_count(
             name,
             "destination",
@@ -33027,6 +33210,7 @@ impl Interpreter {
             "fill",
             &args[0],
             &args[2],
+            aliases,
         )?;
         Ok(POINTER_SIZE)
     }
@@ -37533,6 +37717,33 @@ impl Interpreter {
         args: &[Expr],
         aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<DeclType> {
+        if !self.functions.contains_key(name) {
+            if self.has_memory_copy_prototype(name) {
+                self.sizeof_memory_copy_call(name, args, aliases)?;
+                return Ok(DeclType::Pointer {
+                    pointee: PointeeType::Void,
+                    points_to_const: false,
+                });
+            }
+            if self.has_memory_fill_prototype(name) {
+                self.sizeof_memory_fill_call(name, args, aliases)?;
+                return Ok(DeclType::Pointer {
+                    pointee: PointeeType::Void,
+                    points_to_const: false,
+                });
+            }
+            if self.has_memory_character_search_prototype(name) {
+                self.sizeof_memory_character_search_call(name, args, aliases)?;
+                return Ok(DeclType::Pointer {
+                    pointee: PointeeType::Void,
+                    points_to_const: false,
+                });
+            }
+            if self.has_memory_comparison_prototype(name) {
+                self.sizeof_memory_comparison_call(name, args, aliases)?;
+                return Ok(DeclType::Scalar(CType::Int));
+            }
+        }
         let signature = Box::new(
             self.functions
                 .get(name)
@@ -45058,6 +45269,167 @@ impl Interpreter {
             .map(Some)
     }
 
+    // Address-of a whole fixed 2D scalar array names the same flat object as
+    // direct array decay, but only for bounded byte-memory operations.
+    fn whole_array_address_memory_object(&self, expr: &Expr) -> Option<PointerValue> {
+        let Expr::AddressOf(name) = expr else {
+            return None;
+        };
+        let array = match self.find_variable(name) {
+            Some(Value::Array(array)) => Rc::clone(array),
+            _ => return None,
+        };
+        let supported = {
+            let array = array.borrow();
+            array.dimensions.is_some()
+                && matches!(
+                    array.elem_type,
+                    CType::Bool | CType::Double | CType::Char | CType::Int
+                )
+        };
+        if !supported {
+            return None;
+        }
+        let owner = self.find_array_pointer_owner(&array);
+        Some(PointerValue::ArrayBase {
+            array,
+            source_name: Some(name.clone()),
+            owner,
+        })
+    }
+
+    // Static initializer analysis has declaration metadata before runtime values
+    // exist. Keep that metadata available to the memory-specific non-evaluating
+    // validators without manufacturing an array or evaluating its initializer.
+    fn addressed_array_memory_metadata<'a>(
+        &self,
+        expr: &'a Expr,
+        aliases: &'a [HashMap<String, DoubleStorageFact>],
+    ) -> Option<(&'a str, &'a DeclType, bool)> {
+        let Expr::AddressOf(name) = expr else {
+            return None;
+        };
+        let fact = aliases.iter().rev().find_map(|scope| scope.get(name))?;
+        let declared_type = fact.declared_type.as_ref()?;
+        if !matches!(
+            declared_type,
+            DeclType::Array(_, _) | DeclType::Array2D(_, _, _)
+        ) {
+            return None;
+        }
+        Some((name, declared_type, fact.object_is_const))
+    }
+
+    fn validate_memory_conditional_pointer_types(
+        &self,
+        then_expr: &Expr,
+        else_expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        let then_array = self.addressed_array_memory_metadata(then_expr, aliases);
+        let else_array = self.addressed_array_memory_metadata(else_expr, aliases);
+        let runtime_array_type = |expr: &Expr| match self.whole_array_address_memory_object(expr) {
+            Some(PointerValue::ArrayBase { array, .. }) => {
+                let array = array.borrow();
+                Some((array.elem_type, array.dimensions))
+            }
+            _ => None,
+        };
+        let then_runtime = runtime_array_type(then_expr);
+        let else_runtime = runtime_array_type(else_expr);
+        match (then_array, else_array) {
+            (None, None) if then_runtime.is_some() && else_runtime.is_some() => {
+                if then_runtime == else_runtime {
+                    return Ok(());
+                }
+                return Err(CustError::new(
+                    "conditional branches have incompatible expression types",
+                ));
+            }
+            (None, None) if then_runtime.is_some() || else_runtime.is_some() => {
+                if self.generic_expr_is_null_pointer_constant_with_aliases(then_expr, aliases)
+                    || self.generic_expr_is_null_pointer_constant_with_aliases(else_expr, aliases)
+                {
+                    return Ok(());
+                }
+                return Err(CustError::new(
+                    "conditional branches have incompatible expression types",
+                ));
+            }
+            (Some((_, then_type, _)), Some((_, else_type, _))) => {
+                if then_type == else_type {
+                    return Ok(());
+                }
+                return Err(CustError::new(
+                    "conditional branches have incompatible expression types",
+                ));
+            }
+            (Some(_), None)
+                if self.generic_expr_is_null_pointer_constant_with_aliases(else_expr, aliases) =>
+            {
+                return Ok(());
+            }
+            (None, Some(_))
+                if self.generic_expr_is_null_pointer_constant_with_aliases(then_expr, aliases) =>
+            {
+                return Ok(());
+            }
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(CustError::new(
+                    "conditional branches have incompatible expression types",
+                ));
+            }
+            (None, None) => {}
+        }
+        let then_type = self.non_evaluating_generic_selection_type(then_expr, aliases)?;
+        let else_type = self.non_evaluating_generic_selection_type(else_expr, aliases)?;
+        self.generic_conditional_expression_type_from_types(
+            then_expr, else_expr, then_type, else_type, aliases,
+        )
+        .map(|_| ())
+    }
+
+    fn memory_pointer_points_to_const_with_aliases(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> bool {
+        if let Some((_, _, is_const)) = self.addressed_array_memory_metadata(expr, aliases) {
+            return is_const;
+        }
+        match expr {
+            Expr::AddressOf(name) => aliases
+                .iter()
+                .rev()
+                .find_map(|scope| scope.get(name))
+                .map(|fact| fact.object_is_const)
+                .unwrap_or_else(|| self.pointer_expr_points_to_const(expr)),
+            Expr::Conditional {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.memory_pointer_points_to_const_with_aliases(then_expr, aliases)
+                    || self.memory_pointer_points_to_const_with_aliases(else_expr, aliases)
+            }
+            Expr::Comma(_, right) => {
+                self.memory_pointer_points_to_const_with_aliases(right, aliases)
+            }
+            Expr::PointerCast {
+                points_to_const,
+                expr,
+                ..
+            } => {
+                *points_to_const || self.memory_pointer_points_to_const_with_aliases(expr, aliases)
+            }
+            Expr::GenericSelection { .. } => self
+                .non_evaluating_selected_generic_association(expr, aliases)
+                .map(|selected| self.memory_pointer_points_to_const_with_aliases(selected, aliases))
+                .unwrap_or(false),
+            _ => self.pointer_expr_points_to_const(expr),
+        }
+    }
+
     fn non_evaluating_current_pointer_value(&self, expr: &Expr) -> Option<PointerValue> {
         match expr {
             Expr::Var(name) => match self.find_variable(name) {
@@ -45870,13 +46242,71 @@ impl Interpreter {
         Ok(())
     }
 
+    fn validate_non_evaluating_memory_scalar_expr(
+        &self,
+        expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
+    ) -> CustResult<()> {
+        match expr {
+            Expr::SizeOfValue(inner) => {
+                if self.non_evaluating_sizeof_object(inner, aliases)?.is_some() {
+                    return Ok(());
+                }
+                self.sizeof_expr(expr).map(|_| ())
+            }
+            Expr::UnaryPlus(inner)
+            | Expr::UnaryMinus(inner)
+            | Expr::BitwiseNot(inner)
+            | Expr::LogicalNot(inner) => {
+                self.validate_non_evaluating_memory_scalar_expr(inner, aliases)
+            }
+            Expr::Cast { expr: inner, .. } | Expr::PointerCast { expr: inner, .. } => {
+                self.validate_non_evaluating_memory_scalar_expr(inner, aliases)
+            }
+            Expr::Call { .. } => self
+                .non_evaluating_generic_selection_type(expr, aliases)
+                .map(|_| ()),
+            Expr::Binary(left, _, right) => {
+                if aliases.is_empty() {
+                    return self.sizeof_expr(expr).map(|_| ());
+                }
+                self.validate_non_evaluating_memory_scalar_expr(left, aliases)?;
+                self.validate_non_evaluating_memory_scalar_expr(right, aliases)
+            }
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.validate_non_evaluating_memory_scalar_expr(cond, aliases)?;
+                self.validate_non_evaluating_memory_scalar_expr(then_expr, aliases)?;
+                self.validate_non_evaluating_memory_scalar_expr(else_expr, aliases)
+            }
+            Expr::Comma(left, right) => {
+                if aliases.is_empty() {
+                    self.validate_non_evaluating_discard_expr(left)?;
+                } else {
+                    self.validate_non_evaluating_memory_scalar_expr(left, aliases)?;
+                }
+                self.validate_non_evaluating_memory_scalar_expr(right, aliases)
+            }
+            Expr::GenericSelection { .. } => {
+                let selected = self.non_evaluating_selected_generic_association(expr, aliases)?;
+                self.validate_non_evaluating_memory_scalar_expr(selected, aliases)
+            }
+            _ => self.sizeof_expr(expr).map(|_| ()),
+        }
+    }
+
     fn non_evaluating_memory_count(
         &self,
         name: &str,
         operation: &str,
         expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<Option<usize>> {
-        let Some(count) = self.generic_integer_constant_expr_value(expr) else {
+        let Some(count) = self.generic_integer_constant_expr_value_with_aliases(expr, aliases)
+        else {
             return Ok(None);
         };
         Self::validate_memory_operation_count(name, count, operation).map(Some)
@@ -45897,6 +46327,7 @@ impl Interpreter {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn validate_non_evaluating_memory_count(
         &self,
         name: &str,
@@ -45905,16 +46336,12 @@ impl Interpreter {
         operation: &str,
         pointer_expr: &Expr,
         count_expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
-        let Some(count) = self.non_evaluating_memory_count(name, operation, count_expr)? else {
+        let Some(count) = self.non_evaluating_memory_count(name, operation, count_expr, aliases)?
+        else {
             return Ok(());
         };
-        // A preceding side effect in a non-evaluating comma makes live
-        // conditional/pointer provenance unreliable. Keep the established
-        // non-evaluation behavior instead of guessing from mutated state.
-        if self.non_evaluating_comma_side_effect.get() {
-            return Ok(());
-        }
         let (row_pointer_expr, dereferenced_whole_array) = match pointer_expr {
             Expr::Deref(inner) => (
                 inner.as_ref(),
@@ -45923,6 +46350,63 @@ impl Interpreter {
             ),
             _ => (pointer_expr, false),
         };
+        // Resolve a comma RHS without evaluating its left operand. The direct
+        // array metadata remains known even when the left operand has effects.
+        if let Expr::Comma(left, right) = pointer_expr {
+            self.validate_non_evaluating_discard_expr(left)?;
+            let previous_side_effect = self.non_evaluating_comma_side_effect.get();
+            if !Self::memory_comma_left_is_inert(left) {
+                self.non_evaluating_comma_side_effect.set(true);
+            }
+            let result = self.validate_non_evaluating_memory_count(
+                name, role, argument, operation, right, count_expr, aliases,
+            );
+            self.non_evaluating_comma_side_effect
+                .set(previous_side_effect);
+            return result;
+        }
+        let row_pointer_expr = self
+            .non_evaluating_memory_selected_expr(row_pointer_expr)
+            .unwrap_or(row_pointer_expr);
+        // A direct whole-array address has fixed storage capacity; a preceding
+        // comma operand cannot change that metadata or require evaluation.
+        if let Some(pointer) = self.whole_array_address_memory_object(row_pointer_expr) {
+            return self.validate_memory_range(name, role, argument, &pointer, count);
+        }
+        if let Some((object_name, declared_type, _)) =
+            self.addressed_array_memory_metadata(row_pointer_expr, aliases)
+        {
+            return match declared_type {
+                DeclType::Array2D(elem_type, rows, columns) => {
+                    let available = usize::try_from(
+                        SizeOfType::Array2D(*elem_type, *rows, *columns)
+                            .size(&self.struct_types)?,
+                    )
+                    .map_err(|_| CustError::new("array size overflow"))?;
+                    Self::validate_memory_range_bytes(name, role, argument, available, count)
+                }
+                DeclType::Array(pointee @ PointeeType::Struct(_), len) => {
+                    let available = usize::try_from(
+                        SizeOfType::Array(pointee.clone(), *len).size(&self.struct_types)?,
+                    )
+                    .map_err(|_| CustError::new("array size overflow"))?;
+                    Self::validate_memory_range_bytes(name, role, argument, available, count)
+                }
+                DeclType::Array(PointeeType::Scalar(_), _) => Err(CustError::new(format!(
+                    "array '{object_name}' requires indexed address-of"
+                ))),
+                DeclType::Array(PointeeType::Void, _) => {
+                    Err(CustError::new("void arrays are not supported"))
+                }
+                _ => unreachable!("array metadata helper returned a non-array type"),
+            };
+        }
+        // A preceding side effect in a non-evaluating comma makes live
+        // conditional/pointer provenance unreliable. Keep the established
+        // non-evaluation behavior instead of guessing from mutated state.
+        if self.non_evaluating_comma_side_effect.get() {
+            return Ok(());
+        }
         let pointer = match self.non_evaluating_explicit_row_pointer_value(row_pointer_expr)? {
             Some(pointer) => Some(pointer),
             None => self
@@ -45967,7 +46451,18 @@ impl Interpreter {
         name: &str,
         argument: usize,
         expr: &Expr,
+        aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<()> {
+        if matches!(
+            expr,
+            Expr::Conditional { .. } | Expr::GenericSelection { .. }
+        ) && self.memory_pointer_expr_has_direct_array_address(expr)
+            && let Some(selected) = self.non_evaluating_memory_selected_expr(expr)
+            && !std::ptr::eq(selected, expr)
+        {
+            return self
+                .validate_non_evaluating_memory_double_storage(name, argument, selected, aliases);
+        }
         if let Expr::AddressOf(object_name) = expr
             && let Some(Value::StructArray {
                 type_name,
@@ -45977,6 +46472,26 @@ impl Interpreter {
         {
             self.validate_whole_struct_memory_layout(name, argument, type_name)?;
             return Ok(());
+        }
+        if self.whole_array_address_memory_object(expr).is_some() {
+            return Ok(());
+        }
+        if let Some((object_name, declared_type, _)) =
+            self.addressed_array_memory_metadata(expr, aliases)
+        {
+            return match declared_type {
+                DeclType::Array2D(_, _, _) => Ok(()),
+                DeclType::Array(PointeeType::Struct(type_name), _) => {
+                    self.validate_whole_struct_memory_layout(name, argument, type_name)
+                }
+                DeclType::Array(PointeeType::Scalar(_), _) => Err(CustError::new(format!(
+                    "array '{object_name}' requires indexed address-of"
+                ))),
+                DeclType::Array(PointeeType::Void, _) => {
+                    Err(CustError::new("void arrays are not supported"))
+                }
+                _ => unreachable!("array metadata helper returned a non-array type"),
+            };
         }
         let current_pointer = self
             .non_evaluating_direct_field_row_pointer(expr)?
@@ -46596,7 +47111,7 @@ impl Interpreter {
                     && !self.functions.contains_key(name)
                 {
                     if self.has_memory_copy_prototype(name) {
-                        self.sizeof_memory_copy_call(name, args)?;
+                        self.sizeof_memory_copy_call(name, args, &[])?;
                         return Ok(());
                     } else if self.prototypes.contains_key(name) {
                         return Err(Self::unsupported_memory_copy_declaration_error(name));
@@ -46606,7 +47121,7 @@ impl Interpreter {
                 }
                 if name == "memset" && !self.functions.contains_key(name) {
                     if self.has_memory_fill_prototype(name) {
-                        self.sizeof_memory_fill_call(name, args)?;
+                        self.sizeof_memory_fill_call(name, args, &[])?;
                         return Ok(());
                     } else if self.prototypes.contains_key(name) {
                         return Err(Self::unsupported_memory_fill_declaration_error());
@@ -46616,7 +47131,7 @@ impl Interpreter {
                 }
                 if name == "memchr" && !self.functions.contains_key(name) {
                     if self.has_memory_character_search_prototype(name) {
-                        self.sizeof_memory_character_search_call(name, args)?;
+                        self.sizeof_memory_character_search_call(name, args, &[])?;
                         return Ok(());
                     } else if self.prototypes.contains_key(name) {
                         return Err(Self::unsupported_memory_character_search_declaration_error());
@@ -46626,7 +47141,7 @@ impl Interpreter {
                 }
                 if name == "memcmp" && !self.functions.contains_key(name) {
                     if self.has_memory_comparison_prototype(name) {
-                        self.sizeof_memory_comparison_call(name, args)?;
+                        self.sizeof_memory_comparison_call(name, args, &[])?;
                         return Ok(());
                     } else if self.prototypes.contains_key(name) {
                         return Err(Self::unsupported_memory_comparison_declaration_error());
@@ -71721,6 +72236,7 @@ impl Interpreter {
                     None if self.has_string_copy_prototype(name) => {
                         self.sizeof_string_copy_call(name, args)
                     }
+                    None if self.has_memory_copy_prototype(name) => Ok(POINTER_SIZE),
                     None if self.has_memory_fill_prototype(name) => Ok(POINTER_SIZE),
                     None if self.has_memory_character_search_prototype(name) => Ok(POINTER_SIZE),
                     None if self.has_memory_comparison_prototype(name) => Ok(INT_SIZE),
@@ -72095,6 +72611,15 @@ impl Interpreter {
                     }
                     let result = (|| {
                         let size = self.sizeof_expr(right)?;
+                        if let Expr::Call { name, .. } = right.as_ref()
+                            && !self.functions.contains_key(name)
+                            && (self.has_memory_copy_prototype(name)
+                                || self.has_memory_fill_prototype(name)
+                                || self.has_memory_character_search_prototype(name)
+                                || self.has_memory_comparison_prototype(name))
+                        {
+                            return Ok(size);
+                        }
                         let right_type = self.non_evaluating_generic_selection_type(right, &[])?;
                         Ok(
                             if matches!(right_type, DeclType::Array2DPointer { .. })

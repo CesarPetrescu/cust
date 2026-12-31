@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-31 — Whole-array bounded-memory addresses completed
+
+Implemented whole-flat-object `&values` operands for direct fixed 2D scalar
+arrays in `memset`, `memcpy`, `memmove`, `memcmp`, and `memchr`, including
+non-evaluating `sizeof` validation. Generic selections, assignment results,
+conditional/comma wrappers, and discard contexts retain established capacity,
+const, declaration, and one-dimensional rejection diagnostics. General
+`int *p = &values`, ordinary decay, pointer arithmetic, and one-dimensional
+`&values` memory operands remain excluded. Focused tests and the complete
+host/Docker gate pass.
+
 ## 2026-12-31 — Non-evaluating comma side effects completed
 
 Closed the remaining reviewer regression for bounded-memory calls beneath a

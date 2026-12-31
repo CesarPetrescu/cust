@@ -1,6 +1,213 @@
 use cust::interpret;
 
 #[test]
+fn whole_two_dimensional_array_address_memory_object_accepts_memset() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            (void)memset(&values, 0, sizeof(values));
+            return values[0][0] == 0 && values[1][1] == 0 ? 0 : 1;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_sizeof_preserves_non_evaluation() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int marker;
+        int mark(void) { marker += 1; return 0; }
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            marker = 0;
+            if (sizeof(memset(&values, mark(), mark())) != sizeof(void *)) return 1;
+            return marker != 0 || values[0][0] != 1 || values[1][1] != 4;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_sizeof_rejects_overcount() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            return sizeof(memset(&values, 0, sizeof(values) + 1));
+        }
+    "#;
+    let error = interpret(program).expect_err("whole-object overcount must be rejected");
+    assert!(
+        error
+            .to_string()
+            .contains("requires 33 bytes, but only 32 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_supports_all_intrinsics() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        void *memcpy(void *, const void *, unsigned long int);
+        void *memmove(void *, const void *, unsigned long int);
+        int memcmp(const void *, const void *, unsigned long int);
+        void *memchr(const void *, int, unsigned long int);
+        int main(void) {
+            int source[2][2] = {{1, 2}, {3, 4}};
+            int copied[2][2] = {{0}};
+            int moved[2][2] = {{0}};
+            int compared[2][2] = {{1, 2}, {3, 4}};
+            (void)memset(&copied, 0, sizeof(copied));
+            if (copied[0][0] != 0 || copied[1][1] != 0) return 1;
+            if (memcpy(&copied, &source, sizeof(source)) != copied) return 2;
+            if (copied[0][1] != 2 || copied[1][0] != 3) return 3;
+            if (memmove(&moved, &source, sizeof(source)) != moved) return 4;
+            if (moved[0][1] != 2 || moved[1][0] != 3) return 5;
+            if (memcmp(&compared, &source, sizeof(source)) != 0) return 6;
+            char *found = memchr(&source, 2, sizeof(source));
+            if (found == 0) return 7;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_rejects_const_destination() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            const int values[2][2] = {{1, 2}, {3, 4}};
+            (void)memset(&values, 0, sizeof(values));
+            return 0;
+        }
+    "#;
+    assert_eq!(
+        interpret(program).unwrap_err().to_string(),
+        "cannot discard const qualifier from pointer target"
+    );
+}
+
+#[test]
+fn whole_array_address_memory_object_keeps_one_dimensional_and_general_address_of_rejected() {
+    let cases = [
+        r#"
+            void *memset(void *, int, unsigned long int);
+            int main(void) {
+                int values[2] = {1, 2};
+                (void)memset(&values, 0, sizeof(values));
+                return 0;
+            }
+        "#,
+        r#"
+            int main(void) {
+                int values[2][2] = {{1, 2}, {3, 4}};
+                int *pointer = &values;
+                return pointer != 0;
+            }
+        "#,
+    ];
+    for program in cases {
+        assert_eq!(
+            interpret(program).unwrap_err().to_string(),
+            "array 'values' requires indexed address-of"
+        );
+    }
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_preserves_owner_lifetime() {
+    let program = r#"
+        void *memchr(const void *, int, unsigned long int);
+        void *expired(void) {
+            int values[2][2] = {{1, 2}, {3, 4}};
+            return memchr(&values, 2, sizeof(values));
+        }
+        int main(void) {
+            return memchr(expired(), 2, 1) != 0;
+        }
+    "#;
+    let error = interpret(program).unwrap_err().to_string();
+    assert!(
+        error.contains("pointer to out-of-scope variable"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_supports_scalar_types() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        void *memcpy(void *, const void *, unsigned long int);
+        int main(void) {
+            _Bool flags[2][2] = {{1, 0}, {0, 1}};
+            char bytes[2][2] = {{1, 2}, {3, 4}};
+            double numbers[2][2] = {{1.5, 2.5}, {3.5, 4.5}};
+            double source[2][2] = {{5.5, 6.5}, {7.5, 8.5}};
+            (void)memset(&flags, 0, sizeof(flags));
+            (void)memset(&bytes, 0, sizeof(bytes));
+            (void)memset(&numbers, 0, sizeof(numbers));
+            if (flags[0][0] != 0 || bytes[1][1] != 0 || numbers[1][1] != 0.0) return 1;
+            if (sizeof(memcpy(&numbers, &source, sizeof(source))) != sizeof(void *)) return 2;
+            return 0;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_sizeof_rejects_one_dimensional_address() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        int main(void) {
+            char dst[2] = {0};
+            char src[2] = {0};
+            return sizeof(memcpy(&dst, src, 2));
+        }
+    "#;
+    assert_eq!(
+        interpret(program).unwrap_err().to_string(),
+        "array 'dst' requires indexed address-of"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_sizeof_comma_preserves_copy() {
+    let program = r#"
+        void *memcpy(void *, const void *, unsigned long int);
+        int main(void) {
+            char dst[2][2] = {{1, 2}, {3, 4}};
+            char src[2][2] = {{5, 6}, {7, 8}};
+            if (sizeof((0, memcpy(&dst, &src, 4))) != sizeof(void *)) return 1;
+            return dst[0][0] != 1 || dst[1][1] != 4;
+        }
+    "#;
+    assert_eq!(interpret(program), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_sizeof_comma_keeps_fixed_bounds() {
+    let program = r#"
+        void *memset(void *, int, unsigned long int);
+        int main(void) {
+            char dst[2][2] = {{0}};
+            int marker = 0;
+            return sizeof((marker++, (void)memset(&dst, 0, 5), 0));
+        }
+    "#;
+    let error = interpret(program).expect_err("fixed whole-array capacity must remain known");
+    assert!(
+        error
+            .to_string()
+            .contains("requires 5 bytes, but only 4 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
 fn scalar_2d_row_memory_matches_native_fixture() {
     let program = include_str!("fixtures/compat/valid/scalar_2d_row_memory.c");
     assert_eq!(interpret(program), Ok(0));
@@ -1549,4 +1756,242 @@ int main(void) {
 }
 "#;
     assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_nested_sizeof_comma_preserves_copy() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+int main(void) {
+    char dst[2][2] = {{0}};
+    char src[2][2] = {{1}};
+    int marker = 0;
+    if (sizeof((marker++, (0, memcpy(&dst, &src, 4)))) != sizeof(void *)) return 1;
+    return marker != 0 || dst[0][0] != 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_preserves_copy() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+char dst[2][2] = {{0}};
+char src[2][2] = {{1}};
+static int n = sizeof(memcpy(&dst, &src, 4));
+int main(void) {
+    if (n != sizeof(void *)) return 1;
+    return dst[0][0] != 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_uses_array_size_metadata() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+char dst[2][2] = {{0}};
+char src[2][2] = {{1}};
+static int n = sizeof(memcpy(&dst, &src, sizeof(dst)));
+int main(void) {
+    return n == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_rejects_sizeof_overcount() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+char dst[2][2] = {{0}};
+char src[2][2] = {{1}};
+static int n = sizeof(memcpy(&dst, &src, sizeof(dst) + 1));
+int main(void) {
+    return n;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("sizeof-based whole-array overcount must remain known")
+        .to_string();
+    assert!(
+        error
+            .to_string()
+            .contains("requires 5 bytes, but only 4 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whole_object_memory_sizeof_static_preserves_aggregate_array_compatibility() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct Pair { int left; int right; };
+struct Pair values[2] = {{1, 2}, {3, 4}};
+static int n = sizeof(memset(&values, 0, 32));
+int main(void) {
+    return n == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_local_static_sizeof_preserves_copy() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+int main(void) {
+    static char dst[2][2] = {{0}};
+    static char src[2][2] = {{1}};
+    static int n = sizeof(memcpy(&dst, &src, 4));
+    if (n != sizeof(void *)) return 1;
+    return dst[0][0] != 0;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_local_static_sizeof_rejects_overcount() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+int main(void) {
+    static char dst[2][2] = {{0}};
+    static char src[2][2] = {{1}};
+    static int n = sizeof(memcpy(&dst, &src, 5));
+    return n;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("local static whole-array capacity must remain known")
+        .to_string();
+    assert!(
+        error
+            .to_string()
+            .contains("requires 5 bytes, but only 4 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_rejects_const_destination() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+const char dst[2][2] = {{0}};
+char src[2][2] = {{1}};
+static int n = sizeof(memcpy(&dst, &src, 4));
+int main(void) {
+    return n;
+}
+"#;
+    assert_eq!(
+        interpret(source).unwrap_err().to_string(),
+        "cannot discard const qualifier from pointer target"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_rejects_one_dimensional_address()
+{
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+char dst[4] = {0};
+char src[4] = {0};
+static int n = sizeof(memcpy(&dst, src, 4));
+int main(void) {
+    return n;
+}
+"#;
+    assert_eq!(
+        interpret(source).unwrap_err().to_string(),
+        "array 'dst' requires indexed address-of"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_rejects_conditional_overcount() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+char dst[2][2] = {{0}};
+char src[2][2] = {{1}};
+static int n = sizeof(memcpy(1 ? &dst : &dst, &src, 5));
+int main(void) {
+    return n;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("conditional whole-array capacity must remain known")
+        .to_string();
+    assert!(
+        error
+            .to_string()
+            .contains("requires 5 bytes, but only 4 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_rejects_comma_overcount() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+char dst[2][2] = {{0}};
+char src[2][2] = {{1}};
+static int n = sizeof(memcpy((0, &dst), &src, 5));
+int main(void) {
+    return n;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("comma whole-array capacity must remain known")
+        .to_string();
+    assert!(
+        error
+            .to_string()
+            .contains("requires 5 bytes, but only 4 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_static_sizeof_rejects_overcount() {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+char dst[2][2] = {{0}};
+char src[2][2] = {{1}};
+static int n = sizeof(memcpy(&dst, &src, 5));
+int main(void) {
+    return n;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("static whole-array capacity must remain known")
+        .to_string();
+    assert!(
+        error
+            .to_string()
+            .contains("requires 5 bytes, but only 4 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn whole_two_dimensional_array_address_memory_object_sizeof_rejects_conditional_one_dimensional_address()
+ {
+    let source = r#"
+void *memcpy(void *, const void *, unsigned long int);
+int main(void) {
+    char dst[4] = {0};
+    char src[4] = {0};
+    return sizeof(memcpy(1 ? &dst : &dst, src, 4));
+}
+"#;
+    let error = interpret(source)
+        .expect_err("conditional one-dimensional array addresses must remain rejected")
+        .to_string();
+    assert!(
+        error.contains("array 'dst' requires indexed address-of"),
+        "{error}"
+    );
 }

@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-31) — Whole-array bounded-memory addresses
+
+Finished the preserved direct fixed 2D scalar whole-array address package for
+the five bounded-memory intrinsics and non-evaluating `sizeof` validation.
+Nested runtime aliases now cover generic, assignment, conditional, comma, and
+discard routes while retaining the established one-dimensional and embedded
+field exclusions. Nine focused review tests, the 90-test scalar/2D suite,
+`c_compat`, and all five canonical checks pass. See
+`references/cust-whole-array-address-memory-objects.md`.
+
+Next recommendation: reproduce a distinct roadmap semantic gap; do not repeat
+this whole-array or explicit-row memory package.
+
 ### Completed (2026-12-31) — Non-evaluating comma side effects
 
 Finished the preserved explicit-2D-row bounded-memory correctness package,

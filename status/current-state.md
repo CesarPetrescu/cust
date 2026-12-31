@@ -4,6 +4,17 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-31
 
+## 2026-12-31 — Whole-array addresses in bounded-memory objects
+
+Completed direct fixed 2D scalar whole-array `&values` support for the five
+bounded-memory intrinsics, including non-evaluating `sizeof` routes. Nested
+runtime alias metadata now preserves generic-selection, assignment-result,
+conditional, comma, and discard validation without enabling general pointer
+assignment or one-dimensional array addresses. Added nine focused review
+regressions, expanded scalar/2D coverage, and registered a native-oracle
+fixture. The final formatting, strict Clippy, Cargo, and Docker gate passes.
+See `references/cust-whole-array-address-memory-objects.md`.
+
 ## 2026-12-31 — Non-evaluating comma side effects in bounded-memory validation
 
 Completed the preserved bounded-memory row-pointer correctness package. A
