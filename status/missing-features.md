@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-31 — Whole fixed 2D aggregate-field addresses completed
+
+Added bounded-memory operands for `&holder.values`, constant-indexed
+`&holders[1].values`, and nested `&outer.inner.values` where the field is a
+fixed 2D `char`, `_Bool`, `int`, or `double` array. Runtime and non-evaluating
+`sizeof` routes enforce object capacity, overlap, constness, ownership, and
+liveness. Union-backed storage, enum-shadowed destinations, dynamic indexes,
+general pointer assignment/decay, global static-initializer field `sizeof`,
+and deeper derivatives remain excluded. Fourteen focused tests and the full
+canonical gate pass.
+
 ## 2026-12-31 — Whole-array bounded-memory addresses completed
 
 Implemented whole-flat-object `&values` operands for direct fixed 2D scalar

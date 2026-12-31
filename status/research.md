@@ -2,6 +2,22 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-31 — Whole fixed 2D aggregate-field addresses
+
+- Root cause: whole-field addresses were absent from bounded-memory owner/path
+  recognition, while a broad fallback rejection also blocked valid chained
+  intrinsic calls. Some constant index forms were not recognized.
+- Decision: reuse the existing owner/path metadata and bounded-memory target
+  validation; fold generic integer constant expressions for constant element
+  indexes, reject enum-shadowed destinations and union storage, and remove only
+  the blanket field-pointer decay rejection. Keep dynamic indexes, general
+  pointer assignment/decay, global static-initializer field `sizeof`, and deeper
+  derivatives outside the slice.
+- Verification: 14 focused tests, 31 related two-dimensional interpreter tests,
+  90 scalar/2D tests, 29 aggregate-field row tests, 9 whole-array review tests,
+  native `c_compat`, native C11 compile/run, independent APPROVED review, and
+  formatting/Clippy/full Cargo/both Docker checks all pass.
+
 ## 2026-12-31 — Whole-array bounded-memory addresses
 
 - Root cause: nested non-evaluating memory validation received empty runtime

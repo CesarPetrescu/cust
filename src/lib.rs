@@ -30442,11 +30442,6 @@ impl Interpreter {
                 owner,
             });
         }
-        if self.is_aggregate_field_whole_flat_array_base(&pointer) {
-            return Err(CustError::new(
-                "two-dimensional array field pointer does not decay to a scalar pointer",
-            ));
-        }
         if let Some(storage) = self.memory_explicit_row_pointer_storage(expr, &pointer)? {
             return Ok(storage);
         }
@@ -45272,11 +45267,74 @@ impl Interpreter {
     // Address-of a whole fixed 2D scalar array names the same flat object as
     // direct array decay, but only for bounded byte-memory operations.
     fn whole_array_address_memory_object(&self, expr: &Expr) -> Option<PointerValue> {
-        let Expr::AddressOf(name) = expr else {
-            return None;
+        let name = match expr {
+            Expr::AddressOf(name)
+            | Expr::AddressOfStructField { name, .. }
+            | Expr::AddressOfStructElementField { name, .. } => name,
+            _ => return None,
         };
-        let array = match self.find_variable(name) {
-            Some(Value::Array(array)) => Rc::clone(array),
+        if self.enum_constant_shadows_variable(name) {
+            return None;
+        }
+        let (array, source_name, owner) = match expr {
+            Expr::AddressOf(name) => {
+                let array = match self.find_variable(name) {
+                    Some(Value::Array(array)) => Rc::clone(array),
+                    _ => return None,
+                };
+                let owner = self.find_array_pointer_owner(&array);
+                (array, Some(name.clone()), owner)
+            }
+            Expr::AddressOfStructField { name, fields } => {
+                let scope_id = self.find_variable_scope_id(name)?;
+                let StructFieldValue::Array { value, .. } = self
+                    .struct_field_by_scope(scope_id, name, None, fields)
+                    .ok()?
+                else {
+                    return None;
+                };
+                let owner = ArrayPointerOwner::field(scope_id, name.clone(), None, fields.to_vec());
+                (
+                    Rc::clone(value),
+                    Some(Self::field_path_label(fields).to_string()),
+                    Some(owner),
+                )
+            }
+            Expr::AddressOfStructElementField {
+                name,
+                index,
+                fields,
+            } => {
+                let element_index = self
+                    .generic_integer_constant_expr_value(index)
+                    .or_else(|| Self::non_evaluating_array_offset(index))
+                    .and_then(|offset| usize::try_from(offset).ok())?;
+                let in_bounds = matches!(
+                    self.find_variable(name),
+                    Some(Value::StructArray { elements, .. }) if element_index < elements.len()
+                );
+                if !in_bounds {
+                    return None;
+                }
+                let scope_id = self.find_variable_scope_id(name)?;
+                let StructFieldValue::Array { value, .. } = self
+                    .struct_field_by_scope(scope_id, name, Some(element_index), fields)
+                    .ok()?
+                else {
+                    return None;
+                };
+                let owner = ArrayPointerOwner::field(
+                    scope_id,
+                    name.clone(),
+                    Some(element_index),
+                    fields.to_vec(),
+                );
+                (
+                    Rc::clone(value),
+                    Some(Self::field_path_label(fields).to_string()),
+                    Some(owner),
+                )
+            }
             _ => return None,
         };
         let supported = {
@@ -45290,10 +45348,9 @@ impl Interpreter {
         if !supported {
             return None;
         }
-        let owner = self.find_array_pointer_owner(&array);
         Some(PointerValue::ArrayBase {
             array,
-            source_name: Some(name.clone()),
+            source_name,
             owner,
         })
     }
@@ -46473,7 +46530,8 @@ impl Interpreter {
             self.validate_whole_struct_memory_layout(name, argument, type_name)?;
             return Ok(());
         }
-        if self.whole_array_address_memory_object(expr).is_some() {
+        if let Some(pointer) = self.whole_array_address_memory_object(expr) {
+            self.validate_memory_object_pointer_argument(name, argument, &pointer)?;
             return Ok(());
         }
         if let Some((object_name, declared_type, _)) =

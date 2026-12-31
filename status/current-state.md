@@ -4,6 +4,21 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2026-12-31
 
+## 2026-12-31 — Whole fixed 2D aggregate-field addresses in bounded memory
+
+Completed bounded-memory `&field` support for whole fixed 2D scalar arrays
+stored in struct fields, including direct, constant-indexed struct-element,
+and nested-field forms. The five intrinsic paths and non-evaluating `sizeof`
+validation share destination ownership, capacity, const, and union checks.
+Constant integer expressions (including enum constants and logical constants)
+are folded without evaluating dynamic indexes; enum-shadowed destinations and
+union-backed storage are rejected. Chained bounded-memory calls retain the
+returned destination pointer. Fourteen focused regressions, related suites,
+the native C11 oracle, and all five canonical host/Docker checks pass. Dynamic
+indexes, general pointer assignment/decay, global static-initializer field
+`sizeof`, and deeper pointer derivatives remain outside this slice. See
+`tests/whole_field_address_memory.rs`.
+
 ## 2026-12-31 — Whole-array addresses in bounded-memory objects
 
 Completed direct fixed 2D scalar whole-array `&values` support for the five

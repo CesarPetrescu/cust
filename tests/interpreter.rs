@@ -24770,7 +24770,7 @@ fn bounded_memory_whole_two_dimensional_bool_field_objects_preserve_non_evaluati
             struct Flags { _Bool values[2][2]; };
             int main(void) {
                 struct Flags flags = {{{0}}};
-                return sizeof(memset(&flags.values, 0, sizeof(flags.values)));
+                return sizeof(memset(&flags.values[0], 0, sizeof(flags.values)));
             }
         "#,
         r#"
@@ -24879,7 +24879,7 @@ fn bounded_memory_whole_two_dimensional_bool_objects_preserve_safety() {
         struct Flags { _Bool values[2][2]; };
         int main(void) {
             struct Flags flags = {{{0}}};
-            memset(&flags.values, 0, sizeof(flags.values));
+            memset(&flags.values[0], 0, sizeof(flags.values));
             return 0;
         }
     "#;
@@ -24945,7 +24945,7 @@ fn bounded_memory_whole_two_dimensional_bool_field_objects_preserve_safety() {
             struct Flags { _Bool values[2][2]; };
             int main(void) {
                 struct Flags flags = {{{0}}};
-                memset(&flags.values, 0, sizeof(flags.values));
+                memset(&flags.values[0], 0, sizeof(flags.values));
                 return 0;
             }
         "#,
@@ -25033,7 +25033,7 @@ fn bounded_memory_whole_two_dimensional_scalar_field_objects_preserve_safety() {
             struct Box { char values[2][2]; };
             int main(void) {
                 struct Box box = {{{0}}};
-                memset(&box.values, 0, sizeof(box.values));
+                memset(&box.values[0], 0, sizeof(box.values));
                 return 0;
             }
         "#,
@@ -25082,7 +25082,7 @@ fn bounded_memory_whole_two_dimensional_scalar_field_objects_reject_excluded_siz
             struct Box { char values[2][2]; };
             int main(void) {
                 struct Box box = {{{0}}};
-                return sizeof(memset(&box.values, 0, sizeof(box.values)));
+                return sizeof(memset(&box.values[0], 0, sizeof(box.values)));
             }
         "#,
         r#"
@@ -25175,7 +25175,7 @@ fn bounded_memory_whole_two_dimensional_integer_field_objects_preserve_safety() 
             struct Box { int values[2][2]; };
             int main(void) {
                 struct Box box = {{{0}}};
-                memset(&box.values, 0, sizeof(box.values));
+                memset(&box.values[0], 0, sizeof(box.values));
                 return 0;
             }
         "#,
@@ -25214,7 +25214,7 @@ fn bounded_memory_whole_two_dimensional_integer_field_objects_reject_excluded_si
             struct Box { int values[2][2]; };
             int main(void) {
                 struct Box box = {{{0}}};
-                return sizeof(memset(&box.values, 0, sizeof(box.values)));
+                return sizeof(memset(&box.values[0], 0, sizeof(box.values)));
             }
         "#,
         r#"
@@ -25428,7 +25428,7 @@ fn bounded_memory_nested_and_arrow_field_objects_preserve_safety() {
             struct Outer { struct Box inner; };
             int main(void) {
                 struct Outer value = {{{{1}}}};
-                memset(&value.inner.values, 0, sizeof(value.inner.values));
+                memset(&value.inner.values[0], 0, sizeof(value.inner.values));
                 return 0;
             }
         "#,
@@ -25910,7 +25910,7 @@ fn bounded_memory_whole_two_dimensional_character_objects_preserve_safety() {
         struct Grid { char values[2][3]; };
         int main(void) {
             struct Grid grid = {{{0}}};
-            memset(&grid.values, 'x', sizeof(grid.values));
+            memset(&grid.values[0], 'x', sizeof(grid.values));
             return 0;
         }
     "#;
@@ -26101,7 +26101,7 @@ fn bounded_memory_whole_two_dimensional_integer_objects_preserve_safety() {
         struct Box { int values[2][2]; };
         int main(void) {
             struct Box box = {{{{0}}}};
-            memset(&box.values, 0, sizeof(box.values));
+            memset(&box.values[0], 0, sizeof(box.values));
             return 0;
         }
     "#;

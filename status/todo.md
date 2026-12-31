@@ -4,6 +4,18 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-31) — Whole fixed 2D aggregate-field addresses
+
+Finished bounded-memory support for whole fixed 2D scalar-array addresses in
+aggregate fields, including constant-element and nested-field routes and
+non-evaluating `sizeof` validation. Focused 14-test suite, related suites,
+native C11 oracle, and all five canonical checks pass. Preserve the stated
+exclusions rather than expanding into dynamic indexes or general pointer
+decay in this package.
+
+Next recommendation: reproduce a distinct roadmap semantic gap; do not repeat
+this aggregate-field or direct whole-array memory package.
+
 ### Completed (2026-12-31) — Whole-array bounded-memory addresses
 
 Finished the preserved direct fixed 2D scalar whole-array address package for

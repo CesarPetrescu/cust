@@ -231,6 +231,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_character_objects.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_integer_objects.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_array_addresses.c",
+    "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_aggregate_field_addresses.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_integer_field_objects.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_scalar_field_objects.c",
     "tests/fixtures/compat/valid/bounded_memory_whole_two_dimensional_bool_field_objects.c",

@@ -2,6 +2,11 @@
 
 Use this file to log blockers that need user input or deeper research.
 
+- No active blocker remains for whole fixed 2D aggregate-field addresses in
+  bounded memory. The final independent review was APPROVED after the legacy
+  exclusion probes were changed to row addresses; focused/related/oracle tests
+  and all five canonical host/Docker checks pass.
+
 ## Active blockers
 
 - No active blocker remains for whole-array addresses in bounded-memory
