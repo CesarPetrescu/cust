@@ -25853,6 +25853,7 @@ struct Interpreter {
     strtok_next: Option<PointerValue>,
     random_state: u32,
     sizeof_validation_depth: Cell<usize>,
+    non_evaluating_comma_side_effect: Cell<bool>,
     generic_selection_validation_depth: Cell<usize>,
     generic_selection_validation_work: Cell<usize>,
     generic_selection_evaluation_depth: Cell<usize>,
@@ -26046,6 +26047,10 @@ struct Scope {
     const_variables: HashSet<String>,
     qualified_pointer_variables: HashSet<String>,
     array2d_pointer_types: HashMap<String, (CType, usize)>,
+    // Row-zero pointers need their initializer provenance: a whole 2D field
+    // decay and an explicit `field + 0` selection have different bounded-memory
+    // compatibility behavior even though both have the same pointer type.
+    array2d_row_pointer_explicit: HashSet<String>,
     struct_array_2d_aliases: HashMap<String, (usize, String)>,
     struct_array_2d_pointee_const: HashSet<String>,
     extern_row_pointer_arrays: HashSet<String>,
@@ -26108,6 +26113,7 @@ struct StaticLocalStorage {
     value: Value,
     is_const: bool,
     pointer_is_qualified: bool,
+    row_pointer_explicit: bool,
     character_pointer_output: Option<CharacterPointerOutput>,
     character_pointer_output_array: Option<Vec<CharacterPointerOutput>>,
 }
@@ -26193,6 +26199,7 @@ enum StructFieldValue {
         ty: PointeeType,
         is_const: bool,
         points_to_const: bool,
+        row_pointer_explicit: bool,
     },
 }
 
@@ -26304,11 +26311,13 @@ impl StructFieldValue {
                 ty,
                 is_const,
                 points_to_const,
+                row_pointer_explicit,
             } => StructFieldValue::Pointer {
                 pointer: pointer.clone(),
                 ty: ty.clone(),
                 is_const: *is_const,
                 points_to_const: *points_to_const,
+                row_pointer_explicit: *row_pointer_explicit,
             },
         }
     }
@@ -26372,12 +26381,20 @@ impl StructFieldValue {
                 }
             }
             (
-                StructFieldValue::Pointer { pointer, .. },
                 StructFieldValue::Pointer {
-                    pointer: source_pointer,
+                    pointer,
+                    row_pointer_explicit,
                     ..
                 },
-            ) => *pointer = source_pointer.clone(),
+                StructFieldValue::Pointer {
+                    pointer: source_pointer,
+                    row_pointer_explicit: source_explicit,
+                    ..
+                },
+            ) => {
+                *pointer = source_pointer.clone();
+                *row_pointer_explicit = *source_explicit;
+            }
             _ => {
                 return Err(CustError::new(
                     "internal aggregate assignment field layout mismatch",
@@ -26618,6 +26635,7 @@ impl Interpreter {
             strtok_next: None,
             random_state: CUST_RAND_DEFAULT_SEED,
             sizeof_validation_depth: Cell::new(0),
+            non_evaluating_comma_side_effect: Cell::new(false),
             generic_selection_validation_depth: Cell::new(0),
             generic_selection_validation_work: Cell::new(0),
             generic_selection_evaluation_depth: Cell::new(0),
@@ -27655,10 +27673,12 @@ impl Interpreter {
         let mut param_scope =
             HashMap::from([("__func__".to_string(), Value::Array(function_name_array))]);
         let mut const_params = HashSet::new();
+        let mut explicit_row_parameters = HashSet::new();
         let mut character_pointer_outputs = HashMap::new();
         let mut struct_array_2d_aliases = HashMap::new();
         let mut struct_array_2d_pointee_const = HashSet::new();
         for (param, arg_expr) in function.params.iter().zip(arg_exprs) {
+            let mut tracked_explicit_row = None;
             let arg = match param.kind {
                 ParamKind::Scalar => {
                     let ParamType::Scalar(ty) = &param.ty else {
@@ -27717,7 +27737,8 @@ impl Interpreter {
                             param.name
                         )));
                     }
-                    let pointer = self.eval_pointer(arg_expr)?;
+                    let (pointer, explicit_row) = self.eval_pointer_tracked(arg_expr)?;
+                    tracked_explicit_row = Some(explicit_row);
                     let pointer = self.attach_array_pointer_owner(pointer);
                     let pointer = self.coerce_object_byte_row_pointer(
                         *expected_type,
@@ -27784,6 +27805,21 @@ impl Interpreter {
                     }
                 }
             };
+            let mark_explicit_row = if matches!(param.kind, ParamKind::Array2D | ParamKind::Pointer)
+                && matches!(
+                    &param.ty,
+                    ParamType::Array2D(..) | ParamType::StructArray2D(..)
+                ) {
+                match tracked_explicit_row {
+                    Some(explicit_row) => explicit_row,
+                    None => self.memory_initializer_is_explicit_row_pointer(arg_expr)?,
+                }
+            } else {
+                false
+            };
+            if mark_explicit_row {
+                explicit_row_parameters.insert(param.name.clone());
+            }
             if param_scope.insert(param.name.clone(), arg).is_some() {
                 return Err(CustError::new(format!(
                     "parameter '{}' already declared in this function",
@@ -27818,6 +27854,10 @@ impl Interpreter {
             .last_mut()
             .expect("function call always creates a parameter scope")
             .character_pointer_outputs = character_pointer_outputs;
+        self.scopes
+            .last_mut()
+            .expect("function call always creates a parameter scope")
+            .array2d_row_pointer_explicit = explicit_row_parameters;
         self.scopes
             .last_mut()
             .expect("function call always creates a parameter scope")
@@ -29840,8 +29880,8 @@ impl Interpreter {
                 else_expr,
                 ..
             } => {
-                self.memory_expr_has_direct_array_field_root(then_expr)
-                    || self.memory_expr_has_direct_array_field_root(else_expr)
+                self.memory_expr_has_nested_direct_array_field_root(then_expr)
+                    || self.memory_expr_has_nested_direct_array_field_root(else_expr)
             }
             Expr::Comma(_, right) => self.memory_expr_has_nested_direct_array_field_root(right),
             Expr::Deref(inner)
@@ -29876,6 +29916,109 @@ impl Interpreter {
             Expr::Call { .. } => false,
             _ => false,
         }
+    }
+
+    fn memory_conditional_selected_branch<'a>(
+        &self,
+        condition: &'a Expr,
+        then_expr: &'a Expr,
+        else_expr: &'a Expr,
+    ) -> Option<&'a Expr> {
+        if let Some(value) = self.generic_integer_constant_expr_value(condition) {
+            return Some(if value != 0 { then_expr } else { else_expr });
+        }
+        if let Expr::Var(name) = condition
+            && let Some(Value::Scalar { ty, value }) = self.find_variable(name)
+        {
+            let truthy = if *ty == CType::Double {
+                f64::from_bits(*value as u64) != 0.0
+            } else {
+                *value != 0
+            };
+            return Some(if truthy { then_expr } else { else_expr });
+        }
+        None
+    }
+
+    fn memory_initializer_is_explicit_row_pointer(&self, expr: &Expr) -> CustResult<bool> {
+        if self.memory_expr_has_nested_direct_array_field_root(expr) {
+            return Ok(false);
+        }
+        if self.array2d_indexed_row_element_type(expr).is_some()
+            && !self.memory_pointer_expr_has_union_container(expr)
+        {
+            return Ok(true);
+        }
+        Ok(match expr {
+            Expr::Var(name) => {
+                self.array2d_row_pointer_is_explicit(name)
+                    && self.memory_expr_is_explicit_row_pointer(expr)?
+            }
+            Expr::StructGet { .. }
+            | Expr::StructPtrGet { .. }
+            | Expr::StructElementGet { .. }
+            | Expr::StructPtrArrayGet { .. }
+            | Expr::StructFieldArrayElementGet { .. }
+            | Expr::AggregateFieldGet { .. } => {
+                self.non_evaluating_field_row_pointer_is_explicit(expr)?
+            }
+            Expr::Deref(pointer) => self.memory_initializer_is_explicit_row_pointer(pointer)?,
+            Expr::AddressOfArray { name, .. } => {
+                self.array2d_row_pointer_element_type(&Expr::Var(name.clone()))
+                    .is_some()
+                    && !self.memory_pointer_expr_has_union_container(expr)
+            }
+            Expr::AddressOfStructArrayField { name, fields, .. } => {
+                let base = Expr::StructGet {
+                    name: name.clone(),
+                    fields: fields.clone(),
+                };
+                self.array2d_row_pointer_element_type(&base).is_some()
+                    && !self.memory_pointer_expr_has_union_container(expr)
+            }
+            Expr::Binary(_, BinaryOp::Add | BinaryOp::Subscript | BinaryOp::Sub, _) => {
+                self.memory_expr_is_explicit_row_pointer(expr)?
+            }
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                if let Some(selected) =
+                    self.memory_conditional_selected_branch(cond, then_expr, else_expr)
+                {
+                    self.memory_initializer_is_explicit_row_pointer(selected)?
+                } else {
+                    self.memory_initializer_is_explicit_row_pointer(then_expr)?
+                        && self.memory_initializer_is_explicit_row_pointer(else_expr)?
+                }
+            }
+            Expr::Comma(left, right) => {
+                let assignment = match left.as_ref() {
+                    Expr::Assign { name, value, .. } => Some((name, value)),
+                    Expr::VoidCast(inner) => match inner.as_ref() {
+                        Expr::Assign { name, value, .. } => Some((name, value)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if let (Some((name, value)), Expr::Var(result_name)) = (assignment, right.as_ref())
+                    && name == result_name
+                {
+                    self.memory_initializer_is_explicit_row_pointer(value)?
+                } else {
+                    self.memory_initializer_is_explicit_row_pointer(right)?
+                }
+            }
+            Expr::GenericSelection { .. } => {
+                let selected = self.selected_generic_association(expr)?;
+                self.memory_initializer_is_explicit_row_pointer(selected)?
+            }
+            Expr::PointerCast { expr: inner, .. } => {
+                self.memory_initializer_is_explicit_row_pointer(inner)?
+            }
+            _ => false,
+        })
     }
 
     fn memory_expr_is_explicit_row_pointer(&self, expr: &Expr) -> CustResult<bool> {
@@ -30128,7 +30271,13 @@ impl Interpreter {
         expr: &Expr,
         pointer: &PointerValue,
     ) -> CustResult<Option<PointerValue>> {
-        let explicit_row_pointer = self.memory_expr_is_explicit_row_pointer(expr)?;
+        let dereferenced_whole_array = match expr {
+            Expr::Deref(inner) => self.memory_expr_is_direct_array_row(inner),
+            _ => false,
+        };
+        let explicit_row_pointer =
+            self.memory_expr_is_explicit_row_pointer(expr)? || dereferenced_whole_array;
+        let field_row_pointer_explicit = self.non_evaluating_field_row_pointer_is_explicit(expr)?;
         let captured_direct_field_row = match pointer {
             PointerValue::Array2DRow {
                 owner: Some(owner), ..
@@ -30153,10 +30302,11 @@ impl Interpreter {
             },
             _ => false,
         };
-        if !explicit_row_pointer && !captured_direct_field_row {
+        if !explicit_row_pointer && !captured_direct_field_row && !field_row_pointer_explicit {
             return Ok(None);
         }
-        if (explicit_row_pointer && self.memory_explicit_row_pointer_has_union_container(expr)?)
+        if ((explicit_row_pointer || field_row_pointer_explicit)
+            && self.memory_explicit_row_pointer_has_union_container(expr)?)
             || self.memory_pointer_targets_union_field(pointer)?
         {
             return Err(CustError::new(
@@ -38358,8 +38508,15 @@ impl Interpreter {
             Expr::UnaryMinus(expr) => Self::non_evaluating_array_offset(expr)?.checked_neg(),
             Expr::Binary(left, BinaryOp::Add, right) => Self::non_evaluating_array_offset(left)?
                 .checked_add(Self::non_evaluating_array_offset(right)?),
+            Expr::Binary(left, BinaryOp::Sub, right) => Self::non_evaluating_array_offset(left)?
+                .checked_sub(Self::non_evaluating_array_offset(right)?),
             _ => None,
         }
+    }
+
+    fn non_evaluating_row_offset(&self, expr: &Expr) -> Option<i64> {
+        self.generic_integer_constant_expr_value(expr)
+            .or_else(|| Self::non_evaluating_array_offset(expr))
     }
 
     fn double_storage_element_fields_for_index(
@@ -44749,6 +44906,25 @@ impl Interpreter {
         expr: &Expr,
     ) -> CustResult<Option<PointerValue>> {
         match expr {
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                if let Some(selected) =
+                    self.memory_conditional_selected_branch(cond, then_expr, else_expr)
+                {
+                    self.non_evaluating_direct_field_row_pointer(selected)
+                } else {
+                    Ok(None)
+                }
+            }
+            Expr::Comma(left, right) => {
+                if !Self::memory_comma_left_is_inert(left) {
+                    return Ok(None);
+                }
+                self.non_evaluating_direct_field_row_pointer(right)
+            }
             Expr::Deref(pointer) => match pointer.as_ref() {
                 Expr::Binary(left, BinaryOp::Add | BinaryOp::Subscript, right) => {
                     if self.non_evaluating_direct_field_row_operand(right)? {
@@ -44824,7 +45000,7 @@ impl Interpreter {
         else {
             return Ok(());
         };
-        if let Some(offset) = Self::non_evaluating_array_offset(offset_expr)
+        if let Some(offset) = self.non_evaluating_row_offset(offset_expr)
             && (offset < 0 || usize::try_from(offset).is_ok_and(|row| row >= rows))
         {
             return Err(CustError::new(format!(
@@ -44872,7 +45048,7 @@ impl Interpreter {
         else {
             return Ok(None);
         };
-        let Some(offset) = Self::non_evaluating_array_offset(offset_expr) else {
+        let Some(offset) = self.non_evaluating_row_offset(offset_expr) else {
             return Ok(None);
         };
         let row = (row as i64)
@@ -44905,6 +45081,13 @@ impl Interpreter {
                 fields,
             } => {
                 let index = Self::non_evaluating_array_index(index)?;
+                if let Some(Value::Pointer { pointer, .. }) = self.find_variable(name) {
+                    let pointer = Self::non_evaluating_offset_struct_pointer(pointer, index)?;
+                    let (type_name, values) = self.find_struct_pointer_fields(&pointer).ok()?;
+                    return Self::nested_field_value(&type_name, values, fields)
+                        .ok()
+                        .and_then(|(_, field)| Self::non_evaluating_pointer_field_value(field));
+                }
                 self.non_evaluating_direct_field_pointer(name, Some(index), fields)
             }
             Expr::StructFieldArrayElementGet {
@@ -44941,10 +45124,245 @@ impl Interpreter {
         }
     }
 
+    fn non_evaluating_field_row_pointer_is_explicit(&self, expr: &Expr) -> CustResult<bool> {
+        let explicit = match expr {
+            Expr::StructGet { name, fields } => match self.find_variable(name) {
+                Some(Value::Struct {
+                    type_name,
+                    fields: values,
+                }) => Self::nested_field_value(type_name, values, fields)
+                    .ok()
+                    .is_some_and(|(_, field)| {
+                        matches!(
+                            field,
+                            StructFieldValue::Pointer {
+                                row_pointer_explicit: true,
+                                ..
+                            }
+                        )
+                    }),
+                _ => false,
+            },
+            Expr::StructElementGet {
+                name,
+                index,
+                fields,
+            } => {
+                let Some(index) = Self::non_evaluating_array_index(index) else {
+                    return Ok(false);
+                };
+                match self.find_variable(name) {
+                    Some(Value::StructArray {
+                        type_name,
+                        elements,
+                        ..
+                    }) => elements.get(index).is_some_and(|values| {
+                        Self::nested_field_value(type_name, values, fields)
+                            .ok()
+                            .is_some_and(|(_, field)| {
+                                matches!(
+                                    field,
+                                    StructFieldValue::Pointer {
+                                        row_pointer_explicit: true,
+                                        ..
+                                    }
+                                )
+                            })
+                    }),
+                    Some(Value::Pointer { pointer, .. }) => {
+                        let Some(pointer) =
+                            Self::non_evaluating_offset_struct_pointer(pointer, index)
+                        else {
+                            return Ok(false);
+                        };
+                        let Ok((type_name, values)) = self.find_struct_pointer_fields(&pointer)
+                        else {
+                            return Ok(false);
+                        };
+                        Self::nested_field_value(&type_name, values, fields)
+                            .ok()
+                            .is_some_and(|(_, field)| {
+                                matches!(
+                                    field,
+                                    StructFieldValue::Pointer {
+                                        row_pointer_explicit: true,
+                                        ..
+                                    }
+                                )
+                            })
+                    }
+                    _ => false,
+                }
+            }
+            Expr::StructFieldArrayElementGet {
+                name,
+                array_fields,
+                index,
+                fields,
+            } => {
+                let Some(index) = Self::non_evaluating_array_index(index) else {
+                    return Ok(false);
+                };
+                let Some(scope_id) = self.find_variable_scope_id(name) else {
+                    return Ok(false);
+                };
+                let Some(StructFieldValue::StructArray {
+                    type_name,
+                    elements,
+                    ..
+                }) = self
+                    .struct_field_by_scope(scope_id, name, None, array_fields)
+                    .ok()
+                else {
+                    return Ok(false);
+                };
+                let Some(element) = elements.get(index) else {
+                    return Ok(false);
+                };
+                Self::nested_field_value(type_name, element, fields)
+                    .ok()
+                    .is_some_and(|(_, field)| {
+                        matches!(
+                            field,
+                            StructFieldValue::Pointer {
+                                row_pointer_explicit: true,
+                                ..
+                            }
+                        )
+                    })
+            }
+            Expr::StructPtrGet { pointer, fields } => {
+                let Some(pointer) = self.non_evaluating_current_pointer_value(pointer) else {
+                    return Ok(false);
+                };
+                let Ok((type_name, values)) = self.find_struct_pointer_fields(&pointer) else {
+                    return Ok(false);
+                };
+                Self::nested_field_value(&type_name, values, fields)
+                    .ok()
+                    .is_some_and(|(_, field)| {
+                        matches!(
+                            field,
+                            StructFieldValue::Pointer {
+                                row_pointer_explicit: true,
+                                ..
+                            }
+                        )
+                    })
+            }
+            Expr::StructPtrArrayGet {
+                pointer,
+                fields,
+                index,
+            } => {
+                let Some(index) = Self::non_evaluating_array_index(index) else {
+                    return Ok(false);
+                };
+                let Some(pointer) = self.non_evaluating_current_pointer_value(pointer) else {
+                    return Ok(false);
+                };
+                let Some(pointer) = Self::non_evaluating_offset_struct_pointer(&pointer, index)
+                else {
+                    return Ok(false);
+                };
+                let Ok((type_name, values)) = self.find_struct_pointer_fields(&pointer) else {
+                    return Ok(false);
+                };
+                Self::nested_field_value(&type_name, values, fields)
+                    .ok()
+                    .is_some_and(|(_, field)| {
+                        matches!(
+                            field,
+                            StructFieldValue::Pointer {
+                                row_pointer_explicit: true,
+                                ..
+                            }
+                        )
+                    })
+            }
+            _ => false,
+        };
+        Ok(explicit)
+    }
+
+    fn memory_comma_left_is_inert(expr: &Expr) -> bool {
+        match expr {
+            Expr::Number(_)
+            | Expr::DoubleNumber(_)
+            | Expr::SizeOfType(_)
+            | Expr::SizeOfValue(_)
+            | Expr::AlignOfType(_) => true,
+            Expr::VoidCast(inner)
+            | Expr::Cast { expr: inner, .. }
+            | Expr::PointerCast { expr: inner, .. } => Self::memory_comma_left_is_inert(inner),
+            _ => false,
+        }
+    }
+
+    fn non_evaluating_scalar_row_element_type(&self, expr: &Expr) -> Option<CType> {
+        match expr {
+            Expr::Comma(_, right) => self.non_evaluating_scalar_row_element_type(right),
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                if let Some(selected) =
+                    self.memory_conditional_selected_branch(cond, then_expr, else_expr)
+                {
+                    self.non_evaluating_scalar_row_element_type(selected)
+                } else {
+                    let then_type = self.non_evaluating_scalar_row_element_type(then_expr);
+                    let else_type = self.non_evaluating_scalar_row_element_type(else_expr);
+                    match (then_type, else_type) {
+                        (Some(then_type), Some(else_type)) if then_type == else_type => {
+                            Some(then_type)
+                        }
+                        _ => None,
+                    }
+                }
+            }
+            Expr::GenericSelection { .. } => {
+                let selected = self.selected_generic_association(expr).ok()?;
+                self.non_evaluating_scalar_row_element_type(selected)
+            }
+            _ => self.array2d_indexed_row_element_type(expr),
+        }
+    }
+
     fn non_evaluating_explicit_row_pointer_value(
         &self,
         expr: &Expr,
     ) -> CustResult<Option<PointerValue>> {
+        if matches!(
+            expr,
+            Expr::PointerCast {
+                pointee: PointeeType::Scalar(_),
+                ..
+            }
+        ) {
+            return Ok(None);
+        }
+        if let Expr::Comma(left, right) = expr {
+            if !Self::memory_comma_left_is_inert(left) {
+                return Ok(None);
+            }
+            return self.non_evaluating_explicit_row_pointer_value(right);
+        }
+        if let Expr::Conditional {
+            cond,
+            then_expr,
+            else_expr,
+        } = expr
+            && let Some(selected) =
+                self.memory_conditional_selected_branch(cond, then_expr, else_expr)
+        {
+            return self.non_evaluating_explicit_row_pointer_value(selected);
+        }
+        if let Expr::GenericSelection { .. } = expr {
+            let selected = self.selected_generic_association(expr)?;
+            return self.non_evaluating_explicit_row_pointer_value(selected);
+        }
         if self.array2d_indexed_row_element_type(expr).is_some()
             && let Some((base, index)) = Self::array2d_indexed_row_base(expr)
         {
@@ -44973,10 +45391,21 @@ impl Interpreter {
             } else {
                 return Ok(None);
             };
+            // A selected row used as a one-dimensional array decays to a
+            // scalar element pointer; its arithmetic is byte/element offsets,
+            // not another two-dimensional row offset.
+            if self.non_evaluating_scalar_row_element_type(base).is_some() {
+                return Ok(None);
+            }
+            // A scalar/struct pointer cast changes the arithmetic element;
+            // it must not be interpreted as row-pointer arithmetic.
+            if matches!(base.as_ref(), Expr::PointerCast { .. }) {
+                return Ok(None);
+            }
             let Some(pointer) = self.non_evaluating_explicit_row_pointer_value(base)? else {
                 return Ok(None);
             };
-            let Some(offset) = Self::non_evaluating_array_offset(offset) else {
+            let Some(offset) = self.non_evaluating_row_offset(offset) else {
                 return Ok(None);
             };
             let offset = if subtract {
@@ -45453,6 +45882,21 @@ impl Interpreter {
         Self::validate_memory_operation_count(name, count, operation).map(Some)
     }
 
+    fn non_evaluating_memory_selected_expr<'a>(&self, expr: &'a Expr) -> Option<&'a Expr> {
+        match expr {
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => self.memory_conditional_selected_branch(cond, then_expr, else_expr),
+            Expr::GenericSelection { .. } => self.selected_generic_association(expr).ok(),
+            Expr::Comma(left, right) if Self::memory_comma_left_is_inert(left) => {
+                self.non_evaluating_memory_selected_expr(right)
+            }
+            _ => Some(expr),
+        }
+    }
+
     fn validate_non_evaluating_memory_count(
         &self,
         name: &str,
@@ -45465,23 +45909,53 @@ impl Interpreter {
         let Some(count) = self.non_evaluating_memory_count(name, operation, count_expr)? else {
             return Ok(());
         };
-        let pointer = self
-            .non_evaluating_direct_field_row_pointer(pointer_expr)?
-            .or_else(|| self.non_evaluating_current_pointer_value(pointer_expr));
+        // A preceding side effect in a non-evaluating comma makes live
+        // conditional/pointer provenance unreliable. Keep the established
+        // non-evaluation behavior instead of guessing from mutated state.
+        if self.non_evaluating_comma_side_effect.get() {
+            return Ok(());
+        }
+        let (row_pointer_expr, dereferenced_whole_array) = match pointer_expr {
+            Expr::Deref(inner) => (
+                inner.as_ref(),
+                self.memory_expr_is_direct_array_row(inner)
+                    || self.array2d_row_pointer_element_type(inner).is_some(),
+            ),
+            _ => (pointer_expr, false),
+        };
+        let pointer = match self.non_evaluating_explicit_row_pointer_value(row_pointer_expr)? {
+            Some(pointer) => Some(pointer),
+            None => self
+                .non_evaluating_direct_field_row_pointer(row_pointer_expr)?
+                .or_else(|| self.non_evaluating_current_pointer_value(row_pointer_expr)),
+        };
         let Some(pointer) = pointer else {
             return Ok(());
         };
-        // Byte-count checks are row-local only for explicit nonzero row
-        // selections. Row-zero/whole-object decay and one-dimensional pointers
-        // retain their existing behavior.
-        if !matches!(
-            &pointer,
-            PointerValue::Array2DRow { array, row, .. }
-                if *row > 0 && array.borrow().dimensions.is_some()
-        ) {
+        // Explicit row-zero selections have the same row-local capacity as
+        // nonzero selections. Bare two-dimensional arrays and fields retain
+        // their established whole-object decay behavior.
+        let metadata_expr = self
+            .non_evaluating_memory_selected_expr(row_pointer_expr)
+            .unwrap_or(row_pointer_expr);
+        let row_local_selection = match &pointer {
+            PointerValue::Array2DRow { array, row, .. } if array.borrow().dimensions.is_some() => {
+                *row > 0
+                    || dereferenced_whole_array
+                    || self.memory_initializer_is_explicit_row_pointer(metadata_expr)?
+                    || self.non_evaluating_field_row_pointer_is_explicit(metadata_expr)?
+            }
+            _ => false,
+        };
+        if !row_local_selection {
             return Ok(());
         }
-        let Some(storage) = self.memory_explicit_row_pointer_storage(pointer_expr, &pointer)?
+        let storage_expr = if dereferenced_whole_array {
+            pointer_expr
+        } else {
+            metadata_expr
+        };
+        let Some(storage) = self.memory_explicit_row_pointer_storage(storage_expr, &pointer)?
         else {
             return Ok(());
         };
@@ -46472,9 +46946,20 @@ impl Interpreter {
                 result?;
                 self.validate_nested_string_intrinsic_calls(index)?;
             }
-            Expr::Binary(left, _, right) | Expr::Comma(left, right) => {
+            Expr::Binary(left, _, right) => {
                 self.validate_nested_string_intrinsic_calls(left)?;
                 self.validate_nested_string_intrinsic_calls(right)?;
+            }
+            Expr::Comma(left, right) => {
+                self.validate_nested_string_intrinsic_calls(left)?;
+                let previous_side_effect = self.non_evaluating_comma_side_effect.get();
+                if !Self::memory_comma_left_is_inert(left) {
+                    self.non_evaluating_comma_side_effect.set(true);
+                }
+                let result = self.validate_nested_string_intrinsic_calls(right);
+                self.non_evaluating_comma_side_effect
+                    .set(previous_side_effect);
+                result?;
             }
         }
         Ok(())
@@ -49795,6 +50280,7 @@ impl Interpreter {
             const_variables,
             qualified_pointer_variables: HashSet::new(),
             array2d_pointer_types: HashMap::new(),
+            array2d_row_pointer_explicit: HashSet::new(),
             struct_array_2d_aliases: HashMap::new(),
             struct_array_2d_pointee_const: HashSet::new(),
             extern_row_pointer_arrays: HashSet::new(),
@@ -56734,6 +57220,61 @@ impl Interpreter {
             .insert(name.to_string(), (elem_type, columns));
     }
 
+    fn mark_current_array2d_row_pointer_explicit(&mut self, name: &str, explicit: bool) {
+        self.mark_array2d_row_pointer_explicit(name, explicit);
+    }
+
+    fn mark_array2d_row_pointer_explicit(&mut self, name: &str, explicit: bool) {
+        for index in (0..self.scopes.len()).rev() {
+            if self.scopes[index].extern_row_pointer_arrays.contains(name) {
+                if let Some(global) = self.scopes.first_mut() {
+                    if explicit {
+                        global.array2d_row_pointer_explicit.insert(name.to_string());
+                    } else {
+                        global.array2d_row_pointer_explicit.remove(name);
+                    }
+                }
+                return;
+            }
+            let scope = &mut self.scopes[index];
+            if let Some(id) = scope.static_local_ids.get(name).copied() {
+                if let Some(storage) = self.static_locals.get_mut(&id) {
+                    storage.row_pointer_explicit = explicit;
+                }
+                return;
+            }
+            if scope.values.contains_key(name) || scope.enum_constants.contains_key(name) {
+                if explicit {
+                    scope.array2d_row_pointer_explicit.insert(name.to_string());
+                } else {
+                    scope.array2d_row_pointer_explicit.remove(name);
+                }
+                return;
+            }
+        }
+    }
+
+    fn array2d_row_pointer_is_explicit(&self, name: &str) -> bool {
+        for scope in self.scopes.iter().rev() {
+            if scope.extern_row_pointer_arrays.contains(name) {
+                return self
+                    .scopes
+                    .first()
+                    .is_some_and(|global| global.array2d_row_pointer_explicit.contains(name));
+            }
+            if let Some(id) = scope.static_local_ids.get(name) {
+                return self
+                    .static_locals
+                    .get(id)
+                    .is_some_and(|storage| storage.row_pointer_explicit);
+            }
+            if scope.values.contains_key(name) || scope.enum_constants.contains_key(name) {
+                return scope.array2d_row_pointer_explicit.contains(name);
+            }
+        }
+        false
+    }
+
     fn mark_current_aggregate_row_pointer_type(&mut self, name: &str, columns: usize) {
         let key = format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{name}");
         self.scopes
@@ -57869,6 +58410,7 @@ impl Interpreter {
                 ty: pointee.clone(),
                 is_const: field.is_const,
                 points_to_const: field.points_to_const,
+                row_pointer_explicit: false,
             }),
         }
     }
@@ -58212,7 +58754,11 @@ impl Interpreter {
             }
             (
                 StructFieldType::Pointer(_),
-                StructFieldValue::Pointer { pointer, .. },
+                StructFieldValue::Pointer {
+                    pointer,
+                    row_pointer_explicit,
+                    ..
+                },
                 StructInitializer::Expr(expr),
             ) => {
                 self.ensure_pointer_conversion_preserves_const(field.points_to_const, expr)?;
@@ -58227,13 +58773,15 @@ impl Interpreter {
                     };
                     let actual_type = self.non_evaluating_generic_selection_type(expr, &[])?;
                     self.validate_non_evaluating_assignment_type(&target_type, &actual_type, expr)?;
-                    let assigned = self.eval_pointer(expr)?;
+                    let (assigned, explicit_row) = self.eval_pointer_tracked(expr)?;
                     let assigned = self.attach_array_pointer_owner(assigned);
                     self.ensure_two_dimensional_row_pointer_type_matches(
                         *elem_type, columns, &assigned,
                     )?;
+                    *row_pointer_explicit = explicit_row;
                     *pointer = assigned;
                 } else {
+                    *row_pointer_explicit = false;
                     if self.expr_is_unsupported_double_pointer(expr) {
                         return Err(CustError::new("double pointers are not supported"));
                     }
@@ -58913,6 +59461,7 @@ impl Interpreter {
         name: &str,
         path: &[String],
         value: PointerValue,
+        explicit_row: bool,
     ) -> CustResult<()> {
         self.ensure_variable_mutable(name)?;
         if let Some(Value::Struct { type_name, .. }) = self.find_variable(name)
@@ -58924,6 +59473,7 @@ impl Interpreter {
             )));
         }
         let row_metadata = self.direct_row_pointer_field_metadata(name, path)?;
+        let row_pointer_field = row_metadata.is_some();
         let mut value = self.attach_array_pointer_owner(value);
         if let Some((expected_type, expected_columns)) = row_metadata {
             self.ensure_two_dimensional_row_pointer_type_matches(
@@ -58949,8 +59499,13 @@ impl Interpreter {
                     | StructFieldValue::PointerOutput { .. } => Err(CustError::new(
                         "pointer output field used as ordinary pointer",
                     )),
-                    StructFieldValue::Pointer { pointer, .. } => {
+                    StructFieldValue::Pointer {
+                        pointer,
+                        row_pointer_explicit,
+                        ..
+                    } => {
                         *pointer = value;
+                        *row_pointer_explicit = row_pointer_field && explicit_row;
                         Ok(())
                     }
                     StructFieldValue::Scalar { .. } => Err(CustError::new(format!(
@@ -59036,8 +59591,16 @@ impl Interpreter {
             )));
         }
         let current = self.read_direct_struct_pointer_field(name, path)?;
+        let current_explicit =
+            self.non_evaluating_field_row_pointer_is_explicit(&Expr::StructGet {
+                name: name.to_string(),
+                fields: path.to_vec(),
+            })?;
         let updated = self.offset_array_pointer(&current, offset)?;
-        self.assign_direct_struct_pointer_field(name, path, updated.clone())?;
+        let explicit_row = current_explicit
+            || (offset != 0 && matches!(current, PointerValue::Array2DRow { .. }))
+            || matches!(&updated, PointerValue::Array2DRow { row, .. } if *row != 0);
+        self.assign_direct_struct_pointer_field(name, path, updated.clone(), explicit_row)?;
         Ok((current, updated))
     }
 
@@ -61343,6 +61906,7 @@ impl Interpreter {
         pointer: &PointerValue,
         path: &[String],
         value: PointerValue,
+        explicit_row: bool,
     ) -> CustResult<()> {
         self.ensure_struct_pointer_target_mutable(pointer)?;
         let mut value = self.attach_array_pointer_owner(value);
@@ -61355,6 +61919,7 @@ impl Interpreter {
             )));
         }
         let row_metadata = self.row_pointer_field_metadata_for_type(&type_name, path)?;
+        let row_pointer_field = row_metadata.is_some();
         if let Some((expected_type, expected_columns)) = row_metadata {
             self.ensure_two_dimensional_row_pointer_type_matches(
                 expected_type,
@@ -61378,8 +61943,13 @@ impl Interpreter {
             | StructFieldValue::PointerOutput { .. } => Err(CustError::new(
                 "pointer output field used as ordinary pointer",
             )),
-            StructFieldValue::Pointer { pointer, .. } => {
+            StructFieldValue::Pointer {
+                pointer,
+                row_pointer_explicit,
+                ..
+            } => {
                 *pointer = value;
+                *row_pointer_explicit = row_pointer_field && explicit_row;
                 Ok(())
             }
             StructFieldValue::Scalar { .. } => Err(CustError::new(format!(
@@ -61408,8 +61978,25 @@ impl Interpreter {
         offset: i64,
     ) -> CustResult<(PointerValue, PointerValue)> {
         let current = self.read_struct_pointer_pointer_field(pointer, path)?;
+        let current_explicit = {
+            let (type_name, fields) = self.find_struct_pointer_fields(pointer)?;
+            Self::nested_field_value(&type_name, fields, path)
+                .ok()
+                .is_some_and(|(_, field)| {
+                    matches!(
+                        field,
+                        StructFieldValue::Pointer {
+                            row_pointer_explicit: true,
+                            ..
+                        }
+                    )
+                })
+        };
         let updated = self.offset_array_pointer(&current, offset)?;
-        self.assign_struct_pointer_pointer_field(pointer, path, updated.clone())?;
+        let explicit_row = current_explicit
+            || (offset != 0 && matches!(current, PointerValue::Array2DRow { .. }))
+            || matches!(&updated, PointerValue::Array2DRow { row, .. } if *row != 0);
+        self.assign_struct_pointer_pointer_field(pointer, path, updated.clone(), explicit_row)?;
         Ok((current, updated))
     }
 
@@ -62034,6 +62621,44 @@ impl Interpreter {
         Err(CustError::new(format!("undefined variable '{name}'")))
     }
 
+    fn eval_pointer_tracked(&mut self, expr: &Expr) -> CustResult<(PointerValue, bool)> {
+        match expr {
+            Expr::GenericSelection { .. } => self
+                .eval_selected_generic(expr, |interpreter, selected| {
+                    interpreter.eval_pointer_tracked(selected)
+                }),
+            Expr::Conditional {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                self.validate_double_conditional_expression(expr)?;
+                self.sizeof_expr(then_expr)?;
+                self.sizeof_expr(else_expr)?;
+                let selected = if self.eval_truthy(cond)? {
+                    then_expr
+                } else {
+                    else_expr
+                };
+                self.eval_pointer_tracked(selected)
+            }
+            Expr::Comma(left, right) => {
+                self.eval_discard(left)?;
+                self.eval_pointer_tracked(right)
+            }
+            Expr::Assign { value, .. } => {
+                let pointer = self.eval_pointer(expr)?;
+                let explicit = self.memory_initializer_is_explicit_row_pointer(value)?;
+                Ok((pointer, explicit))
+            }
+            _ => {
+                let pointer = self.eval_pointer(expr)?;
+                let explicit = self.memory_initializer_is_explicit_row_pointer(expr)?;
+                Ok((pointer, explicit))
+            }
+        }
+    }
+
     fn eval_pointer(&mut self, expr: &Expr) -> CustResult<PointerValue> {
         self.validate_row_pointer_assignment_source(expr)?;
         if let Some(error) = self.output_field_array_boundary(expr, &[])? {
@@ -62557,8 +63182,13 @@ impl Interpreter {
                     if row_metadata.is_none() {
                         self.ensure_pointer_expr_type_matches(&expected_ty, value)?;
                     }
-                    let pointer = self.eval_pointer(value)?;
-                    self.assign_struct_pointer_pointer_field(&target, fields, pointer.clone())?;
+                    let (pointer, explicit_row) = self.eval_pointer_tracked(value)?;
+                    self.assign_struct_pointer_pointer_field(
+                        &target,
+                        fields,
+                        pointer.clone(),
+                        explicit_row,
+                    )?;
                     return Ok(pointer);
                 }
                 let (_, expected_ty, is_const, points_to_const) =
@@ -62683,7 +63313,7 @@ impl Interpreter {
                     if self.array2d_pointer_variable_type(name).is_none() {
                         self.ensure_pointer_expr_type_matches(&ty, value)?;
                     }
-                    let pointer = self.eval_pointer(value)?;
+                    let (pointer, explicit_row) = self.eval_pointer_tracked(value)?;
                     let pointer = self.attach_array_pointer_owner(pointer);
                     let pointer = if let Some((elem_type, columns)) =
                         self.array2d_pointer_variable_type(name)
@@ -62703,6 +63333,7 @@ impl Interpreter {
                     {
                         *slot = pointer.clone();
                     }
+                    self.mark_array2d_row_pointer_explicit(name, explicit_row);
                     Ok(pointer)
                 }
                 Some(Value::Scalar { .. }) => Err(CustError::new(format!(
@@ -62869,8 +63500,13 @@ impl Interpreter {
                 {
                     self.ensure_pointer_expr_type_matches(&expected_ty, value)?;
                 }
-                let pointer = self.eval_pointer(value)?;
-                self.assign_direct_struct_pointer_field(name, fields, pointer.clone())?;
+                let (pointer, explicit_row) = self.eval_pointer_tracked(value)?;
+                self.assign_direct_struct_pointer_field(
+                    name,
+                    fields,
+                    pointer.clone(),
+                    explicit_row,
+                )?;
                 Ok(pointer)
             }
             Expr::StructPtrSet {
@@ -62906,11 +63542,12 @@ impl Interpreter {
                 let target_points_to_const =
                     self.struct_pointer_pointer_field_points_to_const(&target_pointer, fields)?;
                 self.ensure_pointer_conversion_preserves_const(target_points_to_const, value)?;
-                let value_pointer = self.eval_pointer(value)?;
+                let (value_pointer, explicit_row) = self.eval_pointer_tracked(value)?;
                 self.assign_struct_pointer_pointer_field(
                     &target_pointer,
                     fields,
                     value_pointer.clone(),
+                    explicit_row,
                 )?;
                 Ok(value_pointer)
             }
@@ -62945,13 +63582,14 @@ impl Interpreter {
                 if row_metadata.is_none() {
                     self.ensure_pointer_expr_type_matches(&expected_ty, value)?;
                 }
-                let value_pointer = self.eval_pointer(value)?;
+                let (value_pointer, explicit_row) = self.eval_pointer_tracked(value)?;
                 let target_pointer =
                     self.struct_field_array_element_assignment_pointer(name, array_fields, index)?;
                 self.assign_struct_pointer_pointer_field(
                     &target_pointer,
                     fields,
                     value_pointer.clone(),
+                    explicit_row,
                 )?;
                 Ok(value_pointer)
             }
@@ -62979,12 +63617,13 @@ impl Interpreter {
                 if row_metadata.is_none() {
                     self.ensure_pointer_expr_type_matches(&expected_ty, value)?;
                 }
-                let value_pointer = self.eval_pointer(value)?;
+                let (value_pointer, explicit_row) = self.eval_pointer_tracked(value)?;
                 let element_pointer = self.find_struct_element_assignment_pointer(name, index)?;
                 self.assign_struct_pointer_pointer_field(
                     &element_pointer,
                     fields,
                     value_pointer.clone(),
+                    explicit_row,
                 )?;
                 Ok(value_pointer)
             }
@@ -63140,6 +63779,9 @@ impl Interpreter {
                 };
                 let offset = self.eval_pointer_offset(value)?;
                 self.ensure_variable_mutable(name)?;
+                let current_explicit_row = self.array2d_row_pointer_is_explicit(name);
+                let current_explicit_row = current_explicit_row
+                    || (offset != 0 && matches!(pointer, PointerValue::Array2DRow { .. }));
                 let pointer = match op {
                     CompoundOp::Add => self.offset_array_pointer(&pointer, offset)?,
                     CompoundOp::Sub => {
@@ -63159,6 +63801,13 @@ impl Interpreter {
                 };
                 if let Some(Value::Pointer { pointer: slot, .. }) = self.find_variable_mut(name) {
                     *slot = pointer.clone();
+                }
+                if self.array2d_pointer_variable_type(name).is_some()
+                    || matches!(pointer, PointerValue::Array2DRow { .. })
+                {
+                    let explicit_row = current_explicit_row
+                        || matches!(&pointer, PointerValue::Array2DRow { row, .. } if *row != 0);
+                    self.mark_array2d_row_pointer_explicit(name, explicit_row);
                 }
                 Ok(pointer)
             }
@@ -63308,10 +63957,19 @@ impl Interpreter {
                         IncrementOp::Inc => 1,
                         IncrementOp::Dec => -1,
                     };
+                    let current_explicit_row = self.array2d_row_pointer_is_explicit(name)
+                        || matches!(&pointer, PointerValue::Array2DRow { .. });
                     let updated = self.offset_array_pointer(&pointer, offset)?;
                     if let Some(Value::Pointer { pointer: slot, .. }) = self.find_variable_mut(name)
                     {
                         *slot = updated.clone();
+                    }
+                    if self.array2d_pointer_variable_type(name).is_some()
+                        || matches!(&updated, PointerValue::Array2DRow { .. })
+                    {
+                        let explicit_row = current_explicit_row
+                            || matches!(&updated, PointerValue::Array2DRow { row, .. } if *row != 0);
+                        self.mark_array2d_row_pointer_explicit(name, explicit_row);
                     }
                     if *prefix { Ok(updated) } else { Ok(pointer) }
                 }
@@ -68288,6 +68946,7 @@ impl Interpreter {
                         ty,
                         is_const,
                         points_to_const,
+                        ..
                     } => Ok((
                         pointer.clone(),
                         ty.clone(),
@@ -71430,29 +72089,38 @@ impl Interpreter {
                 Expr::Conditional { .. } => self.sizeof_conditional_expr(expr),
                 Expr::Comma(left, right) => {
                     self.validate_non_evaluating_discard_expr(left)?;
-                    let size = self.sizeof_expr(right)?;
-                    let right_type = self.non_evaluating_generic_selection_type(right, &[])?;
-                    Ok(
-                        if matches!(right_type, DeclType::Array2DPointer { .. })
-                            || matches!(
-                                right.as_ref(),
-                                Expr::StructElementArrayGet { fields, .. }
-                                | Expr::StructPtrArrayGet { fields, .. }
-                                | Expr::StructPtrGet { fields, .. }
-                                | Expr::StructFieldArrayElementGet { fields, .. }
-                                    if fields.len() == 1 && fields[0] == ROW_POINTER_ARRAY_FIELD
-                            )
-                            || (self.is_aggregate_double_array_field_index_base(right)
-                                && matches!(
-                                    self.pointer_expr_pointee_type(right),
-                                    Ok(Some(PointeeType::Scalar(CType::Double)))
-                                ))
-                        {
-                            POINTER_SIZE
-                        } else {
-                            size
-                        },
-                    )
+                    let previous_side_effect = self.non_evaluating_comma_side_effect.get();
+                    if !Self::memory_comma_left_is_inert(left) {
+                        self.non_evaluating_comma_side_effect.set(true);
+                    }
+                    let result = (|| {
+                        let size = self.sizeof_expr(right)?;
+                        let right_type = self.non_evaluating_generic_selection_type(right, &[])?;
+                        Ok(
+                            if matches!(right_type, DeclType::Array2DPointer { .. })
+                                || matches!(
+                                    right.as_ref(),
+                                    Expr::StructElementArrayGet { fields, .. }
+                                    | Expr::StructPtrArrayGet { fields, .. }
+                                    | Expr::StructPtrGet { fields, .. }
+                                    | Expr::StructFieldArrayElementGet { fields, .. }
+                                        if fields.len() == 1 && fields[0] == ROW_POINTER_ARRAY_FIELD
+                                )
+                                || (self.is_aggregate_double_array_field_index_base(right)
+                                    && matches!(
+                                        self.pointer_expr_pointee_type(right),
+                                        Ok(Some(PointeeType::Scalar(CType::Double)))
+                                    ))
+                            {
+                                POINTER_SIZE
+                            } else {
+                                size
+                            },
+                        )
+                    })();
+                    self.non_evaluating_comma_side_effect
+                        .set(previous_side_effect);
+                    result
                 }
             }
         })();
@@ -75303,6 +75971,17 @@ impl Interpreter {
             let scope_id = self.next_scope_id;
             self.next_scope_id += 1;
             self.live_scope_ids.insert(scope_id);
+            let row_pointer_explicit = match decl {
+                Stmt::Array2DPointerDecl { expr, .. } => {
+                    self.memory_initializer_is_explicit_row_pointer(expr)?
+                }
+                Stmt::PointerDecl {
+                    row_columns: Some(_),
+                    expr,
+                    ..
+                } => self.memory_initializer_is_explicit_row_pointer(expr)?,
+                _ => false,
+            };
             self.static_locals.insert(
                 id,
                 StaticLocalStorage {
@@ -75311,6 +75990,7 @@ impl Interpreter {
                     value,
                     is_const,
                     pointer_is_qualified,
+                    row_pointer_explicit,
                     character_pointer_output,
                     character_pointer_output_array,
                 },
@@ -75517,7 +76197,11 @@ impl Interpreter {
                 if row_columns.is_none() {
                     self.ensure_pointer_expr_type_matches(ty, expr)?;
                 }
-                let pointer = self.eval_pointer(expr)?;
+                let (pointer, explicit_row) = if row_columns.is_some() {
+                    self.eval_pointer_tracked(expr)?
+                } else {
+                    (self.eval_pointer(expr)?, false)
+                };
                 let pointer = if row_columns.is_some() {
                     pointer
                 } else {
@@ -75545,6 +76229,7 @@ impl Interpreter {
                 );
                 if let Some(columns) = row_columns {
                     self.mark_current_aggregate_row_pointer_type(name, columns.get());
+                    self.mark_current_array2d_row_pointer_explicit(name, explicit_row);
                 }
                 if *is_const {
                     self.mark_current_variable_const(name);
@@ -75621,7 +76306,7 @@ impl Interpreter {
                 points_to_const,
             } => {
                 self.ensure_pointer_conversion_preserves_const(*points_to_const, expr)?;
-                let pointer = self.eval_pointer(expr)?;
+                let (pointer, explicit_row) = self.eval_pointer_tracked(expr)?;
                 let pointer = self.coerce_object_byte_row_pointer(*elem_type, *columns, pointer)?;
                 self.ensure_two_dimensional_row_pointer_type_matches(
                     *elem_type, *columns, &pointer,
@@ -75640,6 +76325,7 @@ impl Interpreter {
                     },
                 );
                 self.mark_current_array2d_pointer_type(name, *elem_type, *columns);
+                self.mark_current_array2d_row_pointer_explicit(name, explicit_row);
                 if *is_const {
                     self.mark_current_variable_const(name);
                 }
@@ -75789,7 +76475,7 @@ impl Interpreter {
                         {
                             self.ensure_pointer_expr_type_matches(&ty, expr)?;
                         }
-                        let pointer = self.eval_pointer(expr)?;
+                        let (pointer, explicit_row) = self.eval_pointer_tracked(expr)?;
                         let pointer = self.attach_array_pointer_owner(pointer);
                         let pointer = if let Some(columns) =
                             self.aggregate_row_pointer_variable_columns(name)
@@ -75814,6 +76500,7 @@ impl Interpreter {
                         {
                             *slot = pointer;
                         }
+                        self.mark_array2d_row_pointer_explicit(name, explicit_row);
                         Ok(ExecFlow::None)
                     }
                     Some(Value::Array(_)) => Err(CustError::new(format!(
@@ -75973,8 +76660,8 @@ impl Interpreter {
                     if row_metadata.is_none() && self.expr_is_unsupported_double_pointer(value) {
                         return Err(CustError::new("double pointers are not supported"));
                     }
-                    let pointer = self.eval_pointer(value)?;
-                    self.assign_direct_struct_pointer_field(name, fields, pointer)?;
+                    let (pointer, explicit_row) = self.eval_pointer_tracked(value)?;
+                    self.assign_direct_struct_pointer_field(name, fields, pointer, explicit_row)?;
                 } else if match self.find_variable(name) {
                     Some(Value::Struct { type_name, .. }) => matches!(
                         self.aggregate_type_field_metadata(type_name, fields)?,

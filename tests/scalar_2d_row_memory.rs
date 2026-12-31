@@ -323,6 +323,726 @@ fn explicit_saved_rows_reject_constant_overcount_in_sizeof() {
 }
 
 #[test]
+fn non_evaluating_memory_calls_reject_constant_row_zero_overcount() {
+    let cases = [
+        (
+            "direct addition",
+            "int values[2][2] = {{1, 2}, {3, 4}};",
+            "values + 0",
+            "sizeof(values)",
+        ),
+        (
+            "direct subscript",
+            "int values[2][2] = {{1, 2}, {3, 4}};",
+            "values[0]",
+            "sizeof(values)",
+        ),
+        (
+            "aggregate field addition",
+            "struct Box { int values[2][2]; }; struct Box box = {{{1, 2}, {3, 4}}};",
+            "box.values + 0",
+            "sizeof(box.values)",
+        ),
+        (
+            "aggregate field subscript",
+            "struct Box { int values[2][2]; }; struct Box box = {{{1, 2}, {3, 4}}};",
+            "box.values[0]",
+            "sizeof(box.values)",
+        ),
+        (
+            "saved direct row",
+            "int values[2][2] = {{1, 2}, {3, 4}}; int (*saved)[2] = values + 0;",
+            "saved",
+            "sizeof(values)",
+        ),
+        (
+            "saved field row",
+            "struct Box { int values[2][2]; }; struct Box box = {{{1, 2}, {3, 4}}}; int (*saved)[2] = box.values + 0;",
+            "saved",
+            "sizeof(box.values)",
+        ),
+    ];
+    for (label, declarations, pointer, count) in cases {
+        let source = format!(
+            "void *memset(void *, int, unsigned long int); int main(void) {{ {declarations} return sizeof(memset({pointer}, 0, {count})) == sizeof(void *) ? 0 : 1; }}"
+        );
+        let error = interpret(&source).expect_err(label).to_string();
+        assert!(
+            error.contains("requires 32 bytes, but only 16 bytes are available"),
+            "{label}: {error}"
+        );
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_row_zero_reassignment() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    int (*saved)[2] = values;
+    saved = values + 0;
+    return sizeof(memset(saved, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("explicit row reassignment must be row-local")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    int (*saved)[2] = values + 0;
+    saved = values;
+    return sizeof(memset(saved, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_row_zero_parameters() {
+    let explicit = r#"
+void *memset(void *, int, unsigned long int);
+int check(int (*row)[2]) {
+    return sizeof(memset(row, 0, 32)) == sizeof(void *) ? 0 : 1;
+}
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    return check(values + 0);
+}
+"#;
+    let error = interpret(explicit)
+        .expect_err("explicit row parameter must be row-local")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+
+    let whole = r#"
+void *memset(void *, int, unsigned long int);
+int check(int (*row)[2]) {
+    return sizeof(memset(row, 0, 32)) == sizeof(void *) ? 0 : 1;
+}
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    return check(values);
+}
+"#;
+    assert_eq!(interpret(whole), Ok(0));
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_typedef_and_static_row_zero() {
+    let typedef_row = r#"
+void *memset(void *, int, unsigned long int);
+typedef int Row[2];
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    Row *saved = values + 0;
+    return sizeof(memset(saved, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(typedef_row)
+        .expect_err("typedef row pointer must retain explicit row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+
+    let static_row = r#"
+void *memset(void *, int, unsigned long int);
+int values[2][2] = {{1, 2}, {3, 4}};
+int main(void) {
+    static int (*saved)[2] = values + 0;
+    return sizeof(memset(saved, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(static_row)
+        .expect_err("static row pointer must retain explicit row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_row_zero_assignment_expression() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    int (*saved)[2] = values;
+    (void)(saved = values + 0);
+    return sizeof(memset(saved, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("row assignment expression must retain explicit row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_field_row_zero() {
+    let explicit = r#"
+void *memset(void *, int, unsigned long int);
+struct View { int (*row)[2]; };
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    struct View view = {values + 0};
+    return sizeof(memset(view.row, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(explicit)
+        .expect_err("field-stored explicit row must be row-local")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+
+    let whole = r#"
+void *memset(void *, int, unsigned long int);
+struct View { int (*row)[2]; };
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    struct View view = {values};
+    return sizeof(memset(view.row, 0, sizeof(values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(whole), Ok(0));
+}
+
+#[test]
+fn compound_pointer_updates_preserve_row_provenance() {
+    let cases = [
+        ("values", "v.row += 0;", false),
+        ("values + 0", "v.row += 0;", true),
+        ("values", "v.row += 1;", true),
+    ];
+    for (initial, update, expect_error) in cases {
+        let source = r#"void *memset(void *, int, unsigned long int); typedef int Row[2]; struct View { Row *row; }; int main(void) { int values[2][2] = {{1, 2}, {3, 4}}; struct View v = {INITIAL}; UPDATE return sizeof(memset(v.row, 0, 32)) == sizeof(void *) ? 0 : 1; }"#;
+        let source = source.replace("INITIAL", initial).replace("UPDATE", update);
+        let result = interpret(&source);
+        if expect_error {
+            let error = result.expect_err("compound row selection").to_string();
+            assert!(
+                error.contains("requires 32 bytes, but only 16 bytes are available"),
+                "{error}"
+            );
+        } else {
+            assert_eq!(result, Ok(0), "{source}");
+        }
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_row_address_initializer() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct Box { int values[2][2]; };
+int main(void) {
+    struct Box box = {{{1, 2}, {3, 4}}};
+    int (*row)[2] = &box.values[0];
+    return sizeof(memset(row, 0, sizeof(box.values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("row address initializer")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_struct_array_field_row_zero() {
+    for (initial, expect_error) in [("values + 0", true), ("values", false)] {
+        let source = r#"void *memset(void *, int, unsigned long int); typedef int Row[2]; struct View { Row *row; }; struct Holder { struct View views[1]; }; int main(void) { int values[2][2] = {{1, 2}, {3, 4}}; struct Holder holder = {{{INITIAL}}}; return sizeof(memset(holder.views[0].row, 0, sizeof(values))) == sizeof(void *) ? 0 : 1; }"#;
+        let source = source.replace("INITIAL", initial);
+        let result = interpret(&source);
+        if expect_error {
+            let error = result.expect_err("struct array field row-zero").to_string();
+            assert!(
+                error.contains("requires 32 bytes, but only 16 bytes are available"),
+                "{error}"
+            );
+        } else {
+            assert_eq!(result, Ok(0), "{source}");
+        }
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_dereferenced_row_zero() {
+    let cases = [("", "*(values + 0)"), ("Row *row = values + 0;", "*(row)")];
+    for (declaration, argument) in cases {
+        let source = format!(
+            "void *memset(void *, int, unsigned long int); typedef int Row[2]; int main(void) {{ int values[2][2] = {{{{1, 2}}, {{3, 4}}}}; {declaration} return sizeof(memset({argument}, 0, sizeof(values))) == sizeof(void *) ? 0 : 1; }}"
+        );
+        let error = interpret(&source)
+            .expect_err("dereferenced row-zero argument")
+            .to_string();
+        assert!(
+            error.contains("requires 32 bytes, but only 16 bytes are available"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_comma_assignment_result() {
+    let cases = [
+        ("box.values + 0", "box.values", false),
+        ("values", "box.values + 0", true),
+    ];
+    for (initial, assigned, expect_error) in cases {
+        let source = format!(
+            "void *memset(void *, int, unsigned long int); typedef int Row[2]; struct Box {{ int values[2][2]; }}; int main(void) {{ int values[2][2] = {{{{1, 2}}, {{3, 4}}}}; struct Box box = {{{{{{1, 2}}, {{3, 4}}}}}}; Row *a = {initial}; Row *b = (a = {assigned}, a); return sizeof(memset(b, 0, sizeof(box.values))) == sizeof(void *) ? 0 : 1; }}"
+        );
+        let result = interpret(&source);
+        if expect_error {
+            let error = result.expect_err("explicit comma result").to_string();
+            assert!(
+                error.contains("requires 32 bytes, but only 16 bytes are available"),
+                "{error}"
+            );
+        } else {
+            assert_eq!(result, Ok(0), "{source}");
+        }
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_scalar_union_fields() {
+    let cases = [
+        "return sizeof(memset(u.data, 0, sizeof(int))) == sizeof(void *) ? 0 : 1;",
+        "(void)memset(u.data, 0, sizeof(int)); return 0;",
+    ];
+    for body in cases {
+        let source = format!(
+            "void *memset(void *, int, unsigned long int); int values[2][2] = {{{{1, 2}}, {{3, 4}}}}; union U {{ int *data; }}; int main(void) {{ union U u; u.data = values[0]; {body} }}"
+        );
+        assert_eq!(interpret(&source), Ok(0), "{source}");
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_scalar_pointer_casts() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int values[2][2] = {{1, 2}, {3, 4}};
+    int (*p)[2] = values + 1;
+    return sizeof(memset((int *)p + 1, 0, sizeof(int))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_field_row_read_routes() {
+    let routes = [
+        ("direct", "view.row", ""),
+        ("arrow", "slot->row", "struct View *slot = &view;"),
+        ("pointer array", "slot[0].row", "struct View *slot = &view;"),
+        (
+            "struct element",
+            "views[0].row",
+            "struct View views[1] = {{INITIAL}};",
+        ),
+    ];
+    for (route, pointer, extra) in routes {
+        for (initial, expect_error) in [("values + 0", true), ("values", false)] {
+            let extra = extra.replace("INITIAL", initial);
+            let source = format!(
+                "void *memset(void *, int, unsigned long int); struct View {{ int (*row)[2]; }}; int main(void) {{ int values[2][2] = {{{{1, 2}}, {{3, 4}}}}; struct View view = {{{initial}}}; {extra} return sizeof(memset({pointer}, 0, sizeof(values))) == sizeof(void *) ? 0 : 1; }}"
+            );
+            let result = interpret(&source);
+            if expect_error {
+                let error = result
+                    .expect_err(&format!("{route} explicit row"))
+                    .to_string();
+                assert!(
+                    error.contains("requires 32 bytes, but only 16 bytes are available"),
+                    "{route}: {error}"
+                );
+            } else {
+                assert_eq!(result, Ok(0), "{route} whole row: {source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_field_row_assignment() {
+    let cases = [
+        (
+            "direct explicit to whole",
+            "values + 0",
+            "view.row = values;",
+            false,
+        ),
+        (
+            "direct whole to explicit",
+            "values",
+            "view.row = values + 0;",
+            true,
+        ),
+        (
+            "arrow explicit to whole",
+            "values + 0",
+            "slot->row = values;",
+            false,
+        ),
+        (
+            "arrow whole to explicit",
+            "values",
+            "slot->row = values + 0;",
+            true,
+        ),
+    ];
+    for (label, initial, assignment, expect_error) in cases {
+        let source = format!(
+            "void *memset(void *, int, unsigned long int); struct View {{ int (*row)[2]; }}; int main(void) {{ int values[2][2] = {{{{1, 2}}, {{3, 4}}}}; struct View view = {{{initial}}}; struct View *slot = &view; {assignment} return sizeof(memset(view.row, 0, sizeof(values))) == sizeof(void *) ? 0 : 1; }}"
+        );
+        let result = interpret(&source);
+        if expect_error {
+            let error = result.expect_err(label).to_string();
+            assert!(
+                error.contains("requires 32 bytes, but only 16 bytes are available"),
+                "{label}: {error}"
+            );
+        } else {
+            assert_eq!(result, Ok(0), "{label}: {source}");
+        }
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_field_row_through_copies() {
+    let cases = [
+        (
+            "explicit initializer",
+            "values + 0",
+            "struct View copy = {view.row};",
+            true,
+        ),
+        (
+            "whole initializer",
+            "values",
+            "struct View copy = {view.row};",
+            false,
+        ),
+        (
+            "explicit assignment",
+            "values + 0",
+            "struct View copy = {values}; copy = view;",
+            true,
+        ),
+        (
+            "whole assignment",
+            "values",
+            "struct View copy = {values + 0}; copy = view;",
+            false,
+        ),
+    ];
+    for (label, initial, copy, expect_error) in cases {
+        let source = format!(
+            "void *memset(void *, int, unsigned long int); struct View {{ int (*row)[2]; }}; int main(void) {{ int values[2][2] = {{{{1, 2}}, {{3, 4}}}}; struct View view = {{{initial}}}; {copy} return sizeof(memset(copy.row, 0, sizeof(values))) == sizeof(void *) ? 0 : 1; }}"
+        );
+        let result = interpret(&source);
+        if expect_error {
+            let error = result.expect_err(label).to_string();
+            assert!(
+                error.contains("requires 32 bytes, but only 16 bytes are available"),
+                "{label}: {error}"
+            );
+        } else {
+            assert_eq!(result, Ok(0), "{label}: {source}");
+        }
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_whole_object_decay() {
+    let cases = [
+        (
+            "direct whole object",
+            "int values[2][2] = {{1, 2}, {3, 4}};",
+            "values",
+            "sizeof(values)",
+        ),
+        (
+            "aggregate field whole object",
+            "struct Box { int values[2][2]; }; struct Box box = {{{1, 2}, {3, 4}}};",
+            "box.values",
+            "sizeof(box.values)",
+        ),
+    ];
+    for (label, declarations, pointer, count) in cases {
+        for (mode, body) in [
+            (
+                "evaluated",
+                format!("(void)memset({pointer}, 0, {count}); return 0;"),
+            ),
+            (
+                "sizeof",
+                format!("return sizeof(memset({pointer}, 0, {count})) == sizeof(void *) ? 0 : 1;"),
+            ),
+        ] {
+            let source = format!(
+                "void *memset(void *, int, unsigned long int); int main(void) {{ {declarations} {body} }}"
+            );
+            assert_eq!(interpret(&source), Ok(0), "{label} {mode}: {source}");
+        }
+    }
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_comma_assignment_through_void_cast() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int a[2][2] = {{1, 2}, {3, 4}};
+    int (*p)[2] = a + 0;
+    int (*q)[2] = ((void)(p = a), p);
+    return sizeof(memset(q, 0, sizeof(a))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_compound_update_back_to_row_zero() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int a[2][2] = {{1, 2}, {3, 4}};
+    int (*p)[2] = a;
+    p += 1;
+    p -= 1;
+    return sizeof(memset(p, 0, sizeof(a))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("compound updates must retain explicit row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_dereferenced_bare_array_row_zero() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int a[2][2] = {{1, 2}, {3, 4}};
+    return sizeof(memset(*a, 0, sizeof(a))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("dereferencing a bare 2D array selects its first row")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_dereferenced_row_byte_arithmetic() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[1][2] = {{1, 2}};
+    return sizeof(memset(*a + 1, 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_increment_back_to_row_zero() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    char (*p)[2] = a;
+    ++p;
+    --p;
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("increment/decrement must retain explicit row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_selected_conditional_row() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    int i = 1;
+    char (*p)[2] = i ? a + 0 : a;
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("selected explicit conditional branch must be row-local")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_selected_row_byte_offsets() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[1][4] = {{1, 2, 3, 4}};
+    char (*p)[4] = a + 0;
+    return sizeof(memset(a[0] + 2, 0, 1)) == sizeof(void *)
+        && sizeof(memset(p[0] + 2, 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_saved_whole_decay_dereference() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    char (*p)[2] = a;
+    return sizeof(memset(*p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("dereferencing a saved row pointer must select its row")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_constant_conditional_row() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    char (*p)[2] = a + 0;
+    return sizeof(memset(1 ? p : p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("a constant conditional must retain selected row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_constant_offset_subtraction() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    return sizeof(memset(a + (1 - 1), 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("constant subtraction must retain explicit row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_comma_condition_after_assignment() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    int i = 0;
+    char (*p)[2] = (i = 1, i ? a + 0 : a);
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("the comma assignment must update conditional provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_preserves_whole_branch_after_assignment() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    int i = 1;
+    char (*p)[2] = (i = 0, i ? a + 0 : a);
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_assignment_expression_initializer() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    char (*p)[2] = a;
+    char (*q)[2] = (p = a + 0);
+    return sizeof(memset(q, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("an assignment expression must retain the assigned row provenance")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
 fn non_evaluating_memory_count_preserves_side_effects() {
     let source = r#"
 void *memset(void *, int, unsigned long int);
@@ -402,6 +1122,64 @@ fn non_evaluating_memory_calls_reject_constant_row_overcount() {
 }
 
 #[test]
+fn non_evaluating_memory_count_folds_constant_row_offsets() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char values[2][2] = {{1, 2}, {3, 4}};
+    char (*saved)[2] = values + 1;
+    return sizeof(memset(saved + (2 * 0), 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("a constant multiplication offset must retain row-local capacity")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_checks_comma_wrapped_pointers() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char values[2][2] = {{1, 2}, {3, 4}};
+    char (*saved)[2] = values + 1;
+    return sizeof(memset((0, saved), 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("a comma-wrapped explicit row must retain row-local capacity")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn non_evaluating_memory_count_tracks_conditional_direct_field_rows() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct Box { int values[2][2]; };
+int main(void) {
+    struct Box box = {{{0}}};
+    struct Box other = {{{0}}};
+    return sizeof(memset(1 ? box.values + 1 : other.values + 1, 0, sizeof(box.values))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("a selected direct-field row must retain row-local capacity")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
 fn bool_saved_field_row_rejects_whole_object_count_in_sizeof() {
     let evaluated = r#"
         void *memset(void *, int, unsigned long int);
@@ -430,4 +1208,345 @@ fn bool_saved_field_row_rejects_whole_object_count_in_sizeof() {
             "{error:?} for {program}"
         );
     }
+}
+
+#[test]
+fn review_scalar_offset_through_comma_remains_byte_offset() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[1][2] = {{0}};
+    return sizeof(memset((0, a[0]) + 1, 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_comma_assignment_skips_stale_row_bounds_inference() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    char (*p)[2] = a + 1;
+    return sizeof(memset((p = a, p + 1), 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_conditional_provenance_uses_selected_branch_after_assignment() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    int a[2][2] = {{1, 2}, {3, 4}};
+    int (*p)[2] = a + 0;
+    int i = 1;
+    p = (i = 0, i ? a + 0 : a);
+    return sizeof(memset(p, 0, sizeof(a))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_negative_double_zero_selects_false_conditional_branch() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    double a[2][2] = {{0}};
+    double (*p)[2] = a + 1;
+    double d = -0.0;
+    return sizeof(memset(d ? p + 1 : p, 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_generic_selection_checks_selected_row_capacity() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{1, 2}, {3, 4}};
+    char (*p)[2] = a + 1;
+    return sizeof(memset(_Generic(0, int: p), 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("the selected generic association must retain row-local capacity")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn review_standalone_row_address_retains_row_local_capacity() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    double a[2][2] = {{0}};
+    double (*p)[2] = &a[0];
+    return sizeof(memset(p, 0, sizeof(a))) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("a standalone 2D row address must retain row-local capacity")
+        .to_string();
+    assert!(
+        error.contains("requires 32 bytes, but only 16 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn review_generic_scalar_row_offset_remains_byte_offset() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[1][2] = {{0}};
+    return sizeof(memset(_Generic(0, int: a[0]) + 1, 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_field_row_provenance_follows_sequenced_assignment() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct V { char (*p)[2]; };
+int main(void) {
+    char a[2][2] = {{0}};
+    struct V v = {a};
+    int i = 1;
+    v.p = (i = 0, i ? a + 0 : a);
+    return sizeof(memset(v.p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_parameter_row_provenance_follows_sequenced_assignment() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int f(char (*p)[2]) {
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+int main(void) {
+    char a[2][2] = {{0}};
+    int i = 1;
+    return f((i = 0, i ? a + 0 : a));
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_mixed_conditional_uses_selected_row_capacity() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{0}};
+    return sizeof(memset(1 ? a + 0 : a, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    let error = interpret(source)
+        .expect_err("the selected explicit row must retain row-local capacity")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn review_nested_pointer_assignment_uses_post_evaluation_provenance() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{0}};
+    char (*p)[2] = a;
+    int i = 1;
+    char (*q)[2] = (p = (i = 0, i ? a + 0 : a));
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_nested_struct_field_assignment_uses_post_evaluation_provenance() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct V { char (*p)[2]; };
+int main(void) {
+    char a[2][2] = {{0}};
+    struct V v = {a};
+    int i = 1;
+    char (*q)[2] = (v.p = (i = 0, i ? a + 0 : a));
+    return sizeof(memset(v.p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_nested_arrow_field_assignment_uses_post_evaluation_provenance() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct V { char (*p)[2]; };
+int main(void) {
+    char a[2][2] = {{0}};
+    struct V v = {a};
+    struct V *slot = &v;
+    int i = 1;
+    char (*q)[2] = (slot->p = (i = 0, i ? a + 0 : a));
+    return sizeof(memset(slot->p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_nested_aggregate_field_assignment_uses_post_evaluation_provenance() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct V { char (*p)[2]; };
+int main(void) {
+    char a[2][2] = {{0}};
+    int i = 1;
+    char (*p)[2] = (((struct V){a}).p = (i = 0, i ? a + 0 : a));
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_generic_wrapped_scalar_cast_remains_byte_offset() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[1][2] = {{0}};
+    return sizeof(memset(_Generic(0, int: (char *)a[0]) + 1, 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_parameter_selected_bare_array_after_condition_mutation() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int f(char (*p)[2]) {
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+int main(void) {
+    char a[2][2] = {{0}};
+    int i = 1;
+    return f(i ? (i = 0, a) : a + 0);
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_parameter_selected_explicit_row_after_condition_mutation() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int f(char (*p)[2]) {
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+int main(void) {
+    char a[2][2] = {{0}};
+    int i = 0;
+    return f(i ? a : (i = 1, a + 0));
+}
+"#;
+    let error = interpret(source)
+        .expect_err("the selected explicit row must retain row-local capacity")
+        .to_string();
+    assert!(
+        error.contains("requires 4 bytes, but only 2 bytes are available"),
+        "{error}"
+    );
+}
+
+#[test]
+fn review_declaration_selected_bare_array_after_condition_mutation() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{0}};
+    int i = 1;
+    char (*p)[2] = i ? (i = 0, a) : a + 0;
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_field_conditional_rhs_uses_selected_provenance() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+struct View { char (*p)[2]; };
+int main(void) {
+    char a[2][2] = {{0}};
+    struct View v = {a};
+    int i = 1;
+    v.p = i ? (i = 0, a) : a + 0;
+    return sizeof(memset(v.p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_generic_parameter_conditional_uses_selected_provenance() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int check(char (*p)[2]) {
+    return sizeof(memset(p, 0, 4)) == sizeof(void *) ? 0 : 1;
+}
+int main(void) {
+    char a[2][2] = {{0}};
+    char (*whole)[2] = a;
+    char (*row)[2] = a + 0;
+    int i = 1;
+    return check(_Generic(0, int: i ? (i = 0, whole) : row));
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_generic_wrapped_pointer_cast_does_not_change_row_arithmetic() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[1][4] = {{0}};
+    char (*p)[4] = a;
+    return sizeof(memset(_Generic(0, int: (char *)p) + 2, 0, 1)) == sizeof(void *) ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
+}
+
+#[test]
+fn review_sizeof_comma_does_not_use_mutated_condition_for_range_check() {
+    let source = r#"
+void *memset(void *, int, unsigned long int);
+int main(void) {
+    char a[2][2] = {{0}};
+    int i = 1;
+    return sizeof((i = 0, memset(i ? a + 0 : a, 0, 4))) == sizeof(void *) || i != 1 ? 0 : 1;
+}
+"#;
+    assert_eq!(interpret(source), Ok(0));
 }

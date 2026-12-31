@@ -2,6 +2,15 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2026-12-31 — Non-evaluating comma side effects completed
+
+Closed the remaining reviewer regression for bounded-memory calls beneath a
+comma in `sizeof`. A non-inert left operand now marks the right-hand validation
+context without evaluating it, so a mutated or unexecuted condition cannot
+cause a false row-local range error. Added the regression and retained the
+broader row-pointer provenance/const/lifetime tests. All 66 focused tests,
+`c_compat`, and the complete host/Docker gate pass.
+
 ## 2026-12-30 — Non-evaluating constant memory counts for explicit rows completed
 
 Added AST/metadata-only constant-count validation for bounded-memory calls in

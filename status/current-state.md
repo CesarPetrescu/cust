@@ -2,7 +2,18 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
+
+## 2026-12-31 — Non-evaluating comma side effects in bounded-memory validation
+
+Completed the preserved bounded-memory row-pointer correctness package. A
+side-effecting left operand of a comma inside `sizeof` now suppresses only the
+unreliable row-range inference for the right operand; expressions are still not
+evaluated. The nested intrinsic validator carries this context through the comma
+RHS, avoiding both stale conditional provenance and parser-side interpreter
+state access. The focused 66-test suite, `c_compat`, and the complete
+formatting/Clippy/Cargo/Docker gate pass. See
+`references/cust-non-evaluating-comma-side-effects.md`.
 
 ## 2026-12-30 — Non-evaluating constant memory counts for explicit rows
 

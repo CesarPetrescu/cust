@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2026-12-31 — Non-evaluating comma side effects
+
+- Root cause: the top-level nested-intrinsic walk validated a memory call in a
+  comma RHS before `sizeof_expr`'s comma branch could establish context. A
+  conditional could therefore select a row using state that the unevaluated
+  left operand was never supposed to change.
+- Decision: carry a scoped `Cell<bool>` context through comma RHS validation in
+  both nested-intrinsic and direct `sizeof_expr` routes. Non-inert left operands
+  suppress only row-range inference; no expression evaluation or parser-state
+  mutation is introduced, and the context is restored on success or error.
+- Verification: `review_sizeof_comma_does_not_use_mutated_condition_for_range_check`
+  failed before the fix and passes after it. The full focused suite (66 tests),
+  `c_compat`, formatting, strict Clippy, complete Cargo tests, and both Docker
+  commands pass. See `references/cust-non-evaluating-comma-side-effects.md`.
+
 ## 2026-12-30 — Non-evaluating constant memory counts for explicit rows
 
 - Root cause: evaluated bounded-memory calls validate constant counts against

@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Completed work and next recommendation
 
+### Completed (2026-12-31) — Non-evaluating comma side effects
+
+Finished the preserved explicit-2D-row bounded-memory correctness package,
+including conditional, generic, cast, field, parameter, and non-evaluating
+`sizeof` routes. The final fix handles side-effecting comma operands in the
+nested intrinsic validator without evaluating them or reading parser-only
+state. Focused 66-test suite, native `c_compat`, and all five canonical checks
+pass. See `references/cust-non-evaluating-comma-side-effects.md`.
+
+Next recommendation: choose a new roadmap semantic slice only after reproducing
+a distinct unsupported or incorrect C behavior; do not repeat this row-memory
+package.
+
 ### Completed (2026-12-30) — Non-evaluating constant memory counts for explicit rows
 
 Fixed constant byte-capacity validation for `sizeof` calls to `memset`,

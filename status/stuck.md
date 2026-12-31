@@ -4,6 +4,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- No active blocker remains for non-evaluating comma side effects in bounded-
+  memory `sizeof` validation. The preserved parser-side attempt was reverted;
+  the nested-validator context fix passes its RED/GREEN regression, all 66
+  focused tests, `c_compat`, and the complete canonical gate.
+
 - No active blocker remains for non-evaluating constant memory counts on
   explicit nonzero 2D rows. The initial broad row-zero change exposed two
   existing whole-field compatibility failures; narrowing to nonzero selections
