@@ -9,6 +9,15 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- **2027-01-01 — old-style plain-int parameters (verified; publication pending):**
+  the previous review findings have focused regressions and fixes: declaration-start
+  coverage, direct-body diagnostics, empty `()` compatibility, explicit `void`
+  conflicts, exact plain-`int` metadata, typed-signature preservation across
+  empty redeclarations, linear declaration membership, lexical call-scope
+  isolation, and bounded parser stack usage. The 54 focused tests, 2,826
+  interpreter tests, `c_compat`, and all five canonical host/Docker checks pass.
+  Self-review is clean; no code or verification blocker remains.
+
 - No active blocker remains for whole-array addresses in bounded-memory
   objects. Nested runtime-alias and assignment-result validation regressions
   are green; the final nine-test review suite, 90-test scalar/2D suite,

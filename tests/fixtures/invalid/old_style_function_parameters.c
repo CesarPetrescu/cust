@@ -1,6 +1,6 @@
 int add(x, y)
-int x;
-int y;
+char x;
+char y;
 {
     return x + y;
 }

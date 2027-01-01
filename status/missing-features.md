@@ -2,6 +2,19 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2027-01-01 — Old-style plain-int parameters (completed; gate passed)
+
+The bounded implementation now covers nonempty old-style identifier lists with
+plain, unparenthesized `int` declarations and comma-separated declaration
+lists. Other types, storage classes, grouped declarators, and explicit or
+typedef-derived row-pointer returns remain excluded. The fixture remains
+interpreter-only: Clang rejects old-style definitions and `marker++` inside
+`sizeof` under the compatibility harness's `-Werror` flags. Typed-signature
+preservation, exact-spelling compatibility, lexical call-scope isolation, and
+bounded parser stack usage have regression coverage. The 54 focused tests,
+2,826 interpreter tests, `c_compat`, and all five canonical host/Docker checks
+pass; backlog closure is ready for publication.
+
 ## 2026-12-31 — Whole fixed 2D aggregate-field addresses completed
 
 Added bounded-memory operands for `&holder.values`, constant-indexed

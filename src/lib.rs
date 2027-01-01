@@ -637,6 +637,7 @@ enum Expr {
     Call {
         name: String,
         args: Vec<Expr>,
+        binding: Box<CallSiteBinding>,
     },
     Cast {
         ty: CType,
@@ -764,6 +765,7 @@ struct Program {
     functions: HashMap<String, Function>,
     prototypes: HashMap<String, FunctionSignature>,
     explicit_void_parameter_prototypes: HashSet<String>,
+    non_prototype_parameter_declarations: HashSet<String>,
     struct_types: HashMap<String, StructTypeDef>,
 }
 
@@ -1181,6 +1183,38 @@ struct FunctionSignature {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct CallSiteBinding {
+    signature: Option<FunctionSignature>,
+    parameter_list_is_unspecified: bool,
+    object_shadowed: bool,
+    enum_constant_shadowed: bool,
+    object_types: HashMap<String, (DeclType, bool, bool)>,
+}
+
+impl CallSiteBinding {
+    fn lexical_aliases(&self) -> Vec<HashMap<String, DoubleStorageFact>> {
+        if self.object_types.is_empty() {
+            return Vec::new();
+        }
+        vec![
+            self.object_types
+                .iter()
+                .map(|(name, (declared_type, object_is_const, _))| {
+                    (
+                        name.clone(),
+                        DoubleStorageFact {
+                            declared_type: Some(declared_type.clone()),
+                            object_is_const: *object_is_const,
+                            ..DoubleStorageFact::default()
+                        },
+                    )
+                })
+                .collect(),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct ParamSignature {
     ty: ParamType,
     kind: ParamKind,
@@ -1191,6 +1225,37 @@ struct ParamSignature {
 enum TopLevelFunction {
     Definition(Function),
     Prototype(FunctionSignature),
+}
+
+#[derive(Debug, Clone)]
+struct FunctionDeclarationMetadata {
+    plain_int_parameters: bool,
+    old_style_identifier_list: bool,
+    parameter_list_is_unspecified: bool,
+    parameter_spellings: Rc<Vec<String>>,
+    return_type_spelling: Rc<String>,
+}
+
+impl FunctionDeclarationMetadata {
+    fn has_lowered_type_conflict(&self, other: &Self) -> bool {
+        fn spelling_conflict(previous: &str, current: &str) -> bool {
+            !previous.is_empty() && !current.is_empty() && previous != current
+        }
+
+        let parameter_conflict =
+            if self.parameter_list_is_unspecified || other.parameter_list_is_unspecified {
+                false
+            } else {
+                self.parameter_spellings.len() != other.parameter_spellings.len()
+                    || self
+                        .parameter_spellings
+                        .iter()
+                        .zip(other.parameter_spellings.iter())
+                        .any(|(previous, current)| spelling_conflict(previous, current))
+            };
+        spelling_conflict(&self.return_type_spelling, &other.return_type_spelling)
+            || parameter_conflict
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1514,6 +1579,11 @@ impl FunctionSignature {
         let mut signature = Self::new(function.return_type.clone(), &function.params);
         signature.aggregate_row_return = function.aggregate_row_return.clone();
         signature
+    }
+
+    fn has_same_return_type(&self, other: &Self) -> bool {
+        self.return_type == other.return_type
+            && self.aggregate_row_return == other.aggregate_row_return
     }
 }
 
@@ -7411,9 +7481,12 @@ struct Parser {
     struct_array_2d_scopes: Vec<StructArray2DScope>,
     file_row_pointer_array_types: HashMap<String, (DeclType, bool, bool)>,
     function_signature_scopes: Vec<HashMap<String, FunctionSignature>>,
+    function_signature_unspecified_scopes: Vec<HashMap<String, bool>>,
+    function_signature_metadata_scopes: Vec<HashMap<String, FunctionDeclarationMetadata>>,
     enum_type_scopes: Vec<HashSet<String>>,
     enum_constant_scopes: Vec<HashMap<String, i64>>,
     type_alias_scopes: Vec<HashMap<String, TypeAlias>>,
+    type_alias_spelling_scopes: Vec<HashMap<String, String>>,
     const_type_alias_scopes: Vec<HashSet<String>>,
     qualified_type_alias_scopes: Vec<HashSet<String>>,
     qualified_pointer_pointee_type_alias_scopes: Vec<HashSet<String>>,
@@ -7528,9 +7601,12 @@ impl Parser {
             struct_array_2d_scopes: vec![HashMap::new()],
             file_row_pointer_array_types: HashMap::new(),
             function_signature_scopes: vec![HashMap::new()],
+            function_signature_unspecified_scopes: vec![HashMap::new()],
+            function_signature_metadata_scopes: vec![HashMap::new()],
             enum_type_scopes: vec![HashSet::new()],
             enum_constant_scopes: vec![HashMap::new()],
             type_alias_scopes: vec![HashMap::new()],
+            type_alias_spelling_scopes: vec![HashMap::new()],
             const_type_alias_scopes: vec![HashSet::new()],
             qualified_type_alias_scopes: vec![HashSet::new()],
             qualified_pointer_pointee_type_alias_scopes: vec![HashSet::new()],
@@ -7557,8 +7633,11 @@ impl Parser {
     fn parse_program(&mut self) -> CustResult<Program> {
         let mut globals = Vec::new();
         let mut functions = HashMap::new();
-        let mut prototypes = HashMap::new();
+        let mut prototypes: HashMap<String, FunctionSignature> = HashMap::new();
+        let mut prototype_metadata: HashMap<String, FunctionDeclarationMetadata> = HashMap::new();
+        let mut function_metadata: HashMap<String, FunctionDeclarationMetadata> = HashMap::new();
         let mut explicit_void_parameter_prototypes = HashSet::new();
+        let mut non_prototype_parameter_declarations = HashSet::new();
         while !self.check(&Token::Eof) {
             let global_start = globals.len();
             if self.check(&Token::RBrace) {
@@ -7679,22 +7758,49 @@ impl Parser {
                 || self.starts_alias_function_declaration()
                 || self.starts_malformed_function_definition()
             {
-                let (name, top_level_function, inline_return_enum_decl, explicit_void_parameters) =
-                    self.parse_function_declaration()?;
+                let (
+                    name,
+                    top_level_function,
+                    inline_return_enum_decl,
+                    explicit_void_parameters,
+                    metadata,
+                ) = self.parse_function_declaration()?;
                 if let Some(stmt) = inline_return_enum_decl {
                     globals.push(stmt);
                 }
                 match top_level_function {
                     TopLevelFunction::Definition(function) => {
+                        non_prototype_parameter_declarations.remove(&name);
                         let signature = FunctionSignature::from_function(&function);
-                        match prototypes.get(&name) {
-                            Some(prototype) if prototype != &signature => {
+                        let previous_prototype = prototypes.get(&name).cloned();
+                        let previous_metadata = prototype_metadata.get(&name).cloned();
+                        let compatible_with_non_prototype =
+                            previous_prototype.as_ref().is_some_and(|prototype| {
+                                previous_metadata.as_ref().is_some_and(|previous| {
+                                    !previous.has_lowered_type_conflict(&metadata)
+                                        && !explicit_void_parameter_prototypes.contains(&name)
+                                        && metadata.plain_int_parameters
+                                        && previous.plain_int_parameters
+                                        && previous.return_type_spelling
+                                            == metadata.return_type_spelling
+                                        && prototype.has_same_return_type(&signature)
+                                })
+                            });
+                        if let Some(prototype) = previous_prototype {
+                            let lowered_type_conflict =
+                                previous_metadata.as_ref().is_some_and(|previous| {
+                                    prototype == signature
+                                        && previous.has_lowered_type_conflict(&metadata)
+                                });
+                            if (prototype != signature || lowered_type_conflict)
+                                && !compatible_with_non_prototype
+                            {
                                 return Err(CustError::new(format!(
                                     "function definition for '{name}' conflicts with previous prototype"
                                 )));
                             }
-                            _ => {}
                         }
+                        function_metadata.insert(name.clone(), metadata);
                         if functions.insert(name.clone(), function).is_some() {
                             return Err(CustError::new(format!(
                                 "function '{name}' already defined"
@@ -7702,27 +7808,100 @@ impl Parser {
                         }
                     }
                     TopLevelFunction::Prototype(signature) => {
+                        let previous_was_non_prototype =
+                            non_prototype_parameter_declarations.contains(&name);
+                        let previous_prototype_has_typed_parameters =
+                            prototypes.get(&name).is_some_and(|previous| {
+                                !previous.params.is_empty()
+                                    || explicit_void_parameter_prototypes.contains(&name)
+                            });
                         if explicit_void_parameters {
                             explicit_void_parameter_prototypes.insert(name.clone());
+                            non_prototype_parameter_declarations.remove(&name);
+                        } else if signature.params.is_empty()
+                            && !previous_prototype_has_typed_parameters
+                            && !functions.contains_key(&name)
+                        {
+                            non_prototype_parameter_declarations.insert(name.clone());
+                        } else {
+                            non_prototype_parameter_declarations.remove(&name);
                         }
-                        match functions.get(&name) {
-                            Some(function)
-                                if FunctionSignature::from_function(function) != signature =>
+                        let current_is_non_prototype =
+                            signature.params.is_empty() && !explicit_void_parameters;
+                        if let Some(function) = functions.get(&name) {
+                            let same_signature = function.return_type == signature.return_type
+                                && function.aggregate_row_return == signature.aggregate_row_return
+                                && function.params.len() == signature.params.len()
+                                && function.params.iter().zip(&signature.params).all(
+                                    |(param, signature_param)| {
+                                        param.ty == signature_param.ty
+                                            && param.kind == signature_param.kind
+                                            && param.points_to_const
+                                                == signature_param.points_to_const
+                                    },
+                                );
+                            let previous_metadata = function_metadata.get(&name).cloned();
+                            let lowered_type_conflict =
+                                previous_metadata.as_ref().is_some_and(|previous| {
+                                    same_signature && previous.has_lowered_type_conflict(&metadata)
+                                });
+                            let compatible_with_non_prototype = current_is_non_prototype
+                                && !explicit_void_parameter_prototypes.contains(&name)
+                                && metadata.plain_int_parameters
+                                && previous_metadata.as_ref().is_some_and(|previous| {
+                                    previous.plain_int_parameters
+                                        && previous.return_type_spelling
+                                            == metadata.return_type_spelling
+                                })
+                                && function.return_type == signature.return_type
+                                && function.aggregate_row_return == signature.aggregate_row_return;
+                            if (!same_signature || lowered_type_conflict)
+                                && !compatible_with_non_prototype
                             {
                                 return Err(CustError::new(format!(
                                     "function prototype for '{name}' conflicts with previous definition"
                                 )));
                             }
-                            _ => {}
-                        }
-                        if let Some(previous) = prototypes.get(&name) {
-                            if previous != &signature {
-                                return Err(CustError::new(format!(
-                                    "function prototype for '{name}' conflicts with previous declaration"
-                                )));
+                        } else if let Some(previous) = prototypes.get(&name) {
+                            let previous_metadata = prototype_metadata.get(&name).cloned();
+                            let signatures_differ =
+                                if current_is_non_prototype && !previous.params.is_empty() {
+                                    true
+                                } else {
+                                    previous != &signature
+                                };
+                            let lowered_type_conflict =
+                                previous_metadata.as_ref().is_some_and(|previous| {
+                                    !signatures_differ
+                                        && previous.has_lowered_type_conflict(&metadata)
+                                });
+                            if signatures_differ || lowered_type_conflict {
+                                let previous_is_non_prototype = previous.params.is_empty()
+                                    && previous_was_non_prototype
+                                    && !explicit_void_parameter_prototypes.contains(&name);
+                                let compatible_with_non_prototype = !lowered_type_conflict
+                                    && (current_is_non_prototype || previous_is_non_prototype)
+                                    && !explicit_void_parameter_prototypes.contains(&name)
+                                    && metadata.plain_int_parameters
+                                    && previous_metadata.as_ref().is_some_and(|previous| {
+                                        previous.plain_int_parameters
+                                            && previous.return_type_spelling
+                                                == metadata.return_type_spelling
+                                    })
+                                    && previous.has_same_return_type(&signature);
+                                if !compatible_with_non_prototype {
+                                    return Err(CustError::new(format!(
+                                        "function prototype for '{name}' conflicts with previous declaration"
+                                    )));
+                                }
+                                if previous_is_non_prototype && !current_is_non_prototype {
+                                    prototypes.insert(name.clone(), signature.clone());
+                                    prototype_metadata.insert(name.clone(), metadata);
+                                }
                             }
                         } else {
-                            prototypes.insert(name, signature);
+                            prototypes.insert(name.clone(), signature);
+                            prototype_metadata.insert(name, metadata);
                         }
                     }
                 }
@@ -7846,6 +8025,7 @@ impl Parser {
             functions,
             prototypes,
             explicit_void_parameter_prototypes,
+            non_prototype_parameter_declarations,
             struct_types: self.struct_types.clone(),
         })
     }
@@ -8094,6 +8274,13 @@ impl Parser {
             .iter()
             .rev()
             .find_map(|scope| scope.get(name))
+    }
+
+    fn lookup_type_alias_spelling(&self, name: &str) -> Option<&str> {
+        self.type_alias_spelling_scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).map(String::as_str))
     }
 
     fn type_alias_is_const(&self, name: &str) -> bool {
@@ -9050,6 +9237,7 @@ impl Parser {
         }
 
         loop {
+            let declarator_start = self.pos;
             let (alias_name, alias, qualifiers) = self.parse_typedef_declarator(
                 base_type.clone(),
                 leading_const,
@@ -9058,7 +9246,21 @@ impl Parser {
                 non_const_qualifiers,
                 alias_context,
             )?;
-            self.register_typedef_alias(alias_name, alias, qualifiers, anonymous_aggregate)?;
+            let declarator_end = self.pos;
+            let alias_name_index = (declarator_start..declarator_end)
+                .rev()
+                .find(|index| {
+                    matches!(&self.tokens[*index].kind, Token::Ident(name) if name == &alias_name)
+                });
+            let source_spelling =
+                self.canonical_type_spelling(base_start, declarator_end, alias_name_index);
+            self.register_typedef_alias(
+                alias_name,
+                alias,
+                qualifiers,
+                anonymous_aggregate,
+                source_spelling,
+            )?;
             if !self.matches(&Token::Comma) {
                 break;
             }
@@ -9385,6 +9587,7 @@ impl Parser {
         alias: TypeAlias,
         qualifiers: TypedefAliasQualifiers,
         anonymous_aggregate: bool,
+        source_spelling: String,
     ) -> CustResult<()> {
         let anonymous_type_name = match (anonymous_aggregate, &alias) {
             (true, TypeAlias::Struct(type_name)) => Some(type_name.clone()),
@@ -9395,6 +9598,12 @@ impl Parser {
             .and_then(|type_name| self.struct_types.get_mut(type_name))
         {
             struct_type.display_name = alias_name.clone();
+        }
+        if !source_spelling.is_empty() {
+            self.type_alias_spelling_scopes
+                .last_mut()
+                .expect("parser always has a typedef spelling scope")
+                .insert(alias_name.clone(), source_spelling);
         }
         let current_scope = self
             .type_alias_scopes
@@ -9820,13 +10029,21 @@ impl Parser {
 
     fn parse_function_declaration(
         &mut self,
-    ) -> CustResult<(String, TopLevelFunction, Option<Stmt>, bool)> {
+    ) -> CustResult<(
+        String,
+        TopLevelFunction,
+        Option<Stmt>,
+        bool,
+        FunctionDeclarationMetadata,
+    )> {
         self.pending_inline_enum_constants = None;
+        let return_type_start = self.pos;
         let (mut return_type, leading_return_const, mut aggregate_row_return) =
             self.parse_function_return_type()?;
+        let return_type_end = self.pos;
         let inline_return_enum_decl = self.take_pending_inline_enum_decl();
         let mut function_name_token = self.peek_located().clone();
-        let row_pointer_return = self.check(&Token::LParen)
+        let explicit_row_pointer_return = self.check(&Token::LParen)
             && matches!(self.peek_next(), Token::Star)
             && matches!(
                 self.tokens.get(self.pos + 2).map(|token| &token.kind),
@@ -9836,7 +10053,7 @@ impl Parser {
                 self.tokens.get(self.pos + 3).map(|token| &token.kind),
                 Some(Token::LParen)
             );
-        let name = if row_pointer_return {
+        let name = if explicit_row_pointer_return {
             self.advance();
             self.advance();
             function_name_token = self.peek_located().clone();
@@ -9854,15 +10071,73 @@ impl Parser {
             self.expect_opening_paren_after("function name")?;
             name
         };
-        let allow_unnamed_params = self.parameter_list_is_prototype();
+        let row_pointer_return = explicit_row_pointer_return
+            || matches!(&return_type, ReturnType::Array2DPointer { .. })
+            || aggregate_row_return.is_some();
+        let old_style_params = if explicit_row_pointer_return {
+            self.old_style_row_pointer_return_parameter_names()
+        } else {
+            self.old_style_parameter_names()
+        };
+        let is_old_style = old_style_params.is_some();
+        let parameter_start = self.pos;
+        if row_pointer_return && old_style_params.is_some() {
+            let token = old_style_params.as_ref().and_then(|names| names.first());
+            return Err(Self::error_at(
+                "old-style row-pointer function returns are not supported".to_string(),
+                token.unwrap_or_else(|| self.peek_located()),
+            ));
+        }
+        let parameter_list_has_prototype_syntax = self.parameter_list_is_prototype();
+        let allow_unnamed_params =
+            old_style_params.is_none() && parameter_list_has_prototype_syntax;
         let explicit_void_parameters =
             self.check(&Token::Void) && matches!(self.peek_next(), Token::RParen);
         self.aggregate_type_scopes.push(HashMap::new());
         let parsed = (|| {
-            let params = self.parse_params(allow_unnamed_params)?;
-            let inline_param_enum_decl = self.take_pending_inline_enum_decl();
-            self.expect_closing_paren_after("function parameters")?;
-            if row_pointer_return {
+            let mut parameter_end = parameter_start;
+            let (params, inline_param_enum_decl) = if let Some(names) = old_style_params {
+                (self.parse_old_style_int_params(names)?, None)
+            } else {
+                let params = self.parse_params(allow_unnamed_params)?;
+                let inline_param_enum_decl = self.take_pending_inline_enum_decl();
+                parameter_end = self.pos;
+                self.expect_closing_paren_after("function parameters")?;
+                (params, inline_param_enum_decl)
+            };
+            let parameter_spellings = if explicit_void_parameters {
+                Rc::new(Vec::new())
+            } else if is_old_style {
+                Rc::new(
+                    params
+                        .iter()
+                        .map(|_| "SignedInt".to_string())
+                        .collect::<Vec<String>>(),
+                )
+            } else {
+                self.parameter_type_spellings(parameter_start, parameter_end, &params)
+            };
+            let plain_int_parameters = is_old_style
+                || (params.is_empty() && !explicit_void_parameters)
+                || (!explicit_void_parameters
+                    && !parameter_spellings.is_empty()
+                    && parameter_spellings
+                        .iter()
+                        .all(|spelling| spelling == "SignedInt"));
+            let return_type_spelling =
+                Rc::new(self.canonical_type_spelling(return_type_start, return_type_end, None));
+            let parameter_list_is_unspecified = !is_old_style
+                && parameter_start == parameter_end
+                && !explicit_void_parameters
+                && parameter_list_has_prototype_syntax;
+            let metadata = FunctionDeclarationMetadata {
+                plain_int_parameters,
+                old_style_identifier_list: is_old_style,
+                parameter_list_is_unspecified,
+                parameter_spellings,
+                return_type_spelling,
+            };
+            if explicit_row_pointer_return {
                 self.expect_closing_paren_after("row-pointer function declarator")?;
                 self.expect(Token::LBracket)?;
                 let columns = self.expect_array_len()?;
@@ -9906,11 +10181,134 @@ impl Parser {
                     &function_name_token,
                 ));
             }
-            self.function_signature_scopes.last_mut().unwrap().insert(
-                name.clone(),
-                FunctionSignature::new(return_type.clone(), &params)
-                    .with_aggregate_row_return(aggregate_row_return.clone()),
-            );
+            let current_signature = FunctionSignature::new(return_type.clone(), &params)
+                .with_aggregate_row_return(aggregate_row_return.clone());
+            let is_empty_non_prototype = current_signature.params.is_empty()
+                && !explicit_void_parameters
+                && self.check(&Token::Semi);
+            if self.parsing_function_body && self.check(&Token::Semi) {
+                let previous_binding = self
+                    .function_signature_scopes
+                    .iter()
+                    .zip(&self.function_signature_unspecified_scopes)
+                    .zip(&self.function_signature_metadata_scopes)
+                    .zip(&self.object_type_scopes)
+                    .rev()
+                    .find_map(|(((functions, unspecified), metadata_scope), objects)| {
+                        if objects.contains_key(&name) {
+                            Some(None)
+                        } else {
+                            functions.get(&name).map(|signature| {
+                                Some((
+                                    signature.clone(),
+                                    unspecified.get(&name).copied().unwrap_or(false),
+                                    metadata_scope.get(&name).cloned(),
+                                ))
+                            })
+                        }
+                    })
+                    .flatten();
+                if let Some((previous, previous_unspecified, previous_metadata)) = previous_binding
+                {
+                    let current_unspecified = is_empty_non_prototype;
+                    let previous_accepts_empty = previous.params.is_empty()
+                        || previous_metadata
+                            .as_ref()
+                            .is_some_and(|metadata| metadata.plain_int_parameters);
+                    let current_accepts_unspecified =
+                        metadata.plain_int_parameters || current_signature.params.is_empty();
+                    let declared_types_compatible = previous_metadata
+                        .as_ref()
+                        .is_none_or(|previous| !previous.has_lowered_type_conflict(&metadata));
+                    let compatible = declared_types_compatible
+                        && if previous_unspecified || current_unspecified {
+                            current_accepts_unspecified
+                                && previous_accepts_empty
+                                && previous.has_same_return_type(&current_signature)
+                                && (previous_unspecified || current_unspecified)
+                                && (current_unspecified
+                                    || current_signature.params.iter().all(|param| {
+                                        matches!(param.ty, ParamType::Scalar(CType::Int))
+                                            && param.kind == ParamKind::Scalar
+                                    }))
+                        } else {
+                            previous == current_signature
+                        };
+                    if !compatible {
+                        return Err(CustError::new(format!(
+                            "function prototype for '{name}' conflicts with previous declaration"
+                        )));
+                    }
+                }
+            }
+            let preserved_binding = if is_empty_non_prototype {
+                self.function_signature_scopes
+                    .iter()
+                    .zip(&self.function_signature_unspecified_scopes)
+                    .zip(&self.function_signature_metadata_scopes)
+                    .zip(&self.object_type_scopes)
+                    .rev()
+                    .find_map(|(((functions, unspecified), metadata_scope), objects)| {
+                        if objects.contains_key(&name) {
+                            return Some(None);
+                        }
+                        let signature = functions.get(&name)?;
+                        if unspecified.get(&name).copied().unwrap_or(false) {
+                            return None;
+                        }
+                        Some(Some((
+                            signature.clone(),
+                            metadata_scope.get(&name).cloned(),
+                        )))
+                    })
+                    .flatten()
+            } else if is_old_style {
+                self.function_signature_scopes
+                    .iter()
+                    .zip(&self.function_signature_unspecified_scopes)
+                    .zip(&self.function_signature_metadata_scopes)
+                    .zip(&self.object_type_scopes)
+                    .rev()
+                    .find_map(|(((functions, unspecified), metadata_scope), objects)| {
+                        if objects.contains_key(&name) {
+                            return Some(None);
+                        }
+                        let signature = functions.get(&name)?;
+                        if unspecified.get(&name).copied().unwrap_or(false)
+                            || signature != &current_signature
+                        {
+                            return None;
+                        }
+                        let previous_metadata = metadata_scope.get(&name)?;
+                        if previous_metadata.old_style_identifier_list
+                            || previous_metadata.has_lowered_type_conflict(&metadata)
+                        {
+                            return None;
+                        }
+                        Some(Some((signature.clone(), Some(previous_metadata.clone()))))
+                    })
+                    .flatten()
+            } else {
+                None
+            };
+            let signature_scope = self.function_signature_scopes.last_mut().unwrap();
+            let unspecified_scope = self
+                .function_signature_unspecified_scopes
+                .last_mut()
+                .unwrap();
+            let metadata_scope = self.function_signature_metadata_scopes.last_mut().unwrap();
+            if let Some((previous, previous_metadata)) = preserved_binding {
+                signature_scope.insert(name.clone(), previous);
+                unspecified_scope.insert(name.clone(), false);
+                metadata_scope.insert(
+                    name.clone(),
+                    previous_metadata.unwrap_or_else(|| metadata.clone()),
+                );
+            } else {
+                signature_scope.insert(name.clone(), current_signature);
+                unspecified_scope.insert(name.clone(), is_empty_non_prototype);
+                metadata_scope.insert(name.clone(), metadata.clone());
+            }
             if self.matches(&Token::Semi) {
                 return Ok((
                     name,
@@ -9920,6 +10318,7 @@ impl Parser {
                     ),
                     inline_return_enum_decl,
                     explicit_void_parameters,
+                    metadata,
                 ));
             }
             let previous_parsing_function_body = self.parsing_function_body;
@@ -9992,8 +10391,13 @@ impl Parser {
             }
             self.enum_constant_scopes.push(HashMap::new());
             self.function_signature_scopes.push(HashMap::new());
+            self.function_signature_unspecified_scopes
+                .push(HashMap::new());
+            self.function_signature_metadata_scopes.push(HashMap::new());
             let body_result = self.parse_block_after("function header");
             self.function_signature_scopes.pop();
+            self.function_signature_unspecified_scopes.pop();
+            self.function_signature_metadata_scopes.pop();
             self.enum_constant_scopes.pop();
             self.object_type_scopes.pop();
             self.struct_array_2d_scopes.pop();
@@ -10012,10 +10416,283 @@ impl Parser {
                 }),
                 inline_return_enum_decl,
                 explicit_void_parameters,
+                metadata,
             ))
         })();
         self.aggregate_type_scopes.pop();
         parsed
+    }
+
+    fn canonical_scalar_type_spelling(tokens: &[Token]) -> Option<String> {
+        let mut saw_char = false;
+        let mut saw_bool = false;
+        let mut saw_int = false;
+        let mut saw_short = false;
+        let mut long_count = 0usize;
+        let mut sign = None;
+        for token in tokens {
+            match token {
+                Token::Char => saw_char = true,
+                Token::Bool => saw_bool = true,
+                Token::Int => saw_int = true,
+                Token::Short => saw_short = true,
+                Token::Long => long_count += 1,
+                Token::Signed => {
+                    if sign.replace(false).is_some() {
+                        return None;
+                    }
+                }
+                Token::Unsigned => {
+                    if sign.replace(true).is_some() {
+                        return None;
+                    }
+                }
+                Token::Void if tokens.len() == 1 => return Some("Void".into()),
+                Token::Double if tokens.len() == 1 => return Some("Double".into()),
+                _ => return None,
+            }
+        }
+        if long_count > 2
+            || (saw_short && long_count > 0)
+            || (saw_char && (saw_int || saw_short || long_count > 0 || saw_bool))
+            || (saw_bool && (saw_int || saw_short || long_count > 0 || sign.is_some()))
+        {
+            return None;
+        }
+        let unsigned = sign == Some(true);
+        let key = if saw_char {
+            match (unsigned, sign.is_some()) {
+                (false, false) => "Char",
+                (false, true) => "SignedChar",
+                (true, true) => "UnsignedChar",
+                _ => return None,
+            }
+        } else if saw_bool {
+            "Bool"
+        } else if saw_short {
+            if unsigned {
+                "UnsignedShort"
+            } else {
+                "SignedShort"
+            }
+        } else if long_count == 2 {
+            if unsigned {
+                "UnsignedLongLong"
+            } else {
+                "SignedLongLong"
+            }
+        } else if long_count == 1 {
+            if unsigned {
+                "UnsignedLong"
+            } else {
+                "SignedLong"
+            }
+        } else if unsigned {
+            "UnsignedInt"
+        } else {
+            "SignedInt"
+        };
+        Some(key.into())
+    }
+
+    fn canonical_type_spelling(
+        &self,
+        start: usize,
+        end: usize,
+        excluded_name: Option<usize>,
+    ) -> String {
+        let mut base_index = start;
+        while base_index < end
+            && (excluded_name == Some(base_index) || self.type_qualifier_at(base_index))
+        {
+            base_index += 1;
+        }
+        if base_index >= end {
+            return String::new();
+        }
+        let mut alias_base_spelling = None;
+        if let Token::Ident(name) = &self.tokens[base_index].kind
+            && self.lookup_type_alias(name).is_some()
+        {
+            alias_base_spelling = self.lookup_type_alias_spelling(name).map(str::to_string);
+            if alias_base_spelling.as_deref().is_none_or(str::is_empty) {
+                return String::new();
+            }
+        }
+        if matches!(self.tokens[base_index].kind, Token::Struct | Token::Union) {
+            return String::new();
+        }
+        let is_enum = matches!(self.tokens[base_index].kind, Token::Enum);
+        if !is_enum
+            && self.tokens[start..end]
+                .iter()
+                .enumerate()
+                .any(|(offset, token)| {
+                    let index = start + offset;
+                    excluded_name != Some(index)
+                        && matches!(
+                            token.kind,
+                            Token::LParen
+                                | Token::RParen
+                                | Token::LBracket
+                                | Token::RBracket
+                                | Token::LBrace
+                                | Token::RBrace
+                        )
+                })
+        {
+            return String::new();
+        }
+
+        let mut spelling = Vec::new();
+        let mut scalar_tokens = Vec::new();
+        let mut index = start;
+        while index < end {
+            if excluded_name == Some(index) || self.type_qualifier_at(index) {
+                index += 1;
+                continue;
+            }
+            let named_enum_definition = is_enum
+                && matches!(self.tokens[index].kind, Token::Enum)
+                && matches!(
+                    self.tokens.get(index + 1).map(|token| &token.kind),
+                    Some(Token::Ident(_))
+                )
+                && matches!(
+                    self.tokens.get(index + 2).map(|token| &token.kind),
+                    Some(Token::LBrace)
+                );
+            if named_enum_definition {
+                spelling.push(format!("{:?}", self.tokens[index].kind));
+                spelling.push(format!("{:?}", self.tokens[index + 1].kind));
+                index += 3;
+                let mut depth = 1usize;
+                while index < end && depth > 0 {
+                    match self.tokens[index].kind {
+                        Token::LBrace => depth += 1,
+                        Token::RBrace => depth -= 1,
+                        _ => {}
+                    }
+                    index += 1;
+                }
+                continue;
+            }
+            if index == base_index && alias_base_spelling.is_some() {
+                index += 1;
+                continue;
+            }
+            if !is_enum
+                && !matches!(
+                    self.tokens[index].kind,
+                    Token::Int
+                        | Token::Char
+                        | Token::Bool
+                        | Token::Signed
+                        | Token::Unsigned
+                        | Token::Long
+                        | Token::Short
+                        | Token::Double
+                        | Token::Void
+                        | Token::Star
+                )
+            {
+                return String::new();
+            }
+            spelling.push(format!("{:?}", self.tokens[index].kind));
+            if !is_enum {
+                scalar_tokens.push(self.tokens[index].kind.clone());
+            }
+            index += 1;
+        }
+        if !is_enum {
+            let has_pointer = scalar_tokens
+                .iter()
+                .any(|token| matches!(token, Token::Star));
+            let base_tokens = if has_pointer {
+                scalar_tokens
+                    .iter()
+                    .filter(|token| !matches!(token, Token::Star))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            } else {
+                scalar_tokens.clone()
+            };
+            let canonical = alias_base_spelling
+                .clone()
+                .or_else(|| Self::canonical_scalar_type_spelling(&base_tokens));
+            if let Some(canonical) = canonical {
+                if !has_pointer {
+                    return canonical;
+                }
+                if alias_base_spelling.is_some() {
+                    let mut pointer_spelling = canonical;
+                    for token in scalar_tokens {
+                        if matches!(token, Token::Star) {
+                            pointer_spelling.push_str(" Star");
+                        }
+                    }
+                    return pointer_spelling;
+                }
+                let mut pointer_spelling = Vec::new();
+                let mut base_written = false;
+                for token in scalar_tokens {
+                    if matches!(token, Token::Star) {
+                        pointer_spelling.push("Star".to_string());
+                    } else if !base_written {
+                        pointer_spelling.push(canonical.clone());
+                        base_written = true;
+                    }
+                }
+                return pointer_spelling.join(" ");
+            }
+        }
+        spelling.join(" ")
+    }
+
+    fn parameter_type_spellings(
+        &self,
+        start: usize,
+        end: usize,
+        params: &[Param],
+    ) -> Rc<Vec<String>> {
+        if start == end {
+            return Rc::new(Vec::new());
+        }
+        let mut ranges = Vec::new();
+        let mut segment_start = start;
+        let mut depth = 0usize;
+        for index in start..end {
+            match self.tokens[index].kind {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    depth = depth.saturating_sub(1);
+                }
+                Token::Comma if depth == 0 => {
+                    ranges.push((segment_start, index));
+                    segment_start = index + 1;
+                }
+                _ => {}
+            }
+        }
+        ranges.push((segment_start, end));
+        let spellings = ranges
+            .into_iter()
+            .enumerate()
+            .map(|(param_index, (segment_start, segment_end))| {
+                let parameter_name = params
+                    .get(param_index)
+                    .map(|param| param.name.as_str())
+                    .unwrap_or("");
+                let name_index = (segment_start..segment_end).rev().find(|index| {
+                    matches!(
+                        &self.tokens[*index].kind,
+                        Token::Ident(name) if name == parameter_name
+                    )
+                });
+                self.canonical_type_spelling(segment_start, segment_end, name_index)
+            })
+            .collect::<Vec<String>>();
+        Rc::new(spellings)
     }
 
     fn parse_function_declarator_name(&mut self) -> CustResult<String> {
@@ -10464,47 +11141,207 @@ impl Parser {
         None
     }
 
-    fn old_style_parameter_token(&self) -> Option<&LocatedToken> {
-        let Token::Ident(name) = self.peek() else {
-            return None;
-        };
-        if self.lookup_type_alias(name).is_some() {
-            return None;
+    fn old_style_parameter_names(&self) -> Option<Vec<LocatedToken>> {
+        self.old_style_parameter_names_with_row_suffix(false)
+    }
+
+    fn old_style_row_pointer_return_parameter_names(&self) -> Option<Vec<LocatedToken>> {
+        self.old_style_parameter_names_with_row_suffix(true)
+    }
+
+    fn old_style_parameter_names_with_row_suffix(
+        &self,
+        row_suffix: bool,
+    ) -> Option<Vec<LocatedToken>> {
+        let mut names = Vec::new();
+        let mut cursor = self.pos;
+        loop {
+            let token = self.tokens.get(cursor)?;
+            let Token::Ident(name) = &token.kind else {
+                return None;
+            };
+            if self.lookup_type_alias(name).is_some() {
+                return None;
+            }
+            names.push(token.clone());
+            cursor += 1;
+            match self.tokens.get(cursor).map(|token| &token.kind) {
+                Some(Token::Comma) => cursor += 1,
+                Some(Token::RParen) => break,
+                _ => return None,
+            }
         }
-        if !matches!(self.peek_next(), Token::Comma | Token::RParen) {
-            return None;
+        if row_suffix {
+            if !matches!(
+                (
+                    self.tokens.get(cursor + 1).map(|token| &token.kind),
+                    self.tokens.get(cursor + 2).map(|token| &token.kind),
+                ),
+                (Some(Token::RParen), Some(Token::LBracket))
+            ) {
+                return None;
+            }
+            let mut bracket_cursor = cursor + 3;
+            let mut depth = 1usize;
+            loop {
+                match self.tokens.get(bracket_cursor).map(|token| &token.kind) {
+                    Some(Token::LBracket) => depth += 1,
+                    Some(Token::RBracket) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    Some(Token::Eof) | None => return None,
+                    _ => {}
+                }
+                bracket_cursor += 1;
+            }
+            cursor = bracket_cursor;
         }
-        let closing_paren = (self.pos..self.tokens.len())
-            .find(|&index| matches!(self.tokens[index].kind, Token::RParen))?;
-        let after_params = self.tokens.get(closing_paren + 1).map(|token| &token.kind);
-        if matches!(
-            after_params,
+        if !matches!(
+            self.tokens.get(cursor + 1).map(|token| &token.kind),
             Some(
                 Token::Int
                     | Token::Char
                     | Token::Bool
+                    | Token::Double
+                    | Token::Complex
+                    | Token::Imaginary
+                    | Token::Void
+                    | Token::Float
                     | Token::Signed
                     | Token::Unsigned
                     | Token::Long
                     | Token::Short
                     | Token::Const
                     | Token::Volatile
+                    | Token::Restrict
                     | Token::Atomic
                     | Token::Static
                     | Token::Extern
                     | Token::Auto
                     | Token::Register
+                    | Token::ThreadLocal
+                    | Token::Inline
+                    | Token::Noreturn
                     | Token::Struct
                     | Token::Union
                     | Token::Enum
+                    | Token::Typedef
+                    | Token::Alignas
+                    | Token::LBrace
+                    | Token::Ident(_)
             )
         ) {
-            return Some(self.peek_located());
+            return None;
         }
-        None
+        Some(names)
+    }
+
+    fn old_style_parameter_token(&self) -> Option<&LocatedToken> {
+        self.old_style_parameter_names()
+            .map(|_| self.peek_located())
+    }
+
+    fn parse_old_style_int_params(&mut self, names: Vec<LocatedToken>) -> CustResult<Vec<Param>> {
+        let first_name = names[0].clone();
+        let mut unique_names = HashSet::new();
+        for name_token in &names {
+            let Token::Ident(name) = &name_token.kind else {
+                unreachable!("old-style parameter name was checked by lookahead");
+            };
+            if !unique_names.insert(name.clone()) {
+                return Err(Self::error_at(
+                    format!("old-style parameter '{name}' declared more than once"),
+                    name_token,
+                ));
+            }
+        }
+        for (index, _) in names.iter().enumerate() {
+            self.advance();
+            if index + 1 < names.len() {
+                self.expect(Token::Comma)?;
+            }
+        }
+        self.expect_closing_paren_after("old-style function parameters")?;
+        let mut declared = HashSet::new();
+        while !self.check(&Token::LBrace) {
+            if self.check(&Token::Eof) {
+                return Err(Self::error_at(
+                    "unterminated old-style function parameter declarations".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            if !self.check(&Token::Int) || !matches!(self.peek_next(), Token::Ident(_)) {
+                return Err(Self::error_at(
+                    "old-style function parameter lists are not supported".to_string(),
+                    &first_name,
+                ));
+            }
+            self.advance();
+            loop {
+                let name_token = self.advance();
+                let Token::Ident(name) = &name_token.kind else {
+                    unreachable!("old-style declaration name was checked above");
+                };
+                if !unique_names.contains(name) {
+                    return Err(Self::error_at(
+                        format!("old-style declaration '{name}' has no identifier-list parameter"),
+                        &name_token,
+                    ));
+                }
+                if !declared.insert(name.clone()) {
+                    return Err(Self::error_at(
+                        format!("old-style parameter '{name}' declared more than once"),
+                        &name_token,
+                    ));
+                }
+                if !matches!(self.peek(), Token::Comma | Token::Semi) {
+                    return Err(Self::error_at(
+                        "old-style function parameter lists are not supported".to_string(),
+                        &first_name,
+                    ));
+                }
+                if self.matches(&Token::Comma) {
+                    if !matches!(self.peek(), Token::Ident(_)) {
+                        return Err(Self::error_at(
+                            "old-style function parameter lists are not supported".to_string(),
+                            &first_name,
+                        ));
+                    }
+                    continue;
+                }
+                self.expect_semicolon_after("old-style parameter declaration")?;
+                break;
+            }
+        }
+
+        let mut params = Vec::new();
+        for name_token in names {
+            let Token::Ident(name) = &name_token.kind else {
+                unreachable!("old-style parameter name was checked by lookahead");
+            };
+            if !declared.contains(name) {
+                return Err(Self::error_at(
+                    format!("old-style parameter '{name}' requires a declaration"),
+                    &name_token,
+                ));
+            }
+            params.push(Param {
+                ty: ParamType::Scalar(CType::Int),
+                name: name.clone(),
+                kind: ParamKind::Scalar,
+                is_const: false,
+                is_qualified: false,
+                points_to_const: false,
+            });
+        }
+        Ok(params)
     }
 
     fn parse_params(&mut self, allow_unnamed: bool) -> CustResult<Vec<Param>> {
+        let parameter_list_start = self.pos;
         let mut params = Vec::new();
         if self.check(&Token::RParen) {
             return Ok(params);
@@ -10565,7 +11402,9 @@ impl Parser {
                     token,
                 ));
             }
-            if let Some(token) = self.old_style_parameter_token() {
+            if self.pos == parameter_list_start
+                && let Some(token) = self.old_style_parameter_token()
+            {
                 return Err(Self::error_at(
                     "old-style function parameter lists are not supported".to_string(),
                     token,
@@ -11229,7 +12068,11 @@ impl Parser {
         self.object_type_scopes.push(HashMap::new());
         self.struct_array_2d_scopes.push(HashMap::new());
         self.function_signature_scopes.push(HashMap::new());
+        self.function_signature_unspecified_scopes
+            .push(HashMap::new());
+        self.function_signature_metadata_scopes.push(HashMap::new());
         self.type_alias_scopes.push(HashMap::new());
+        self.type_alias_spelling_scopes.push(HashMap::new());
         self.const_type_alias_scopes.push(HashSet::new());
         self.qualified_type_alias_scopes.push(HashSet::new());
         self.qualified_pointer_pointee_type_alias_scopes
@@ -11260,6 +12103,8 @@ impl Parser {
         self.object_type_scopes.pop();
         self.struct_array_2d_scopes.pop();
         self.function_signature_scopes.pop();
+        self.function_signature_unspecified_scopes.pop();
+        self.function_signature_metadata_scopes.pop();
         self.enum_constant_scopes.pop();
         self.enum_type_scopes.pop();
         self.qualified_pointer_pointee_type_alias_scopes.pop();
@@ -11268,6 +12113,7 @@ impl Parser {
             .pop();
         self.qualified_type_alias_scopes.pop();
         self.const_type_alias_scopes.pop();
+        self.type_alias_spelling_scopes.pop();
         self.type_alias_scopes.pop();
         result
     }
@@ -11817,7 +12663,7 @@ impl Parser {
 
     fn parse_local_function_prototype_decl(&mut self) -> CustResult<Stmt> {
         let declaration_start = self.peek_located().clone();
-        let (_, declaration, _, _) = self.parse_function_declaration()?;
+        let (_, declaration, _, _, _) = self.parse_function_declaration()?;
         match declaration {
             TopLevelFunction::Prototype(_) => Ok(Stmt::Empty),
             TopLevelFunction::Definition(_) => Err(Self::error_at(
@@ -19568,20 +20414,31 @@ impl Parser {
                 CType::Int
             }
             Expr::StringGet { .. } => CType::Char,
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => {
                 let function_binding = self
                     .function_signature_scopes
                     .iter()
+                    .zip(&self.function_signature_unspecified_scopes)
                     .zip(&self.object_type_scopes)
                     .rev()
                     .enumerate()
-                    .find_map(|(distance, (functions, objects))| {
+                    .find_map(|(distance, ((functions, unspecified), objects))| {
                         if objects.contains_key(name) {
                             Some((distance, None))
                         } else {
-                            functions
-                                .get(name)
-                                .map(|signature| (distance, Some(signature)))
+                            functions.get(name).map(|signature| {
+                                (
+                                    distance,
+                                    Some((
+                                        signature,
+                                        unspecified.get(name).copied().unwrap_or(false),
+                                    )),
+                                )
+                            })
                         }
                     });
                 let enum_distance = self
@@ -19590,15 +20447,18 @@ impl Parser {
                     .rev()
                     .enumerate()
                     .find_map(|(distance, scope)| scope.contains_key(name).then_some(distance));
-                let signature = match (function_binding, enum_distance) {
-                    (Some((function_distance, Some(signature))), Some(enum_distance))
+                let (signature, parameter_list_is_unspecified) = match (
+                    function_binding,
+                    enum_distance,
+                ) {
+                    (Some((function_distance, Some(binding))), Some(enum_distance))
                         if function_distance <= enum_distance
                             && !local_constants.contains_key(name) =>
                     {
-                        signature
+                        binding
                     }
-                    (Some((_, Some(signature))), None) if !local_constants.contains_key(name) => {
-                        signature
+                    (Some((_, Some(binding))), None) if !local_constants.contains_key(name) => {
+                        binding
                     }
                     _ => {
                         return Err(CustError::new(
@@ -19606,12 +20466,17 @@ impl Parser {
                         ));
                     }
                 };
-                if signature.params.len() != args.len() {
+                if !parameter_list_is_unspecified && signature.params.len() != args.len() {
                     return Err(CustError::new(format!(
                         "function '{name}' expected {} arguments, got {}",
                         signature.params.len(),
                         args.len()
                     )));
+                }
+                if parameter_list_is_unspecified {
+                    for argument in args {
+                        self.generic_integer_constant_expr_type(argument, local_constants)?;
+                    }
                 }
                 for (param, argument) in signature.params.iter().zip(args) {
                     let field_type = match (&param.ty, param.kind) {
@@ -20917,12 +21782,17 @@ impl Parser {
         self.object_type_scopes.push(HashMap::new());
         self.struct_array_2d_scopes.push(HashMap::new());
         self.function_signature_scopes.push(HashMap::new());
+        self.function_signature_unspecified_scopes
+            .push(HashMap::new());
+        self.function_signature_metadata_scopes.push(HashMap::new());
         self.enum_constant_scopes.push(HashMap::new());
         let result = self.parse_for_inner();
         self.enum_constant_scopes.pop();
         self.object_type_scopes.pop();
         self.struct_array_2d_scopes.pop();
         self.function_signature_scopes.pop();
+        self.function_signature_unspecified_scopes.pop();
+        self.function_signature_metadata_scopes.pop();
         result
     }
 
@@ -21054,7 +21924,11 @@ impl Parser {
         self.object_type_scopes.push(HashMap::new());
         self.struct_array_2d_scopes.push(HashMap::new());
         self.function_signature_scopes.push(HashMap::new());
+        self.function_signature_unspecified_scopes
+            .push(HashMap::new());
+        self.function_signature_metadata_scopes.push(HashMap::new());
         self.type_alias_scopes.push(HashMap::new());
+        self.type_alias_spelling_scopes.push(HashMap::new());
         self.const_type_alias_scopes.push(HashSet::new());
         self.qualified_type_alias_scopes.push(HashSet::new());
         self.qualified_pointer_pointee_type_alias_scopes
@@ -21173,6 +22047,8 @@ impl Parser {
         self.object_type_scopes.pop();
         self.struct_array_2d_scopes.pop();
         self.function_signature_scopes.pop();
+        self.function_signature_unspecified_scopes.pop();
+        self.function_signature_metadata_scopes.pop();
         self.enum_constant_scopes.pop();
         self.enum_type_scopes.pop();
         self.qualified_pointer_pointee_type_alias_scopes.pop();
@@ -21181,6 +22057,7 @@ impl Parser {
             .pop();
         self.qualified_type_alias_scopes.pop();
         self.const_type_alias_scopes.pop();
+        self.type_alias_spelling_scopes.pop();
         self.type_alias_scopes.pop();
 
         let (sections, validations) = result?;
@@ -24964,6 +25841,73 @@ impl Parser {
         }
     }
 
+    fn call_site_binding(&self, name: &str) -> CallSiteBinding {
+        let mut function_binding = None;
+        let mut function_distance = usize::MAX;
+        for (distance, ((functions, unspecified), metadata)) in self
+            .function_signature_scopes
+            .iter()
+            .zip(&self.function_signature_unspecified_scopes)
+            .zip(&self.function_signature_metadata_scopes)
+            .rev()
+            .enumerate()
+        {
+            if let Some(signature) = functions.get(name) {
+                let old_style = metadata
+                    .get(name)
+                    .is_some_and(|metadata| metadata.old_style_identifier_list);
+                function_binding = Some((
+                    signature.clone(),
+                    unspecified.get(name).copied().unwrap_or(false) || old_style,
+                ));
+                function_distance = distance;
+                break;
+            }
+        }
+        let object_distance = self
+            .object_type_scopes
+            .iter()
+            .rev()
+            .enumerate()
+            .find_map(|(distance, scope)| scope.contains_key(name).then_some(distance));
+        let enum_distance = self
+            .enum_constant_scopes
+            .iter()
+            .rev()
+            .enumerate()
+            .find_map(|(distance, scope)| scope.contains_key(name).then_some(distance));
+        let object_shadowed = object_distance.is_some_and(|distance| {
+            distance <= function_distance && enum_distance.is_none_or(|other| distance <= other)
+        });
+        let enum_constant_shadowed = !object_shadowed
+            && enum_distance.is_some_and(|distance| {
+                distance <= function_distance
+                    && object_distance.is_none_or(|other| distance < other)
+            });
+        if object_shadowed || enum_constant_shadowed {
+            function_binding = None;
+        }
+        let mut object_types = HashMap::new();
+        for scope in &self.object_type_scopes {
+            object_types.extend(
+                scope
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            );
+        }
+        CallSiteBinding {
+            signature: function_binding
+                .as_ref()
+                .map(|(signature, _)| signature.clone()),
+            parameter_list_is_unspecified: function_binding
+                .as_ref()
+                .is_some_and(|(_, unspecified)| *unspecified),
+            object_shadowed,
+            enum_constant_shadowed,
+            object_types,
+        }
+    }
+
     fn parse_primary(&mut self) -> CustResult<Expr> {
         let found = self.advance();
         match found.kind.clone() {
@@ -25000,7 +25944,12 @@ impl Parser {
                 if self.matches(&Token::LParen) {
                     let args = self.parse_call_args()?;
                     self.expect_closing_paren_after("function call arguments")?;
-                    Ok(Expr::Call { name, args })
+                    let binding = self.call_site_binding(&name);
+                    Ok(Expr::Call {
+                        name,
+                        args,
+                        binding: Box::new(binding),
+                    })
                 } else if self.matches(&Token::LBracket) {
                     let index = self.parse_index_expr()?;
                     self.expect_closing_bracket_after("array index")?;
@@ -25836,12 +26785,17 @@ impl StaticInitializerValidationMode {
 
 struct Interpreter {
     scopes: Vec<Scope>,
+    // Index of the first scope belonging to the current function. The global
+    // scope remains visible, while caller-local scopes stay in `scopes` for
+    // pointer storage but are hidden from ordinary identifier lookup.
+    lexical_scope_floor: usize,
     static_locals: HashMap<usize, StaticLocalStorage>,
     live_scope_ids: HashSet<usize>,
     next_scope_id: usize,
     functions: HashMap<String, Function>,
     prototypes: HashMap<String, FunctionSignature>,
     explicit_void_parameter_prototypes: HashSet<String>,
+    non_prototype_parameter_declarations: HashSet<String>,
     struct_types: HashMap<String, StructTypeDef>,
     call_depth: usize,
     return_type_stack: Vec<(ReturnType, Option<Box<AggregateRowPointerReturn>>)>,
@@ -26618,12 +27572,14 @@ impl Interpreter {
     fn new(options: InterpretOptions) -> Self {
         Self {
             scopes: Vec::new(),
+            lexical_scope_floor: 1,
             static_locals: HashMap::new(),
             live_scope_ids: HashSet::new(),
             next_scope_id: 0,
             functions: HashMap::new(),
             prototypes: HashMap::new(),
             explicit_void_parameter_prototypes: HashSet::new(),
+            non_prototype_parameter_declarations: HashSet::new(),
             struct_types: HashMap::new(),
             call_depth: 0,
             return_type_stack: Vec::new(),
@@ -27299,11 +28255,13 @@ impl Interpreter {
             functions,
             prototypes,
             explicit_void_parameter_prototypes,
+            non_prototype_parameter_declarations,
             struct_types,
         } = program;
         self.functions = functions;
         self.prototypes = prototypes;
         self.explicit_void_parameter_prototypes = explicit_void_parameter_prototypes;
+        self.non_prototype_parameter_declarations = non_prototype_parameter_declarations;
         self.struct_types = struct_types;
         let mut global_aliases = vec![HashMap::new()];
         self.double_storage_analysis_call_depth_limit
@@ -27489,6 +28447,31 @@ impl Interpreter {
     }
 
     fn call_function(&mut self, name: &str, arg_exprs: &[Expr]) -> CustResult<Option<ReturnValue>> {
+        let binding = CallSiteBinding {
+            signature: self
+                .functions
+                .get(name)
+                .map(FunctionSignature::from_function)
+                .or_else(|| self.prototypes.get(name).cloned()),
+            parameter_list_is_unspecified: self.non_prototype_parameter_declarations.contains(name),
+            object_shadowed: false,
+            enum_constant_shadowed: false,
+            object_types: HashMap::new(),
+        };
+        self.call_function_with_binding(name, arg_exprs, &binding)
+    }
+
+    fn call_function_with_binding(
+        &mut self,
+        name: &str,
+        arg_exprs: &[Expr],
+        binding: &CallSiteBinding,
+    ) -> CustResult<Option<ReturnValue>> {
+        if binding.object_shadowed || binding.enum_constant_shadowed {
+            return Err(CustError::new(format!(
+                "called object '{name}' is not a function"
+            )));
+        }
         let Some(function) = self.functions.get(name).cloned() else {
             if self.has_character_classification_prototype(name) {
                 return self.call_character_classification_function(name, arg_exprs);
@@ -27630,10 +28613,22 @@ impl Interpreter {
             return Err(CustError::new(format!("undefined function '{name}'")));
         };
 
-        if function.params.len() != arg_exprs.len() {
+        let expected_args = binding
+            .signature
+            .as_ref()
+            .map(|signature| signature.params.len())
+            .unwrap_or(function.params.len());
+        if binding.signature.as_ref().is_some_and(|signature| {
+            !binding.parameter_list_is_unspecified
+                && *signature != FunctionSignature::from_function(&function)
+        }) {
             return Err(CustError::new(format!(
-                "function '{name}' expected {} arguments, got {}",
-                function.params.len(),
+                "function prototype for '{name}' conflicts with previous definition"
+            )));
+        }
+        if !binding.parameter_list_is_unspecified && expected_args != arg_exprs.len() {
+            return Err(CustError::new(format!(
+                "function '{name}' expected {expected_args} arguments, got {}",
                 arg_exprs.len()
             )));
         }
@@ -27685,10 +28680,23 @@ impl Interpreter {
                         return Err(CustError::new("internal scalar parameter type mismatch"));
                     };
                     let ty = *ty;
-                    Value::Scalar {
-                        value: self.eval_scalar_conversion(ty, arg_expr)?,
-                        ty,
-                    }
+                    let value = if binding.parameter_list_is_unspecified {
+                        if self.expr_is_double_value(arg_expr) && ty != CType::Double {
+                            return Err(CustError::new(format!(
+                                "function '{name}' parameter '{}' is incompatible with the default-promoted argument type",
+                                param.name
+                            )));
+                        }
+                        let promoted_ty = if ty == CType::Double {
+                            CType::Double
+                        } else {
+                            CType::Int
+                        };
+                        ty.normalize(self.eval_scalar_conversion(promoted_ty, arg_expr)?)
+                    } else {
+                        self.eval_scalar_conversion(ty, arg_expr)?
+                    };
+                    Value::Scalar { value, ty }
                 }
                 ParamKind::StructArray2D => {
                     let (value, owner, pointee_const) =
@@ -27844,6 +28852,11 @@ impl Interpreter {
                     .cloned()
             })
             .collect::<Vec<_>>();
+        // Keep caller scopes as pointer storage, but hide them from ordinary
+        // identifier lookup in the callee. This preserves pointers to caller
+        // locals without giving the callee dynamic access to caller names.
+        let caller_lexical_scope_floor = self.lexical_scope_floor;
+        self.lexical_scope_floor = self.scopes.len();
         self.call_depth += 1;
         self.return_type_stack.push((
             function.return_type.clone(),
@@ -27923,6 +28936,7 @@ impl Interpreter {
             Err(error) => Err(error),
         };
         self.pop_scope();
+        self.lexical_scope_floor = caller_lexical_scope_floor;
         self.return_type_stack.pop();
         self.call_depth -= 1;
         result.and_then(|value| {
@@ -36640,8 +37654,12 @@ impl Interpreter {
                     .non_evaluating_selected_generic_association_with_type(expr, aliases, consumer)
                     .map(|(_, ty)| ty);
             }
-            Expr::Call { name, args } => {
-                return self.non_evaluating_call_type(name, args, aliases);
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } => {
+                return self.non_evaluating_call_type(name, args, binding, aliases);
             }
             Expr::VoidCast(inner) => {
                 self.non_evaluating_generic_selection_type(inner, aliases)?;
@@ -37710,8 +38728,29 @@ impl Interpreter {
         &self,
         name: &str,
         args: &[Expr],
+        binding: &CallSiteBinding,
         aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<DeclType> {
+        let parameter_list_is_unspecified = binding.parameter_list_is_unspecified;
+        // Captured lexical aliases are needed for old-style/unprototyped calls,
+        // whose arguments use default promotions and whose declaration metadata
+        // cannot be recovered from the function signature alone. Modern calls
+        // retain the interpreter's existing scope-based non-evaluating checks.
+        let lexical_aliases = if parameter_list_is_unspecified {
+            binding.lexical_aliases()
+        } else {
+            Vec::new()
+        };
+        let effective_aliases = if aliases.is_empty() {
+            lexical_aliases.as_slice()
+        } else {
+            aliases
+        };
+        if binding.object_shadowed || binding.enum_constant_shadowed {
+            return Err(CustError::new(format!(
+                "called object '{name}' is not a function"
+            )));
+        }
         if !self.functions.contains_key(name) {
             if self.has_memory_copy_prototype(name) {
                 self.sizeof_memory_copy_call(name, args, aliases)?;
@@ -37740,24 +38779,36 @@ impl Interpreter {
             }
         }
         let signature = Box::new(
-            self.functions
-                .get(name)
-                .map(FunctionSignature::from_function)
-                .or_else(|| self.prototypes.get(name).cloned())
+            binding
+                .signature
+                .clone()
+                .or_else(|| {
+                    self.functions
+                        .get(name)
+                        .map(FunctionSignature::from_function)
+                        .or_else(|| self.prototypes.get(name).cloned())
+                })
                 .ok_or_else(|| CustError::new(format!("undefined function '{name}'")))?,
         );
         let return_type = signature.return_type.clone();
-        if signature.params.len() != args.len() {
+        if !parameter_list_is_unspecified && signature.params.len() != args.len() {
             return Err(CustError::new(format!(
                 "function '{name}' expected {} arguments, got {}",
                 signature.params.len(),
                 args.len()
             )));
         }
+        if parameter_list_is_unspecified {
+            for argument in args {
+                self.non_evaluating_generic_selection_type(argument, effective_aliases)?;
+            }
+        }
         for (index, (param, argument)) in signature.params.iter().zip(args).enumerate() {
-            if let Some(boundary_expr) =
-                self.non_evaluating_pointer_output_array_boundary_expr(argument, aliases, None)?
-            {
+            if let Some(boundary_expr) = self.non_evaluating_pointer_output_array_boundary_expr(
+                argument,
+                effective_aliases,
+                None,
+            )? {
                 return Err(Self::pointer_output_array_boundary_error(boundary_expr));
             }
             if param.kind == ParamKind::CharacterPointerOutput {
@@ -37773,7 +38824,11 @@ impl Interpreter {
                     .map(|param| param.name.as_str())
                     .unwrap_or("argument");
                 self.validate_non_evaluating_pointer_output_argument(
-                    name, param_name, pointee, argument, aliases,
+                    name,
+                    param_name,
+                    pointee,
+                    argument,
+                    effective_aliases,
                 )?;
                 continue;
             }
@@ -37783,26 +38838,27 @@ impl Interpreter {
                         "internal two-dimensional array parameter type mismatch",
                     ));
                 };
-                let actual_type =
-                    match self.non_evaluating_generic_selection_type(argument, aliases)? {
-                        DeclType::Array2D(elem_type, _, columns) => {
-                            let scoped_object_constness = match argument {
-                                Expr::Var(name) => aliases
-                                    .iter()
-                                    .rev()
-                                    .find_map(|scope| scope.get(name))
-                                    .map(|fact| fact.object_is_const),
-                                _ => None,
-                            };
-                            DeclType::Array2DPointer {
-                                elem_type,
-                                columns,
-                                points_to_const: scoped_object_constness
-                                    .unwrap_or_else(|| self.pointer_expr_points_to_const(argument)),
-                            }
+                let actual_type = match self
+                    .non_evaluating_generic_selection_type(argument, effective_aliases)?
+                {
+                    DeclType::Array2D(elem_type, _, columns) => {
+                        let scoped_object_constness = match argument {
+                            Expr::Var(name) => effective_aliases
+                                .iter()
+                                .rev()
+                                .find_map(|scope| scope.get(name))
+                                .map(|fact| fact.object_is_const),
+                            _ => None,
+                        };
+                        DeclType::Array2DPointer {
+                            elem_type,
+                            columns,
+                            points_to_const: scoped_object_constness
+                                .unwrap_or_else(|| self.pointer_expr_points_to_const(argument)),
                         }
-                        actual_type => actual_type,
-                    };
+                    }
+                    actual_type => actual_type,
+                };
                 let param_name = self
                     .functions
                     .get(name)
@@ -37815,13 +38871,14 @@ impl Interpreter {
                     *expected_type,
                     *expected_columns,
                     param.points_to_const,
-                    aliases,
+                    effective_aliases,
                     actual_type,
                     argument,
                 )?;
                 continue;
             }
-            let actual_type = self.non_evaluating_generic_selection_type(argument, aliases)?;
+            let actual_type =
+                self.non_evaluating_generic_selection_type(argument, effective_aliases)?;
             if let (
                 ParamKind::Pointer,
                 ParamType::Void,
@@ -39081,7 +40138,11 @@ impl Interpreter {
         aliases: &[HashMap<String, DoubleStorageFact>],
     ) -> CustResult<Vec<DoubleStorageAggregateTarget>> {
         let mut targets = match expr {
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => {
                 *self
                     .analyze_double_storage_call_from_source_order(
                         name,
@@ -40071,7 +41132,11 @@ impl Interpreter {
                     aliases,
                 );
             }
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => {
                 let analysis = self.analyze_double_storage_call_from_source_order(
                     name,
                     args,
@@ -40343,7 +41408,11 @@ impl Interpreter {
                 completed_functions,
                 aliases,
             ),
-            Expr::Call { name, args } => Ok(*self
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => Ok(*self
                 .analyze_double_storage_call_from_source_order(
                     name,
                     args,
@@ -40574,7 +41643,11 @@ impl Interpreter {
                 completed_functions,
                 aliases,
             )?,
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => {
                 *self
                     .analyze_double_storage_call_from_source_order(
                         name,
@@ -42250,7 +43323,11 @@ impl Interpreter {
                     );
                 }
             }
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => {
                 let mut argument_aliases = Vec::with_capacity(args.len());
                 for argument in args {
                     if let Some(boundary_expr) = self
@@ -46980,7 +48057,7 @@ impl Interpreter {
     }
 
     fn identifier_has_non_evaluating_extern_declaration(&self, name: &str) -> bool {
-        self.scopes.iter().rev().any(|scope| {
+        self.visible_scopes().rev().any(|scope| {
             scope.extern_row_pointer_arrays.contains(name)
                 || scope.extern_row_pointer_array_types.contains_key(name)
         })
@@ -47035,7 +48112,11 @@ impl Interpreter {
 
     fn validate_nested_string_intrinsic_calls_at_depth(&self, expr: &Expr) -> CustResult<()> {
         match expr {
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } => {
                 if Self::is_character_classification_name(name)
                     && !self.functions.contains_key(name)
                 {
@@ -47220,17 +48301,28 @@ impl Interpreter {
                         return Err(CustError::new(format!("undefined function '{name}'")));
                     }
                 }
-                let expected_args = self
-                    .functions
-                    .get(name)
-                    .map(|function| function.params.len())
+                if binding.object_shadowed || binding.enum_constant_shadowed {
+                    return Err(CustError::new(format!(
+                        "called object '{name}' is not a function"
+                    )));
+                }
+                let parameter_list_is_unspecified = binding.parameter_list_is_unspecified;
+                let expected_args = binding
+                    .signature
+                    .as_ref()
+                    .map(|signature| signature.params.len())
+                    .or_else(|| {
+                        self.functions
+                            .get(name)
+                            .map(|function| function.params.len())
+                    })
                     .or_else(|| {
                         self.prototypes
                             .get(name)
                             .map(|signature| signature.params.len())
                     })
                     .ok_or_else(|| CustError::new(format!("undefined function '{name}'")))?;
-                if expected_args != args.len() {
+                if !parameter_list_is_unspecified && expected_args != args.len() {
                     return Err(CustError::new(format!(
                         "function '{name}' expected {expected_args} arguments, got {}",
                         args.len()
@@ -49097,7 +50189,7 @@ impl Interpreter {
     }
 
     fn find_character_pointer_output(&self, name: &str) -> Option<&CharacterPointerOutput> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.values.contains_key(name) {
                 return scope.character_pointer_outputs.get(name);
             }
@@ -49115,7 +50207,7 @@ impl Interpreter {
     }
 
     fn find_character_pointer_output_array(&self, name: &str) -> Option<&[CharacterPointerOutput]> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.values.contains_key(name) {
                 return scope
                     .character_pointer_output_arrays
@@ -49584,7 +50676,7 @@ impl Interpreter {
     }
 
     fn find_character_pointer_slot_address(&self, name: &str) -> Option<CharacterPointerOutput> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.enum_constants.contains_key(name) {
                 return None;
             }
@@ -49641,7 +50733,7 @@ impl Interpreter {
     }
 
     fn identifier_resolves_to_enum_constant(&self, name: &str) -> bool {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self.scopes.first().is_some_and(|global| {
                     !global.values.contains_key(name)
@@ -50176,15 +51268,33 @@ impl Interpreter {
                 self.validate_non_evaluating_discard_expr(left)?;
                 self.validate_non_evaluating_discard_expr(right)
             }
-            Expr::Call { name, args } => {
-                if let Some(function) = self.functions.get(name)
-                    && function.params.len() != args.len()
-                {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } => {
+                if binding.object_shadowed || binding.enum_constant_shadowed {
                     return Err(CustError::new(format!(
-                        "function '{name}' expected {} arguments, got {}",
-                        function.params.len(),
-                        args.len()
+                        "called object '{name}' is not a function"
                     )));
+                }
+                if !binding.parameter_list_is_unspecified {
+                    let expected_args = binding
+                        .signature
+                        .as_ref()
+                        .map(|signature| signature.params.len())
+                        .or_else(|| {
+                            self.functions
+                                .get(name)
+                                .map(|function| function.params.len())
+                        })
+                        .unwrap_or(0);
+                    if expected_args != args.len() {
+                        return Err(CustError::new(format!(
+                            "function '{name}' expected {expected_args} arguments, got {}",
+                            args.len()
+                        )));
+                    }
                 }
                 self.validate_nested_string_intrinsic_calls(expr)
             }
@@ -50252,7 +51362,12 @@ impl Interpreter {
             expected_pointee,
             value,
         )?;
-        for scope in self.scopes.iter_mut().rev() {
+        let floor = self.lexical_scope_floor;
+        for scope_index in (0..self.scopes.len()).rev() {
+            if scope_index != 0 && scope_index < floor {
+                continue;
+            }
+            let scope = &mut self.scopes[scope_index];
             if scope.values.contains_key(name) {
                 let outputs = scope
                     .character_pointer_output_arrays
@@ -50434,7 +51549,11 @@ impl Interpreter {
             Expr::Assign { name, value } if self.find_character_pointer_output(name).is_some() => {
                 self.assign_character_pointer_output_object(name, value)
             }
-            Expr::Call { name, args } => match self.call_function(name, args)? {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } => match self.call_function_with_binding(name, args, binding)? {
                 Some(ReturnValue::PointerOutput(output))
                     if output.pointee() == expected_pointee =>
                 {
@@ -50554,7 +51673,12 @@ impl Interpreter {
             expr,
         )?;
 
-        for scope in self.scopes.iter_mut().rev() {
+        let floor = self.lexical_scope_floor;
+        for scope_index in (0..self.scopes.len()).rev() {
+            if scope_index != 0 && scope_index < floor {
+                continue;
+            }
+            let scope = &mut self.scopes[scope_index];
             if scope.values.contains_key(name) {
                 let Some(slot) = scope.character_pointer_outputs.get_mut(name) else {
                     return Err(CustError::new(format!(
@@ -50827,6 +51951,14 @@ impl Interpreter {
         result
     }
 
+    fn visible_scopes(&self) -> impl DoubleEndedIterator<Item = &Scope> {
+        let floor = self.lexical_scope_floor;
+        self.scopes
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, scope)| (index == 0 || index >= floor).then_some(scope))
+    }
+
     fn push_scope(&mut self) {
         self.push_scope_with_values(HashMap::new());
     }
@@ -50870,7 +52002,7 @@ impl Interpreter {
     }
 
     fn is_const_variable(&self, name: &str) -> bool {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
                     .scopes
@@ -51607,24 +52739,37 @@ impl Interpreter {
                     .array2d_row_pointer_element_type(pointer)
                     .map(PointeeType::Scalar))
             }
-            Expr::Call { name, args } if self.has_character_search_prototype(name) => {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } if self.has_character_search_prototype(name) => {
                 self.sizeof_character_search_call(name, args)?;
                 Ok(Some(PointeeType::Scalar(CType::Char)))
             }
-            Expr::Call { name, args } if self.has_character_set_search_prototype(name) => {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } if self.has_character_set_search_prototype(name) => {
                 self.sizeof_character_set_search_call(name, args)?;
                 Ok(Some(PointeeType::Scalar(CType::Char)))
             }
-            Expr::Call { name, args }
-                if self.has_string_tokenization_prototype(name)
-                    && !self.functions.contains_key(name) =>
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } if self.has_string_tokenization_prototype(name)
+                && !self.functions.contains_key(name) =>
             {
                 self.sizeof_string_tokenization_call(name, args)?;
                 Ok(Some(PointeeType::Scalar(CType::Char)))
             }
-            Expr::Call { name, args }
-                if self.has_string_copy_prototype(name) && !self.functions.contains_key(name) =>
-            {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } if self.has_string_copy_prototype(name) && !self.functions.contains_key(name) => {
                 self.sizeof_string_copy_call(name, args)?;
                 Ok(Some(PointeeType::Scalar(CType::Char)))
             }
@@ -53385,7 +54530,11 @@ impl Interpreter {
                     );
                 }
             }
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => {
                 paths.extend(
                     self.union_pointer_call_provenance(
                         name,
@@ -54056,7 +55205,11 @@ impl Interpreter {
                 visited_functions,
                 call_results,
             ),
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding: _,
+            } => {
                 self.union_pointer_call_provenance(
                     name,
                     args,
@@ -54198,7 +55351,12 @@ impl Interpreter {
                 return binding;
             }
         }
-        if let Expr::Call { name, args } = expr {
+        if let Expr::Call {
+            name,
+            args,
+            binding: _,
+        } = expr
+        {
             return self.union_pointer_call_provenance(
                 name,
                 args,
@@ -54644,7 +55802,12 @@ impl Interpreter {
                         call_results,
                     );
                 }
-                if let Expr::Call { name, args } = expr {
+                if let Expr::Call {
+                    name,
+                    args,
+                    binding: _,
+                } = expr
+                {
                     self.collect_union_pointer_call_effects(
                         name,
                         args,
@@ -55920,11 +57083,14 @@ impl Interpreter {
                 self.pointer_variable_points_to_const(name)
                     || self.pointer_expr_points_to_const(value)
             }
-            Expr::Call { name, args }
-                if name == "memchr"
-                    && args.len() == 3
-                    && !self.functions.contains_key(name)
-                    && self.has_memory_character_search_prototype(name) =>
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } if name == "memchr"
+                && args.len() == 3
+                && !self.functions.contains_key(name)
+                && self.has_memory_character_search_prototype(name) =>
             {
                 self.pointer_expr_points_to_const(&args[0])
             }
@@ -57799,6 +58965,9 @@ impl Interpreter {
 
     fn mark_array2d_row_pointer_explicit(&mut self, name: &str, explicit: bool) {
         for index in (0..self.scopes.len()).rev() {
+            if index != 0 && index < self.lexical_scope_floor {
+                continue;
+            }
             if self.scopes[index].extern_row_pointer_arrays.contains(name) {
                 if let Some(global) = self.scopes.first_mut() {
                     if explicit {
@@ -57828,7 +58997,7 @@ impl Interpreter {
     }
 
     fn array2d_row_pointer_is_explicit(&self, name: &str) -> bool {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
                     .scopes
@@ -57901,7 +59070,7 @@ impl Interpreter {
 
     fn aggregate_row_pointer_variable_columns(&self, name: &str) -> Option<usize> {
         let key = format!("{AGGREGATE_ROW_POINTER_KEY_PREFIX}{name}");
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 continue;
             }
@@ -57943,7 +59112,7 @@ impl Interpreter {
     }
 
     fn array2d_pointer_variable_type(&self, name: &str) -> Option<(CType, usize)> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
                     .scopes
@@ -57961,7 +59130,7 @@ impl Interpreter {
     }
 
     fn enum_constant_shadows_variable(&self, name: &str) -> bool {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self.scopes.first().is_some_and(|global| {
                     !global.values.contains_key(name)
@@ -58005,14 +59174,13 @@ impl Interpreter {
     }
 
     fn find_enum_constant(&self, name: &str) -> Option<i64> {
-        self.scopes
-            .iter()
+        self.visible_scopes()
             .rev()
             .find_map(|scope| scope.enum_constants.get(name).copied())
     }
 
     fn struct_array_2d_alias(&self, name: &str) -> Option<(usize, String)> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return None;
             }
@@ -58085,7 +59253,7 @@ impl Interpreter {
     }
 
     fn find_variable_scope_id_without_alias(&self, name: &str) -> Option<usize> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
                     .scopes
@@ -58108,7 +59276,7 @@ impl Interpreter {
     }
 
     fn struct_array_2d_pointee_is_const(&self, name: &str) -> bool {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.values.contains_key(name)
                 || scope.static_local_ids.contains_key(name)
                 || scope.enum_constants.contains_key(name)
@@ -58147,7 +59315,7 @@ impl Interpreter {
         if let Some((scope_id, target)) = self.struct_array_2d_alias(name) {
             return self.value_by_scope(scope_id, &target);
         }
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
                     .scopes
@@ -58178,12 +59346,19 @@ impl Interpreter {
         }
         let mut static_id = None;
         let mut extern_binding = false;
-        for scope in self.scopes.iter().rev() {
+        let mut value_scope_id = None;
+        let floor = self.lexical_scope_floor;
+        for index in (0..self.scopes.len()).rev() {
+            if index != 0 && index < floor {
+                continue;
+            }
+            let scope = &self.scopes[index];
             if scope.extern_row_pointer_arrays.contains(name) {
                 extern_binding = true;
                 break;
             }
             if scope.values.contains_key(name) {
+                value_scope_id = Some(scope.id);
                 break;
             }
             if let Some(id) = scope.static_local_ids.get(name) {
@@ -58206,10 +59381,10 @@ impl Interpreter {
                 .get_mut(&id)
                 .map(|storage| &mut storage.value);
         }
-        self.scopes
-            .iter_mut()
-            .rev()
-            .find_map(|scope| scope.values.get_mut(name))
+        if let Some(scope_id) = value_scope_id {
+            return self.value_by_scope_mut(scope_id, name);
+        }
+        None
     }
 
     fn find_scalar(&self, name: &str) -> CustResult<i64> {
@@ -61239,7 +62414,7 @@ impl Interpreter {
     }
 
     fn find_variable_scope_id(&self, name: &str) -> Option<usize> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
                     .scopes
@@ -61265,7 +62440,7 @@ impl Interpreter {
         if let Some(storage) = self.resolve_struct_array_2d_storage(name) {
             return Some(storage);
         }
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if scope.extern_row_pointer_arrays.contains(name) {
                 return self
                     .scopes
@@ -63132,7 +64307,7 @@ impl Interpreter {
     }
 
     fn address_of_scalar(&self, name: &str) -> CustResult<PointerValue> {
-        for scope in self.scopes.iter().rev() {
+        for scope in self.visible_scopes().rev() {
             if let Some(output) = scope.character_pointer_outputs.get(name) {
                 return Err(CustError::new(output.address_of_error_message()));
             }
@@ -63854,9 +65029,13 @@ impl Interpreter {
                 };
                 self.offset_array_pointer(&current, offset)
             }
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } => {
                 self.reject_termination_call_in_value_context(name, args, "pointer")?;
-                match self.call_function(name, args)? {
+                match self.call_function_with_binding(name, args, binding)? {
                     Some(ReturnValue::Pointer { pointer, .. }) => Ok(pointer),
                     Some(ReturnValue::PointerOutput(_)) => Err(CustError::new(format!(
                         "pointer output function '{name}' used as pointer expression"
@@ -67608,7 +68787,12 @@ impl Interpreter {
             return Err(CustError::new("double pointers are not supported"));
         }
 
-        if let Expr::Call { name, args } = expr {
+        if let Expr::Call {
+            name,
+            args,
+            binding: _,
+        } = expr
+        {
             if self.generic_selection_validation_depth.get() == 0
                 && self.generic_selection_evaluation_depth.get() == 0
             {
@@ -68934,18 +70118,21 @@ impl Interpreter {
                 self.sizeof_expr(inner)?;
                 Ok(None)
             }
-            Expr::Call { name, args }
-                if matches!(
-                    self.functions
-                        .get(name)
-                        .map(|function| &function.return_type)
-                        .or_else(|| {
-                            self.prototypes
-                                .get(name)
-                                .map(|signature| &signature.return_type)
-                        }),
-                    Some(ReturnType::Void)
-                ) =>
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } if matches!(
+                self.functions
+                    .get(name)
+                    .map(|function| &function.return_type)
+                    .or_else(|| {
+                        self.prototypes
+                            .get(name)
+                            .map(|signature| &signature.return_type)
+                    }),
+                Some(ReturnType::Void)
+            ) =>
             {
                 self.validate_non_evaluating_function_argument_types(name, args)?;
                 Ok(None)
@@ -69226,8 +70413,13 @@ impl Interpreter {
         if let Some(error) = self.output_field_array_boundary(expr, &[])? {
             return Err(CustError::new(error));
         }
-        if let Expr::Call { name, args } = expr {
-            self.call_function(name, args)?;
+        if let Expr::Call {
+            name,
+            args,
+            binding,
+        } = expr
+        {
+            self.call_function_with_binding(name, args, binding)?;
             return Ok(());
         }
         if let Expr::VoidCast(inner) = expr {
@@ -72225,9 +73417,22 @@ impl Interpreter {
                     let type_name = self.aggregate_expr_type_name(aggregate)?;
                     self.sizeof_aggregate_field_type(&type_name, fields)
                 }
-                Expr::Call { name, args } => match self.functions.get(name) {
+                Expr::Call {
+                    name,
+                    args,
+                    binding,
+                } => match self.functions.get(name) {
                     Some(function) => {
-                        self.validate_non_evaluating_function_argument_types(name, args)?;
+                        if binding.object_shadowed || binding.enum_constant_shadowed {
+                            return Err(CustError::new(format!(
+                                "called object '{name}' is not a function"
+                            )));
+                        }
+                        if binding.parameter_list_is_unspecified {
+                            self.non_evaluating_call_type(name, args, binding, &[])?;
+                        } else {
+                            self.validate_non_evaluating_function_argument_types(name, args)?;
+                        }
                         let mut visited_functions = HashSet::new();
                         let mut completed_functions = HashMap::new();
                         self.analyze_double_storage_call_from_source_order(
@@ -72366,6 +73571,24 @@ impl Interpreter {
                         Err(CustError::new(format!(
                             "standard library function '{name}' has an unsupported declaration; expected two pointer-to-const-character parameters and an integer return type"
                         )))
+                    }
+                    None if binding.signature.is_some() => {
+                        if binding.parameter_list_is_unspecified {
+                            self.non_evaluating_call_type(name, args, binding, &[])?;
+                        } else {
+                            self.validate_non_evaluating_function_argument_types(name, args)?;
+                        }
+                        binding
+                            .signature
+                            .as_ref()
+                            .expect("binding signature checked by match guard")
+                            .return_type
+                            .size(&self.struct_types)
+                            .ok_or_else(|| {
+                                CustError::new(format!(
+                                    "void function '{name}' used as scalar expression"
+                                ))
+                            })
                     }
                     None if self.prototypes.contains_key(name) => {
                         self.validate_non_evaluating_function_argument_types(name, args)?;
@@ -73150,7 +74373,7 @@ impl Interpreter {
                 .ok_or_else(|| CustError::new(format!("undefined struct type '{type_name}'")))
                 .and_then(|size| checked_array_size(size, elements.len())),
             None => {
-                for scope in self.scopes.iter().rev() {
+                for scope in self.visible_scopes().rev() {
                     if let Some((_, len)) = scope.extern_row_pointer_array_types.get(name).cloned()
                     {
                         return checked_array_size(POINTER_SIZE, len)
@@ -74882,9 +76105,13 @@ impl Interpreter {
                     fields: StructFieldValue::deep_clone_fields(fields),
                 })
             }
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } => {
                 self.reject_termination_call_in_value_context(name, args, "struct")?;
-                match self.call_function(name, args)? {
+                match self.call_function_with_binding(name, args, binding)? {
                     Some(ReturnValue::Struct { type_name, fields }) => {
                         Ok(ReturnValue::Struct { type_name, fields })
                     }
@@ -78479,9 +79706,13 @@ impl Interpreter {
                     ))
                 })
             }
-            Expr::Call { name, args } => {
+            Expr::Call {
+                name,
+                args,
+                binding,
+            } => {
                 self.reject_termination_call_in_value_context(name, args, "scalar")?;
-                match self.call_function(name, args)? {
+                match self.call_function_with_binding(name, args, binding)? {
                     Some(ReturnValue::Scalar(value)) => Ok(value),
                     Some(ReturnValue::Pointer { .. }) => Err(CustError::new(format!(
                         "pointer function '{name}' used as scalar expression"

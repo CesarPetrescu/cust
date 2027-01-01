@@ -2,6 +2,21 @@
 
 The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. Complete a meaningful C-interpreter semantic/conformance slice with focused tests when feasible; fix failing gates and active correctness/safety blockers first. Unchecked items below are candidates, not a mandatory sequential queue. Preserve historical records, but do not prolong diagnostic-token audits just because they have the next number.
 
+## Verified work package
+
+### Completed (2027-01-01) — Old-style plain-int function parameters
+
+The preserved detached worktree contains the bounded old-style plain-`int`
+implementation and review regressions. The 54-test focused suite, 2,826-test
+interpreter suite, `c_compat`, formatting, Clippy, full host tests, and both
+Docker checks pass. Lexical call-scope isolation preserves caller-owned pointer
+storage without exposing caller names; boxed call-site metadata keeps recursive
+parser stack usage bounded, and modern-prototype calls retain their existing
+validation paths. Self-review and security scans are clean.
+
+Next recommendation: publish this verified package, then reproduce a distinct
+roadmap semantic gap; do not repeat this old-style parameter package.
+
 ## Completed work and next recommendation
 
 ### Completed (2026-12-31) — Whole fixed 2D aggregate-field addresses

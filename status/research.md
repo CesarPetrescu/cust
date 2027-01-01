@@ -2,6 +2,37 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2027-01-01 — Old-style plain-int parameter review recovery
+
+- The review findings were reproduced with RED tests and addressed: all
+  declaration-specifier starts now enter the bounded old-style parser, direct
+  bodies report missing declarations, row-pointer returns retain their dedicated
+  diagnostic, and declaration membership uses the existing hash set.
+- Empty `()` declarations are tracked separately from explicit `(void)`
+  prototypes. Compatibility relaxation is limited to signatures whose parameters
+  are all Cust `int` scalars (the default-promotion-compatible subset); conflicting
+  `char`, other-type, and `void` declarations remain errors.
+- Clang with `-std=c11 -Wall -Wextra -Werror` rejects old-style identifier-list
+  definitions as `-Wdeprecated-non-prototype` and side effects in `sizeof` as
+  `-Wunevaluated-expression`. The fixture therefore lives under `tests/fixtures/
+  valid` and is interpreter-only; it is not registered in `c_compat`. GCC accepted
+  the standalone fixture as an external oracle, but no compiler-specific warning
+  suppression was added to Cust or the shared harness.
+- Compatibility metadata records whether the source parameters were exactly
+  plain `int` spellings. This prevents Cust's lowering of `short` to `int` from
+  incorrectly making conflicting declarations equivalent. Empty redeclarations
+  preserve an existing typed signature in the parser scope and avoid cloning or
+  scanning nonempty parameter lists.
+- Call-site binding is stored in a `Box` inside `Expr::Call`; the unboxed metadata
+  inflated recursive parser frames and crashed the existing depth-40 regression.
+  Boxing restored linear behavior. Captured lexical aliases are used only for
+  unspecified/old-style calls, and modern-prototype `sizeof` calls retain the
+  prior argument-validation path to avoid changing pointer-output diagnostics.
+- The final 54-test focused suite, 2,826-test interpreter suite, `c_compat`,
+  formatting, Clippy, full host tests, and both Docker checks pass. This cron is
+  one-shot, so the review workflow's independent-subagent step is skipped; the
+  diff self-review and added-line security scans are clean.
+
 ## 2026-12-31 — Whole fixed 2D aggregate-field addresses
 
 - Root cause: whole-field addresses were absent from bounded-memory owner/path

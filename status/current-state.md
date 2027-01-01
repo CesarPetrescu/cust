@@ -2,7 +2,24 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2026-12-31
+Last updated: 2027-01-01
+
+## 2027-01-01 — Old-style plain-int parameters (canonical gate passed)
+
+The isolated worktree implements nonempty old-style identifier lists with plain,
+unparenthesized `int` declarations, including comma-separated declarations,
+identifier-order binding, recursion, and non-evaluating `sizeof`. Review fixes
+cover all declaration-start tokens, direct-body missing-declaration diagnostics,
+row-pointer return boundaries, compatible empty `()` declarations, explicit
+`void` conflicts, exact plain-`int` metadata for compatibility, preservation
+of typed call signatures across empty redeclarations, and linear-time declaration
+membership checks. The 54-test focused suite, the 2,826-test interpreter suite,
+`c_compat`, and all five canonical host/Docker checks pass. Call-site binding
+is boxed to keep recursive parser stack frames bounded; modern-prototype calls
+retain their existing non-evaluating validation paths. The old-style fixture is
+interpreter-only because Clang's required `-Werror` flags reject identifier-list
+definitions and side effects in `sizeof`. Self-review and added-line security
+scans are clean; publication is the next step in this run.
 
 ## 2026-12-31 — Whole fixed 2D aggregate-field addresses in bounded memory
 

@@ -37506,7 +37506,7 @@ fn reports_missing_parameter_types_before_parameter_names() {
 
     assert_eq!(
         err.to_string(),
-        "expected parameter type, found Ident(\"value\") at line 1, column 14"
+        "old-style parameter 'value' requires a declaration at line 1, column 14"
     );
 }
 
