@@ -9,6 +9,13 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- **2027-01-01 — inferred 2D compound literals (verified; no active code or
+  verification blocker):** the empty-literal panic and nested-literal stack
+  findings have focused regressions and fixes. The eight-test focused suite,
+  full host tests, `c_compat`, and all five canonical host/Docker checks pass.
+  A final optional Codex re-review retry was interrupted by its authorization
+  layer; no new approval is claimed from that retry.
+
 - **2027-01-01 — old-style plain-int parameters (verified; publication pending):**
   the previous review findings have focused regressions and fixes: declaration-start
   coverage, direct-body diagnostics, empty `()` compatibility, explicit `void`

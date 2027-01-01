@@ -4,6 +4,19 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2027-01-01
 
+## 2027-01-01 — Inferred outer dimensions for 2D scalar compound literals (canonical gate passed)
+
+Implemented direct `(int[][3]){{...}}` and typedef-backed `(Row[])` literals
+for scalar `int`, `char`, `_Bool`, and `double` rows. The outer row count is
+inferred from the initializer list; fixed dimensions, bounds/const checks,
+ownership/lifetime behavior, and non-evaluating `sizeof` are preserved. Empty
+inferred outer initializers return a diagnostic instead of panicking, and a
+conservative initializer-depth budget prevents host stack exhaustion on nested
+literals. Eight focused tests, the full host test suite, `c_compat`, formatting,
+Clippy, and both Docker checks pass. The native fixture is accepted by GCC and
+Clang with the shared warning flags. See
+`references/cust-inferred-two-dimensional-array-compound-literals.md`.
+
 ## 2027-01-01 — Old-style plain-int parameters (canonical gate passed)
 
 The isolated worktree implements nonempty old-style identifier lists with plain,

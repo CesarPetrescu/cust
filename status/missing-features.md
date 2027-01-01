@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2027-01-01 — Inferred outer dimensions for 2D scalar compound literals (completed; gate passed)
+
+Direct and typedef-backed inferred outer dimensions now work for scalar 2D
+compound literals, including row access, addresses, const/bounds diagnostics,
+and non-evaluating `sizeof`. Empty inferred outer initializers and excessive
+nested literal depth are bounded diagnostics. General inferred declarations,
+aggregate inferred literals, and higher-dimensional forms remain excluded.
+The eight-test focused suite, full host tests, `c_compat`, and all five
+canonical checks pass.
+
 ## 2027-01-01 — Old-style plain-int parameters (completed; gate passed)
 
 The bounded implementation now covers nonempty old-style identifier lists with

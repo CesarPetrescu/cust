@@ -4,18 +4,22 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Verified work package
 
-### Completed (2027-01-01) — Old-style plain-int function parameters
+### Completed (2027-01-01) — Inferred outer dimensions for 2D scalar compound literals
 
-The preserved detached worktree contains the bounded old-style plain-`int`
-implementation and review regressions. The 54-test focused suite, 2,826-test
-interpreter suite, `c_compat`, formatting, Clippy, full host tests, and both
-Docker checks pass. Lexical call-scope isolation preserves caller-owned pointer
-storage without exposing caller names; boxed call-site metadata keeps recursive
-parser stack usage bounded, and modern-prototype calls retain their existing
-validation paths. Self-review and security scans are clean.
+Implemented direct and typedef-backed inferred outer rows for scalar 2D
+compound literals, with fixed-dimension preservation, const/bounds/lifetime
+checks, non-evaluating `sizeof`, empty-literal diagnostics, and bounded nested
+parser depth. Eight focused tests, full host tests, `c_compat`, formatting,
+Clippy, and both Docker checks pass. See
+`references/cust-inferred-two-dimensional-array-compound-literals.md`.
 
-Next recommendation: publish this verified package, then reproduce a distinct
-roadmap semantic gap; do not repeat this old-style parameter package.
+Next recommendation: reproduce a distinct roadmap semantic gap; do not repeat
+this inferred-literal package or the earlier old-style parameter package.
+
+### Earlier completed (2027-01-01) — Old-style plain-int function parameters
+
+The old-style plain-`int` implementation and its review regressions remain
+recorded as historical completed work.
 
 ## Completed work and next recommendation
 

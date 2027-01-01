@@ -7534,6 +7534,7 @@ const ORDINARY_EXPRESSION_STACK_UNITS: usize = 2;
 const TYPE_NAME_EXPRESSION_STACK_UNITS: usize = 4;
 const ARRAY_LENGTH_EXPRESSION_STACK_UNITS: usize = 4;
 const MAX_UNARY_EXPRESSION_DEPTH: usize = 40;
+const MAX_TWO_DIMENSIONAL_INITIALIZER_UNARY_DEPTH: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RowPointerArraySlot {
@@ -13570,7 +13571,7 @@ impl Parser {
             }
             let init = if self.matches(&Token::Assign) {
                 self.last_decl_had_initializer = true;
-                self.parse_two_dimensional_array_initializer(&name, rows, columns)?
+                self.parse_two_dimensional_array_initializer(&name, Some(rows), columns)?
             } else {
                 Vec::new()
             };
@@ -13906,7 +13907,7 @@ impl Parser {
                     }
                     let init = if self.matches(&Token::Assign) {
                         self.last_decl_had_initializer = true;
-                        self.parse_two_dimensional_array_initializer(&name, len, columns)?
+                        self.parse_two_dimensional_array_initializer(&name, Some(len), columns)?
                     } else {
                         Vec::new()
                     };
@@ -14565,7 +14566,7 @@ impl Parser {
             }
             let init = if self.matches(&Token::Assign) {
                 self.last_decl_had_initializer = true;
-                self.parse_two_dimensional_array_initializer(&name, rows, columns)?
+                self.parse_two_dimensional_array_initializer(&name, Some(rows), columns)?
             } else {
                 Vec::new()
             };
@@ -14674,7 +14675,11 @@ impl Parser {
                             }
                             let init = if self.matches(&Token::Assign) {
                                 self.last_decl_had_initializer = true;
-                                self.parse_two_dimensional_array_initializer(&name, len, columns)?
+                                self.parse_two_dimensional_array_initializer(
+                                    &name,
+                                    Some(len),
+                                    columns,
+                                )?
                             } else {
                                 Vec::new()
                             };
@@ -14933,16 +14938,31 @@ impl Parser {
     fn parse_two_dimensional_array_initializer(
         &mut self,
         name: &str,
-        rows: usize,
+        rows: Option<usize>,
         columns: usize,
     ) -> CustResult<Array2DInitializer> {
+        if self.unary_expression_depth >= MAX_TWO_DIMENSIONAL_INITIALIZER_UNARY_DEPTH {
+            return Err(Self::error_at(
+                format!(
+                    "two-dimensional array initializer nesting limit of {MAX_TWO_DIMENSIONAL_INITIALIZER_UNARY_DEPTH} exceeded"
+                ),
+                self.peek_located(),
+            ));
+        }
         self.expect_opening_brace_after("two-dimensional array initializer")?;
         let mut values = Vec::new();
         if self.matches(&Token::RBrace) {
+            if rows.is_none() {
+                return Err(Self::error_at(
+                    "inferred two-dimensional array compound literal requires at least one row initializer"
+                        .to_string(),
+                    self.previous(),
+                ));
+            }
             return Ok(values);
         }
         loop {
-            if values.len() == rows {
+            if rows.is_some_and(|rows| values.len() == rows) {
                 return Err(Self::error_at(
                     format!("too many row initializers for array '{name}'"),
                     self.peek_located(),
@@ -16159,11 +16179,13 @@ impl Parser {
         field: &StructFieldDef,
     ) -> CustResult<StructInitializer> {
         match &field.ty {
-            StructFieldType::Array2D(elem_type, rows, columns) if self.check(&Token::LBrace) => {
-                Ok(StructInitializer::Array2D(
-                    self.parse_two_dimensional_array_initializer(&field.name, *rows, *columns)?,
-                ))
-            }
+            StructFieldType::Array2D(elem_type, rows, columns) if self.check(&Token::LBrace) => Ok(
+                StructInitializer::Array2D(self.parse_two_dimensional_array_initializer(
+                    &field.name,
+                    Some(*rows),
+                    *columns,
+                )?),
+            ),
             StructFieldType::Array(_, len) | StructFieldType::PointerOutputArray(_, len)
                 if self.check(&Token::LBrace) =>
             {
@@ -23369,12 +23391,16 @@ impl Parser {
                 ));
             }
             DeclType::Array(pointee, len) => {
-                let columns = if self.check(&Token::LBracket) {
+                let outer_rows = if self.check(&Token::LBracket) {
                     self.advance();
-                    let columns = self.expect_array_len()?;
+                    let rows = if self.check(&Token::RBracket) {
+                        None
+                    } else {
+                        Some(self.expect_array_len()?)
+                    };
                     self.expect_closing_bracket_after("second array cast dimension")?;
                     self.reject_multidimensional_array_cast_suffix()?;
-                    Some(columns)
+                    Some(rows)
                 } else {
                     None
                 };
@@ -23387,22 +23413,40 @@ impl Parser {
                         &type_token,
                     ));
                 }
-                return match (pointee, columns) {
+                return match (pointee, outer_rows) {
                     (PointeeType::Void, _) => {
                         unreachable!("void arrays are rejected while parsing")
                     }
-                    (PointeeType::Scalar(elem_type), Some(columns)) => Ok(Expr::Array2DLiteral {
-                        literal_id: self.allocate_compound_literal_id(),
-                        elem_type,
-                        rows: columns,
-                        columns: len,
-                        init: self.parse_two_dimensional_array_initializer(
-                            "two-dimensional array compound literal",
-                            columns,
+                    (PointeeType::Scalar(elem_type), Some(Some(rows))) => {
+                        Ok(Expr::Array2DLiteral {
+                            literal_id: self.allocate_compound_literal_id(),
+                            elem_type,
+                            rows,
+                            columns: len,
+                            init: self.parse_two_dimensional_array_initializer(
+                                "two-dimensional array compound literal",
+                                Some(rows),
+                                len,
+                            )?,
+                            read_only: compound_literal_read_only,
+                        })
+                    }
+                    (PointeeType::Scalar(elem_type), Some(None)) => {
+                        let init = self.parse_two_dimensional_array_initializer(
+                            "inferred two-dimensional array compound literal",
+                            None,
                             len,
-                        )?,
-                        read_only: compound_literal_read_only,
-                    }),
+                        )?;
+                        let rows = init.len();
+                        Ok(Expr::Array2DLiteral {
+                            literal_id: self.allocate_compound_literal_id(),
+                            elem_type,
+                            rows,
+                            columns: len,
+                            init,
+                            read_only: compound_literal_read_only,
+                        })
+                    }
                     (PointeeType::Scalar(elem_type), None) => Ok(Expr::ArrayLiteral {
                         elem_type,
                         len: Some(len),
@@ -23439,7 +23483,7 @@ impl Parser {
                     columns,
                     init: self.parse_two_dimensional_array_initializer(
                         "two-dimensional array compound literal",
-                        rows,
+                        Some(rows),
                         columns,
                     )?,
                     read_only: compound_literal_read_only,
@@ -23460,13 +23504,6 @@ impl Parser {
             };
             self.expect_closing_bracket_after("array compound literal type")?;
             let columns = if self.check(&Token::LBracket) {
-                if len.is_none() {
-                    return Err(Self::error_at(
-                        "inferred two-dimensional array compound literals are not supported"
-                            .to_string(),
-                        self.peek_located(),
-                    ));
-                }
                 self.advance();
                 let columns = self.expect_array_len()?;
                 self.expect_closing_bracket_after("second array compound literal dimension")?;
@@ -23479,17 +23516,31 @@ impl Parser {
             self.reject_function_type_suffix("function casts")?;
             self.expect_closing_paren_after("cast type")?;
             if let Some(columns) = columns {
-                let rows = len.expect("fixed row count was checked above");
+                let (rows, init) = match len {
+                    Some(rows) => (
+                        rows,
+                        self.parse_two_dimensional_array_initializer(
+                            "two-dimensional array compound literal",
+                            Some(rows),
+                            columns,
+                        )?,
+                    ),
+                    None => {
+                        let init = self.parse_two_dimensional_array_initializer(
+                            "inferred two-dimensional array compound literal",
+                            None,
+                            columns,
+                        )?;
+                        let rows = init.len();
+                        (rows, init)
+                    }
+                };
                 return Ok(Expr::Array2DLiteral {
                     literal_id: self.allocate_compound_literal_id(),
                     elem_type: ty,
                     rows,
                     columns,
-                    init: self.parse_two_dimensional_array_initializer(
-                        "two-dimensional array compound literal",
-                        rows,
-                        columns,
-                    )?,
+                    init,
                     read_only: compound_literal_read_only,
                 });
             }

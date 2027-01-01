@@ -2,6 +2,19 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2027-01-01 — Inferred 2D compound-literal oracle and stack budget
+
+- GCC and Clang accepted the new C11 fixture with `-std=c11 -Wall -Wextra
+  -Werror`; evaluated values and non-evaluating `sizeof` were checked through
+  `c_compat`. A non-static helper avoids Clang's unused-internal-declaration
+  warning while a helper call inside `sizeof` proves non-evaluation.
+- Review reproduced an empty-inferred-literal row-zero panic and a nested
+  literal host-stack abort. Empty inferred outer initialization now returns a
+  source-located diagnostic, and the shared initializer parser has a
+  conservative unary-depth budget with a small-stack regression for direct,
+  array-typedef, and fixed-2D-typedef routes.
+- Implementation and boundary details: `references/cust-inferred-two-dimensional-array-compound-literals.md`.
+
 ## 2027-01-01 — Old-style plain-int parameter review recovery
 
 - The review findings were reproduced with RED tests and addressed: all
