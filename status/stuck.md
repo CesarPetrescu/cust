@@ -9,6 +9,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- **2027-01-02 — scalar typedef row declarations (verified; no active
+  blocker):** the before-state rejected both fixed and inferred outer rows;
+  focused RED/GREEN tests, a strict native C11 fixture, independent
+  `AI_REVIEW:CLEAR`, and all five canonical host/Docker checks pass.
+
 - **2027-01-02 — inferred direct 2D declarations (verified; no active blocker):**
   the initial review's formatting-only finding was fixed, a fresh independent
   review returned `AI_REVIEW:CLEAR`, and all five canonical host/Docker checks

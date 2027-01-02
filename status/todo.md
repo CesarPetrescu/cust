@@ -4,6 +4,20 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Verified work package
 
+### Completed (2027-01-02) — Fixed and inferred rows for scalar typedef row objects
+
+Implemented `typedef int Row[3]; Row values[2]` and `Row values[]` for scalar
+row aliases in initial and comma-list declarators. Seven focused tests, a
+registered native C11 fixture, independent `AI_REVIEW:CLEAR`, and all five
+canonical host/Docker checks pass. See
+`references/cust-typedef-scalar-row-object-declarations.md`.
+
+Next recommendation: reproduce a distinct roadmap semantic gap. A bounded
+candidate is designator-driven outer inference for scalar typedef-row objects;
+require explicit acceptance fixtures for designator positions, row widths,
+const, bounds, alias qualification, and native-oracle behavior before choosing
+that representation.
+
 ### Completed (2027-01-02) — Inferred outer rows for direct scalar 2D declarations
 
 Implemented nonempty positional outer-row inference for direct `int`, `char`,
@@ -13,11 +27,8 @@ fixture, full host tests, `c_compat`, independent review, and all five canonical
 checks pass. See
 `references/cust-inferred-two-dimensional-array-declarations.md`.
 
-Next recommendation: reproduce a distinct roadmap semantic gap. A separate
-candidate is fixed and inferred outer rows for typedef-row object declarations
-(`typedef int Row[3]; Row values[2]` / `Row values[]`); require alias qualification,
-declaration-list, bounds/const, `sizeof`, and native-oracle coverage before
-choosing that representation.
+Superseded next recommendation (completed above): fixed and inferred outer rows
+for scalar typedef-row object declarations.
 
 ### Completed (2027-01-01) — Inferred outer dimensions for 2D scalar compound literals
 

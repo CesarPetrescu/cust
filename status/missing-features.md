@@ -2,6 +2,16 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2027-01-02 — Scalar typedef row objects (completed; gate passed)
+
+Scalar fixed-array typedefs now support fixed and inferred outer row counts in
+initial and declaration-list declarators across file/block/static/`for`
+storage. Seven focused tests cover execution, scalar types, row decay, const,
+bounds, missing/empty initializers, third dimensions, and non-evaluating
+`sizeof`; a registered warning-free native C11 fixture also passes. Aggregate
+row typedefs, designator-driven outer inference, and higher dimensions remain
+separate boundaries. Independent review and all five canonical checks pass.
+
 ## 2027-01-02 — Inferred outer rows for direct scalar 2D declarations (completed; gate passed)
 
 Direct scalar `T values[][C] = {{...}}` declarations now infer nonempty

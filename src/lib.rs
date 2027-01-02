@@ -13596,15 +13596,76 @@ impl Parser {
             return Ok(stmt);
         }
         if let DeclType::Array(pointee, len) = decl_type.clone() {
-            if self.check(&Token::LBracket) && !matches!(pointee, PointeeType::Struct(_)) {
-                return Err(Self::error_at(
-                    "multidimensional array declarations are not supported".to_string(),
-                    self.peek_located(),
-                ));
-            }
             match pointee {
                 PointeeType::Void => unreachable!("void arrays are rejected while parsing"),
                 PointeeType::Scalar(ty) => {
+                    if self.check(&Token::LBracket) {
+                        self.expect(Token::LBracket)?;
+                        if self.matches(&Token::RBracket) {
+                            self.expect_assign_after("inferred typedef row array declaration")?;
+                            self.last_decl_had_initializer = true;
+                            self.reject_missing_declaration_initializer_expr(
+                                "inferred typedef row array declaration",
+                            )?;
+                            let init =
+                                self.parse_two_dimensional_array_initializer(&name, None, len)?;
+                            let stmt = Stmt::Array2DDecl {
+                                name,
+                                elem_type: ty,
+                                rows: init.len(),
+                                columns: len,
+                                init,
+                                is_const: leading_const,
+                            };
+                            if require_semi && self.matches(&Token::Comma) {
+                                return self.parse_declarator_list_tail_with_base_qualifier(
+                                    stmt,
+                                    DeclType::Array(PointeeType::Scalar(ty), len),
+                                    leading_const,
+                                    declaration_base_qualifier,
+                                );
+                            }
+                            if require_semi {
+                                self.expect_semicolon_after("two-dimensional array declaration")?;
+                            }
+                            return Ok(stmt);
+                        }
+                        let rows = self.expect_array_len()?;
+                        self.expect_closing_bracket_after("typedef row array length")?;
+                        if self.check(&Token::LBracket) {
+                            return Err(Self::error_at(
+                                "arrays with more than two dimensions are not supported"
+                                    .to_string(),
+                                self.peek_located(),
+                            ));
+                        }
+                        let init = if self.matches(&Token::Assign) {
+                            self.last_decl_had_initializer = true;
+                            self.parse_two_dimensional_array_initializer(&name, Some(rows), len)?
+                        } else {
+                            Vec::new()
+                        };
+                        let stmt = Stmt::Array2DDecl {
+                            name,
+                            elem_type: ty,
+                            rows,
+                            columns: len,
+                            init,
+                            is_const: leading_const,
+                        };
+                        if require_semi && self.matches(&Token::Comma) {
+                            return self.parse_declarator_list_tail_with_base_qualifier(
+                                stmt,
+                                DeclType::Array(PointeeType::Scalar(ty), len),
+                                leading_const,
+                                declaration_base_qualifier,
+                            );
+                        }
+                        if require_semi {
+                            self.expect_semicolon_after("two-dimensional array declaration")?;
+                        }
+                        return Ok(stmt);
+                    }
                     let init = if self.matches(&Token::Assign) {
                         self.last_decl_had_initializer = true;
                         self.parse_array_initializer_or_string(&name, len, ty)?
@@ -14525,15 +14586,52 @@ impl Parser {
         }
 
         if let DeclType::Array(pointee, len) = base_type.clone() {
-            if self.check(&Token::LBracket) && !matches!(pointee, PointeeType::Struct(_)) {
-                return Err(Self::error_at(
-                    "multidimensional array declarations are not supported".to_string(),
-                    self.peek_located(),
-                ));
-            }
             return match pointee {
                 PointeeType::Void => unreachable!("void arrays are rejected while parsing"),
                 PointeeType::Scalar(ty) => {
+                    if self.check(&Token::LBracket) {
+                        self.expect(Token::LBracket)?;
+                        let (rows, init) = if self.matches(&Token::RBracket) {
+                            self.expect_assign_after("inferred typedef row array declaration")?;
+                            self.last_decl_had_initializer = true;
+                            self.reject_missing_declaration_initializer_expr(
+                                "inferred typedef row array declaration",
+                            )?;
+                            let init =
+                                self.parse_two_dimensional_array_initializer(&name, None, len)?;
+                            let rows = init.len();
+                            (rows, init)
+                        } else {
+                            let rows = self.expect_array_len()?;
+                            self.expect_closing_bracket_after("typedef row array length")?;
+                            if self.check(&Token::LBracket) {
+                                return Err(Self::error_at(
+                                    "arrays with more than two dimensions are not supported"
+                                        .to_string(),
+                                    self.peek_located(),
+                                ));
+                            }
+                            let init = if self.matches(&Token::Assign) {
+                                self.last_decl_had_initializer = true;
+                                self.parse_two_dimensional_array_initializer(
+                                    &name,
+                                    Some(rows),
+                                    len,
+                                )?
+                            } else {
+                                Vec::new()
+                            };
+                            (rows, init)
+                        };
+                        return Ok(Stmt::Array2DDecl {
+                            name,
+                            elem_type: ty,
+                            rows,
+                            columns: len,
+                            init,
+                            is_const: leading_const,
+                        });
+                    }
                     let init = if self.matches(&Token::Assign) {
                         self.last_decl_had_initializer = true;
                         self.parse_array_initializer_or_string(&name, len, ty)?

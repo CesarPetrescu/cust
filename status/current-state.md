@@ -4,6 +4,16 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2027-01-02
 
+## 2027-01-02 — Scalar typedef row objects (canonical gate passed)
+
+Fixed and inferred outer rows now work for declarations such as
+`typedef int Row[3]; Row values[2]` and `Row values[]` for `int`, `char`,
+`_Bool`, and `double`. Initial and comma-list declarators, file/block/static/
+`for` storage, row decay, `sizeof`, and alias/explicit const reuse `Array2DDecl`.
+Seven focused tests and a strict native C11 fixture pass; independent review
+returned `AI_REVIEW:CLEAR`, and all five canonical host/Docker checks pass.
+See `references/cust-typedef-scalar-row-object-declarations.md`.
+
 ## 2027-01-02 — Inferred outer rows for direct scalar 2D declarations (canonical gate passed)
 
 Direct `T values[][C]` object declarations now infer their row count from

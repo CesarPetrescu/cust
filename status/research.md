@@ -2,6 +2,20 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2027-01-02 — Scalar typedef row object declarations
+
+- The before-state rejected `typedef int Row[3]; Row values[2]` and
+  `Row values[]` with `multidimensional array declarations are not supported`
+  or `expected array length before ']'`. The parser now lowers both forms to
+  the existing `Array2DDecl` representation in initial and additional
+  declarators, preserving row width, ownership, constness, and `sizeof`.
+- GCC and Clang accepted the registered fixture with strict C11 warnings as
+  errors; Cust and the native executable both returned 0. Independent review
+  returned `AI_REVIEW:CLEAR`; formatting, strict Clippy, full Cargo tests, both
+  Docker checks, Docker runtime output `10`, and `git diff --check` pass.
+- Implementation and boundary details:
+  `references/cust-typedef-scalar-row-object-declarations.md`.
+
 ## 2027-01-02 — Direct inferred 2D declaration oracle and review
 
 - The before-state rejected `int values[][3] = {{1, 2, 3}, {4, 5, 6}};` with
