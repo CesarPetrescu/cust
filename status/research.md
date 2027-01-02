@@ -2,6 +2,21 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2027-01-02 — Designator-driven inferred 2D declarations
+
+- GCC, Clang, and `cc` accepted `designated_inferred_2d_array_declarations.c`
+  with `-std=c11 -Wall -Wextra -Werror`; native and Cust executions returned 0.
+  The registered `c_compat` suite passes.
+- A temporary 1 MiB-stack probe reproduced a host-stack abort for deeply nested
+  `sizeof` expressions in row designators. The permanent child-process regression
+  now covers direct, row-typedef, and fixed-2D-typedef routes. A safe 48 MiB
+  allocation probe was RED before the storage cap and GREEN after it; huge
+  arithmetic/allocation cases remain diagnostics.
+- Independent final review returned `AI_REVIEW:CLEAR`; formatting, strict
+  Clippy, full Cargo tests, both Docker checks, Docker runtime output `10`, and
+  `git diff --check` pass. Implementation details:
+  `references/cust-designated-inferred-2d-declarations.md`.
+
 ## 2027-01-02 — Scalar typedef row object declarations
 
 - The before-state rejected `typedef int Row[3]; Row values[2]` and

@@ -106,6 +106,28 @@ fn inferred_outer_dimension_literal_nesting_is_host_stack_bounded() {
                 "{type_name}: expected a bounded nesting diagnostic, got {error:?}"
             );
         }
+        for (declaration, type_name) in [
+            ("", "int[1][1]"),
+            ("typedef int Row[1];", "Row[]"),
+            ("typedef int Matrix[1][1];", "Matrix"),
+        ] {
+            let mut value = "0".to_string();
+            for _ in 0..41 {
+                value = format!("({type_name}){{[sizeof({value}) * 0] = {{0}}}}");
+            }
+            let source = format!("{declaration} int main(void) {{ return sizeof({value}); }}");
+            let result = std::thread::Builder::new()
+                .stack_size(1024 * 1024)
+                .spawn(move || interpret(&source).map_err(|error| error.to_string()))
+                .unwrap()
+                .join()
+                .unwrap();
+            let error = result.expect_err("deep designator nesting must be rejected");
+            assert!(
+                error.contains("nesting limit"),
+                "{type_name}: expected a bounded designator nesting diagnostic, got {error:?}"
+            );
+        }
         return;
     }
     let output = std::process::Command::new(std::env::current_exe().unwrap())

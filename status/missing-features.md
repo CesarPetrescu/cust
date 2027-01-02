@@ -2,6 +2,18 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2027-01-02 — Designator-driven inferred 2D declarations (completed; gate passed)
+
+Direct scalar and scalar row-typedef outer dimensions now support row
+designators. The implementation preserves source-order evaluation, positional
+continuation, repeated-row replacement, zero filling, const/bounds checks, and
+non-evaluating `sizeof`. A 1,048,576-element zero-filled 2D storage cap prevents
+overcommit/OOM behavior for large designators, and mixed parser-depth accounting
+bounds nested `sizeof` designators. Fourteen focused tests, the inferred-literal
+nesting regression, `c_compat`, native C11 oracles, independent review, and all
+five canonical checks pass. Aggregate row typedefs and higher dimensions remain
+excluded. See `references/cust-designated-inferred-2d-declarations.md`.
+
 ## 2027-01-02 — Scalar typedef row objects (completed; gate passed)
 
 Scalar fixed-array typedefs now support fixed and inferred outer row counts in

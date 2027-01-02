@@ -9,6 +9,12 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- **2027-01-02 — designator-driven inferred 2D declarations (verified; no active
+  blocker):** the continuation's deep-designator stack probe was converted into
+  a permanent child-process regression, and a safe RED/GREEN large-allocation
+  test led to a bounded zero-filled 2D storage cap. Focused tests, `c_compat`,
+  independent `AI_REVIEW:CLEAR`, and all five canonical host/Docker checks pass.
+
 - **2027-01-02 — scalar typedef row declarations (verified; no active
   blocker):** the before-state rejected both fixed and inferred outer rows;
   focused RED/GREEN tests, a strict native C11 fixture, independent

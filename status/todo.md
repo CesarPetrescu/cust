@@ -4,6 +4,19 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Verified work package
 
+### Completed (2027-01-02) — Designator-driven inferred 2D declarations
+
+Implemented row-designator inference for direct scalar 2D declarations and
+scalar row-typedef objects, with ordered/repeated rows, zero filling, fixed
+widths, const/bounds/non-evaluation checks, bounded large allocations, and a
+host-stack-safe nested-`sizeof` regression. Fourteen focused tests, the
+inferred-literal suite, `c_compat`, strict native C11 oracles, independent
+`AI_REVIEW:CLEAR`, and all five canonical checks pass. See
+`references/cust-designated-inferred-2d-declarations.md`.
+
+Next recommendation: reproduce a distinct roadmap semantic gap; do not repeat
+this designator/inference package or the earlier positional-inference package.
+
 ### Completed (2027-01-02) — Fixed and inferred rows for scalar typedef row objects
 
 Implemented `typedef int Row[3]; Row values[2]` and `Row values[]` for scalar
@@ -12,11 +25,8 @@ registered native C11 fixture, independent `AI_REVIEW:CLEAR`, and all five
 canonical host/Docker checks pass. See
 `references/cust-typedef-scalar-row-object-declarations.md`.
 
-Next recommendation: reproduce a distinct roadmap semantic gap. A bounded
-candidate is designator-driven outer inference for scalar typedef-row objects;
-require explicit acceptance fixtures for designator positions, row widths,
-const, bounds, alias qualification, and native-oracle behavior before choosing
-that representation.
+Superseded next recommendation (completed above): designator-driven outer
+inference for scalar typedef-row objects.
 
 ### Completed (2027-01-02) — Inferred outer rows for direct scalar 2D declarations
 

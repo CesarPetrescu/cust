@@ -933,7 +933,30 @@ enum ArrayInitializer {
     StringLiteral(Vec<i64>),
 }
 
-type Array2DInitializer = Vec<Vec<ArrayInitializer>>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Array2DRowInitializer {
+    index: usize,
+    values: Vec<ArrayInitializer>,
+}
+
+type Array2DInitializer = Vec<Array2DRowInitializer>;
+
+impl<'a> IntoIterator for &'a Array2DRowInitializer {
+    type Item = &'a ArrayInitializer;
+    type IntoIter = std::slice::Iter<'a, ArrayInitializer>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.values.iter()
+    }
+}
+
+fn array2d_initializer_len(initializer: &Array2DInitializer) -> usize {
+    initializer
+        .iter()
+        .map(|entry| entry.index.saturating_add(1))
+        .max()
+        .unwrap_or(0)
+}
 
 impl StructFieldType {
     fn contains_pointer_output_storage(
@@ -7535,6 +7558,10 @@ const TYPE_NAME_EXPRESSION_STACK_UNITS: usize = 4;
 const ARRAY_LENGTH_EXPRESSION_STACK_UNITS: usize = 4;
 const MAX_UNARY_EXPRESSION_DEPTH: usize = 40;
 const MAX_TWO_DIMENSIONAL_INITIALIZER_UNARY_DEPTH: usize = 20;
+const MAX_TWO_DIMENSIONAL_INITIALIZER_MIXED_STACK_UNITS: usize = 36;
+// Bound zero-filled interpreter storage so overcommit cannot turn a large
+// designator into an OOM kill during Vec::resize.
+const MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS: usize = 1_048_576;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RowPointerArraySlot {
@@ -13612,7 +13639,7 @@ impl Parser {
                             let stmt = Stmt::Array2DDecl {
                                 name,
                                 elem_type: ty,
-                                rows: init.len(),
+                                rows: array2d_initializer_len(&init),
                                 columns: len,
                                 init,
                                 is_const: leading_const,
@@ -13964,7 +13991,7 @@ impl Parser {
                     let stmt = Stmt::Array2DDecl {
                         name,
                         elem_type: ty,
-                        rows: init.len(),
+                        rows: array2d_initializer_len(&init),
                         columns,
                         init,
                         is_const: leading_const,
@@ -14599,7 +14626,7 @@ impl Parser {
                             )?;
                             let init =
                                 self.parse_two_dimensional_array_initializer(&name, None, len)?;
-                            let rows = init.len();
+                            let rows = array2d_initializer_len(&init);
                             (rows, init)
                         } else {
                             let rows = self.expect_array_len()?;
@@ -14804,7 +14831,7 @@ impl Parser {
                             return Ok(Stmt::Array2DDecl {
                                 name,
                                 elem_type: ty,
-                                rows: init.len(),
+                                rows: array2d_initializer_len(&init),
                                 columns,
                                 init,
                                 is_const: leading_const,
@@ -15096,13 +15123,52 @@ impl Parser {
         self.parse_array_initializer(name, len)
     }
 
+    fn parse_two_dimensional_row_index(
+        &mut self,
+        name: &str,
+        rows: Option<usize>,
+        next_row_index: usize,
+    ) -> CustResult<usize> {
+        if self.check(&Token::LBracket) {
+            let context = format!("two-dimensional array '{name}'");
+            let index = self
+                .parse_array_designator_index_with_context(&context, rows.unwrap_or(usize::MAX))?;
+            self.expect_assign_after("two-dimensional array row designator")?;
+            Ok(index)
+        } else {
+            if rows.is_some_and(|rows| next_row_index >= rows) {
+                return Err(Self::error_at(
+                    format!("too many row initializers for array '{name}'"),
+                    self.peek_located(),
+                ));
+            }
+            Ok(next_row_index)
+        }
+    }
+
+    fn next_two_dimensional_row_index(&self, row_index: usize) -> CustResult<usize> {
+        row_index.checked_add(1).ok_or_else(|| {
+            Self::error_at(
+                "array designator index is too large".to_string(),
+                self.peek_located(),
+            )
+        })
+    }
+
     fn parse_two_dimensional_array_initializer(
         &mut self,
         name: &str,
         rows: Option<usize>,
         columns: usize,
     ) -> CustResult<Array2DInitializer> {
-        if self.unary_expression_depth >= MAX_TWO_DIMENSIONAL_INITIALIZER_UNARY_DEPTH {
+        let initializer_depth = self
+            .unary_expression_depth
+            .max(self.integer_constant_conditional_depth)
+            .max(self.integer_constant_unary_depth);
+        if initializer_depth >= MAX_TWO_DIMENSIONAL_INITIALIZER_UNARY_DEPTH
+            || self.mixed_expression_stack_units()
+                >= MAX_TWO_DIMENSIONAL_INITIALIZER_MIXED_STACK_UNITS
+        {
             return Err(Self::error_at(
                 format!(
                     "two-dimensional array initializer nesting limit of {MAX_TWO_DIMENSIONAL_INITIALIZER_UNARY_DEPTH} exceeded"
@@ -15112,6 +15178,7 @@ impl Parser {
         }
         self.expect_opening_brace_after("two-dimensional array initializer")?;
         let mut values = Vec::new();
+        let mut next_row_index = 0usize;
         if self.matches(&Token::RBrace) {
             if rows.is_none() {
                 return Err(Self::error_at(
@@ -15123,20 +15190,20 @@ impl Parser {
             return Ok(values);
         }
         loop {
-            if rows.is_some_and(|rows| values.len() == rows) {
-                return Err(Self::error_at(
-                    format!("too many row initializers for array '{name}'"),
-                    self.peek_located(),
-                ));
-            }
+            let row_index = self.parse_two_dimensional_row_index(name, rows, next_row_index)?;
             if !self.check(&Token::LBrace) {
                 return Err(Self::error_at(
                     format!("expected nested row initializer for array '{name}'"),
                     self.peek_located(),
                 ));
             }
-            let row_name = format!("{name}[{}]", values.len());
-            values.push(self.parse_array_initializer(&row_name, columns)?);
+            let row_name = format!("{name}[{row_index}]");
+            next_row_index = self.next_two_dimensional_row_index(row_index)?;
+            let row = self.parse_array_initializer(&row_name, columns)?;
+            values.push(Array2DRowInitializer {
+                index: row_index,
+                values: row,
+            });
             if self.matches(&Token::RBrace) {
                 break;
             }
@@ -18901,7 +18968,10 @@ impl Parser {
                 }
                 StructInitializer::Array2D(rows) => {
                     for row in rows {
-                        self.validate_integer_constant_array_initializers(row, local_constants)?;
+                        self.validate_integer_constant_array_initializers(
+                            &row.values,
+                            local_constants,
+                        )?;
                     }
                 }
                 StructInitializer::Struct { values, .. } => {
@@ -19666,7 +19736,10 @@ impl Parser {
                 ..
             } => {
                 for row in init {
-                    self.validate_integer_constant_array_initializers(row, local_constants)?;
+                    self.validate_integer_constant_array_initializers(
+                        &row.values,
+                        local_constants,
+                    )?;
                 }
                 let row_size = checked_array_size(elem_type.size(), *columns)?;
                 checked_array_size(row_size, *rows)
@@ -23598,7 +23671,7 @@ impl Parser {
                             None,
                             len,
                         )?;
-                        let rows = init.len();
+                        let rows = array2d_initializer_len(&init);
                         Ok(Expr::Array2DLiteral {
                             literal_id: self.allocate_compound_literal_id(),
                             elem_type,
@@ -23692,7 +23765,7 @@ impl Parser {
                             None,
                             columns,
                         )?;
-                        let rows = init.len();
+                        let rows = array2d_initializer_len(&init);
                         (rows, init)
                     }
                 };
@@ -27755,6 +27828,9 @@ impl ArrayValue {
         let len = rows
             .checked_mul(columns)
             .ok_or_else(|| CustError::new("two-dimensional array element count overflow"))?;
+        if len > MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS {
+            return Err(CustError::new("two-dimensional array storage is too large"));
+        }
         let mut elements = Vec::new();
         elements
             .try_reserve_exact(len)
@@ -42420,7 +42496,7 @@ impl Interpreter {
                 StructInitializer::Array2D(rows) => {
                     for row in rows {
                         self.update_double_storage_aliases_from_array_initializers(
-                            row,
+                            &row.values,
                             visited_functions,
                             completed_functions,
                             aliases,
@@ -44954,10 +45030,12 @@ impl Interpreter {
                 } => {
                     for row in init {
                         self.validate_non_evaluating_scalar_array_initializers(
-                            row, *elem_type, aliases,
+                            &row.values,
+                            *elem_type,
+                            aliases,
                         )?;
                         self.update_double_storage_aliases_from_array_initializers(
-                            row,
+                            &row.values,
                             visited_functions,
                             completed_functions,
                             aliases,
@@ -48765,7 +48843,7 @@ impl Interpreter {
             }
             Expr::Array2DLiteral { init, .. } => {
                 for row in init {
-                    self.validate_string_span_array_initializers(row)?;
+                    self.validate_string_span_array_initializers(&row.values)?;
                 }
             }
             Expr::AggregateArrayLiteral { init, .. } => {
@@ -49320,7 +49398,7 @@ impl Interpreter {
                 }
                 StructInitializer::Array2D(rows) => {
                     for row in rows {
-                        self.validate_string_span_array_initializers(row)?;
+                        self.validate_string_span_array_initializers(&row.values)?;
                     }
                 }
                 StructInitializer::Struct { values, .. } => {
@@ -59672,9 +59750,17 @@ impl Interpreter {
         read_only: bool,
     ) -> CustResult<Value> {
         let mut array = ArrayValue::mutable_zeroed_2d(rows, columns, elem_type)?;
-        for (row_index, row) in init.iter().enumerate() {
+        for entry in init {
+            let row_index = entry.index;
+            if row_index >= rows {
+                return Err(CustError::new(format!(
+                    "row initializer index {row_index} out of bounds for length {rows}"
+                )));
+            }
+            let row_start = row_index * columns;
+            array.elements[row_start..row_start + columns].fill(0);
             let mut next_column = 0usize;
-            for initializer in row {
+            for initializer in &entry.values {
                 match initializer {
                     ArrayInitializer::Expr(expr) => {
                         array.elements[row_index * columns + next_column] =
@@ -60455,9 +60541,16 @@ impl Interpreter {
                 StructInitializer::Array2D(array_init),
             ) => {
                 let mut array = value.borrow_mut();
-                for (row_index, row) in array_init.iter().enumerate() {
+                array.elements.fill(0);
+                for entry in array_init {
+                    let row_index = entry.index;
+                    if row_index >= array.dimensions.map(|dimensions| dimensions.0).unwrap_or(0) {
+                        return Err(CustError::new("row initializer index out of bounds"));
+                    }
+                    let row_start = row_index * *columns;
+                    array.elements[row_start..row_start + *columns].fill(0);
                     let mut next_column = 0usize;
-                    for initializer in row {
+                    for initializer in &entry.values {
                         match initializer {
                             ArrayInitializer::Expr(expr) => {
                                 array.elements[row_index * *columns + next_column] =
@@ -72133,7 +72226,7 @@ impl Interpreter {
                 }
                 StructInitializer::Array2D(rows) => {
                     for row in rows {
-                        self.validate_non_evaluating_array_initializers(row)?;
+                        self.validate_non_evaluating_array_initializers(&row.values)?;
                     }
                 }
                 StructInitializer::Struct { values, .. } => {
@@ -72555,7 +72648,7 @@ impl Interpreter {
                     ..
                 } => {
                     for row in init {
-                        self.validate_non_evaluating_array_initializers(row)?;
+                        self.validate_non_evaluating_array_initializers(&row.values)?;
                         for initializer in row {
                             let value = match initializer {
                                 ArrayInitializer::Expr(value)

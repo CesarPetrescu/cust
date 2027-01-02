@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2027-01-02
 
+## 2027-01-02 — Designator-driven inferred 2D declarations (canonical gate passed)
+
+Direct scalar `T values[][C]` and scalar row-typedef objects now infer outer
+rows from row designators, including out-of-order and repeated rows, positional
+continuation, zero-filled skipped rows, source-order side effects, fixed row
+widths, const checks, row decay, and non-evaluating `sizeof`. Large indexes and
+zero-filled allocations are bounded diagnostics; nested `sizeof` designators
+retain a host-stack-safe nesting limit. Fourteen focused tests, the eight-test
+inferred-literal suite, `c_compat`, strict native C11 oracles, independent
+`AI_REVIEW:CLEAR`, and all five canonical host/Docker checks pass. See
+`references/cust-designated-inferred-2d-declarations.md`.
+
 ## 2027-01-02 — Scalar typedef row objects (canonical gate passed)
 
 Fixed and inferred outer rows now work for declarations such as
