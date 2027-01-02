@@ -160,6 +160,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_row_decay.c",
     "tests/fixtures/compat/valid/direct_two_dimensional_aggregate_field_row_decay.c",
     "tests/fixtures/compat/valid/typedef_two_dimensional_aggregate_arrays.c",
+    "tests/fixtures/compat/valid/typedef_inferred_two_dimensional_aggregate_arrays.c",
     "tests/fixtures/compat/valid/typedef_aggregate_row_pointer_objects.c",
     "tests/fixtures/compat/valid/typedef_aggregate_row_pointer_aliases.c",
     "tests/fixtures/compat/valid/typedef_aggregate_row_pointer_alias_declaration_lists.c",

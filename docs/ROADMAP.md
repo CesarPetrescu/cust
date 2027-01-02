@@ -8,6 +8,22 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: inferred outer rows for typedef-backed aggregate arrays
+
+For `typedef struct Pair Row[2];` (and the corresponding union form), an object
+declaration such as `Row values[] = {{{1, 2}, {3, 4}}, {{5, 6}, {7, 8}}};` now
+infers two outer rows. Positional row initializers work at file, automatic,
+static-local, and `for`-initializer scope, including declaration lists. The
+existing flat aggregate-array storage preserves fixed column counts, constness,
+owner/path identity, row decay, bounds, initializer order, and non-evaluating
+`sizeof`. Allocation inspection is depth-aware and bounded, including persistent
+union backing and recursive empty-aggregate metadata. Parser depth, identifier,
+token, and initializer-entry limits reject resource-exhaustion inputs safely.
+Outer row designators, inferred row-pointer array aliases, and higher dimensions
+remain excluded. Twenty-nine focused regressions, a registered native C11
+fixture, independent `AI_REVIEW:CLEAR`, and the complete host/Docker gate pass.
+See [`references/cust-typedef-inferred-aggregate-row-declarations.md`](../references/cust-typedef-inferred-aggregate-row-declarations.md).
+
 ## Completed semantic slice: inferred outer rows for direct scalar 2D declarations
 
 Direct `T values[][C] = {{...}}` object declarations now infer the outer row

@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2027-01-02 — Typedef-backed inferred aggregate rows (completed; gate passed)
+
+Positional outer-row inference for typedef-backed struct/union arrays is now
+supported across file, block, static-local, `for`, and declaration-list scopes.
+The implementation includes bounded allocation inspection, parser/designator
+depth guards, identifier/token/initializer limits, and nested compound-literal
+compatibility. Twenty-nine focused tests, a strict native C11 fixture,
+independent review, and all five canonical checks pass. Outer row designators,
+inferred row-pointer array aliases, and higher dimensions remain excluded. See
+`references/cust-typedef-inferred-aggregate-row-declarations.md`.
+
 ## 2027-01-02 — Designator-driven inferred 2D declarations (completed; gate passed)
 
 Direct scalar and scalar row-typedef outer dimensions now support row

@@ -2,6 +2,26 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2027-01-02 — Typedef-backed inferred aggregate rows review
+
+- Independent Codex review initially found unguarded field-designator recursion,
+  small-stack nested-2D parser use, and unbounded owned field-name cost. The
+  continuation added shared initializer/designator depth guards, 2 MiB-stack
+  regressions, identifier limits, and checked owned-storage accounting.
+- A follow-up review found that aggregate depth could zero the ordinary unary
+  budget. A depth-12 unary regression was RED before a bounded floor and GREEN
+  after it. A full-suite regression showed that aggregate depth must not be
+  subtracted from ordinary unary parsing; removing that subtraction restored
+  existing nested/static compound-literal behavior while retaining the separate
+  aggregate guard and mixed integer/sizeof/array-length budgets.
+- The token cap was raised to 262,144 after the existing CLI deep-conditional
+  fixtures (about 200K tokens) were preempted by the initial 131,072 cap. The
+  focused CLI diagnostic and pre-AST token-limit unit test both pass.
+- Final independent review returned `AI_REVIEW:CLEAR`. Focused typedef tests
+  pass 29/29, `c_compat` passes, and formatting, Clippy, full Cargo tests, both
+  Docker checks, and Docker runtime output `10` pass. The program-wide initializer
+  entry cap (65,536) and token cap (262,144) are deliberate resource boundaries.
+
 ## 2027-01-02 — Designator-driven inferred 2D declarations
 
 - GCC, Clang, and `cc` accepted `designated_inferred_2d_array_declarations.c`

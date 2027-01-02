@@ -4,6 +4,18 @@ Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the cu
 
 Last updated: 2027-01-02
 
+## 2027-01-02 — Typedef-backed inferred aggregate rows (canonical gate passed)
+
+Implemented positional inferred outer rows for typedef-backed aggregate arrays
+at file, automatic, static-local, and `for`-initializer scope, including
+declaration lists. Added checked allocation accounting, depth-aware shared-type
+memoization, recursive empty-aggregate and persistent-union accounting, bounded
+aggregate/designator parsing, identifier/token/initializer limits, and a small
+bounded unary-expression allowance without regressing nested compound literals.
+Twenty-nine focused tests, the registered `c_compat` fixture, independent
+`AI_REVIEW:CLEAR`, formatting, Clippy, full Cargo tests, and both Docker checks
+pass. Docker runtime output was `10`.
+
 ## 2027-01-02 — Designator-driven inferred 2D declarations (canonical gate passed)
 
 Direct scalar `T values[][C]` and scalar row-typedef objects now infer outer

@@ -4,6 +4,21 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Verified work package
 
+### Completed (2027-01-02) — Typedef-backed inferred aggregate rows
+
+Implemented positional inferred outer rows for typedef-backed struct/union
+arrays across file, block, static-local, `for`, and declaration-list scopes.
+Added bounded allocation inspection, parser/designator depth guards, identifier/
+token/initializer limits, and nested compound-literal compatibility. Twenty-nine
+focused tests, a registered native C11 fixture, independent `AI_REVIEW:CLEAR`,
+and all five canonical checks pass. See
+`references/cust-typedef-inferred-aggregate-row-declarations.md`.
+
+Next recommendation: reproduce a distinct roadmap semantic gap; do not repeat
+the inferred-row packages.
+
+## Additional verified work packages
+
 ### Completed (2027-01-02) — Designator-driven inferred 2D declarations
 
 Implemented row-designator inference for direct scalar 2D declarations and
@@ -14,8 +29,8 @@ inferred-literal suite, `c_compat`, strict native C11 oracles, independent
 `AI_REVIEW:CLEAR`, and all five canonical checks pass. See
 `references/cust-designated-inferred-2d-declarations.md`.
 
-Next recommendation: reproduce a distinct roadmap semantic gap; do not repeat
-this designator/inference package or the earlier positional-inference package.
+Superseded next recommendation (completed above): typedef-backed inferred
+aggregate rows.
 
 ### Completed (2027-01-02) — Fixed and inferred rows for scalar typedef row objects
 

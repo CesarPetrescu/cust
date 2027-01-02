@@ -2,12 +2,13 @@
 
 Use this file to log blockers that need user input or deeper research.
 
-- No active blocker remains for whole fixed 2D aggregate-field addresses in
-  bounded memory. The final independent review was APPROVED after the legacy
-  exclusion probes were changed to row addresses; focused/related/oracle tests
-  and all five canonical host/Docker checks pass.
+- Historical note: whole fixed 2D aggregate-field addresses in bounded memory
+  previously completed independent review and all five canonical host/Docker
+  checks.
 
 ## Active blockers
+
+- **2027-01-02 — typedef-backed inferred aggregate rows (verified; no active blocker):** the earlier field-designator, nested-2D stack, owned-name, unary-budget, nested-compound-literal, and token-cap findings were addressed with focused RED/GREEN regressions. Final independent review returned `AI_REVIEW:CLEAR`; all five canonical host/Docker checks and `git diff --check` pass.
 
 - **2027-01-02 — designator-driven inferred 2D declarations (verified; no active
   blocker):** the continuation's deep-designator stack probe was converted into

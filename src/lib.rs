@@ -6,6 +6,7 @@ use std::ffi::CString;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
+use std::mem::size_of;
 #[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, FromRawFd};
 #[cfg(target_os = "linux")]
@@ -352,6 +353,17 @@ const MAX_MACRO_TOKEN_PASTING_BYTES: usize = 1_048_576;
 const MAX_INCLUDE_DEPTH: usize = 32;
 const MAX_INCLUDED_SOURCE_BYTES: usize = 1_048_576;
 const MAX_AGGREGATE_STORAGE_INSPECTION_DEPTH: usize = 128;
+// Initializer parsing uses several large parser frames per aggregate level.
+// Keep this below the storage-inspection limit so a small host stack receives
+// a diagnostic instead of overflowing before the guard is reached.
+const MAX_AGGREGATE_INITIALIZER_DEPTH: usize = 32;
+const MAX_AGGREGATE_FIELD_NAME_BYTES: usize = 4_096;
+const MAX_C_IDENTIFIER_BYTES: usize = 4_096;
+// Keep enough headroom for the parser's existing deep-nesting diagnostics:
+// the CLI robustness fixtures contain about 200K tokens before those guards fire.
+const MAX_INTERPRETER_TOKENS: usize = 262_144;
+const MAX_INITIALIZER_ENTRIES: usize = 65_536;
+const AGGREGATE_INITIALIZER_STACK_UNITS: usize = 8;
 
 #[derive(Default)]
 struct PreprocessorState {
@@ -958,6 +970,49 @@ fn array2d_initializer_len(initializer: &Array2DInitializer) -> usize {
         .unwrap_or(0)
 }
 
+fn host_object_size<T>() -> CustResult<i64> {
+    i64::try_from(size_of::<T>()).map_err(|_| CustError::new("array size overflow"))
+}
+
+fn host_bytes(len: usize, element_size: usize) -> CustResult<i64> {
+    let bytes = len
+        .checked_mul(element_size)
+        .ok_or_else(|| CustError::new("array size overflow"))?;
+    i64::try_from(bytes).map_err(|_| CustError::new("array size overflow"))
+}
+
+fn host_add(left: i64, right: i64) -> CustResult<i64> {
+    left.checked_add(right)
+        .ok_or_else(|| CustError::new("array size overflow"))
+}
+
+fn host_array_storage_size(len: usize) -> CustResult<i64> {
+    let backing = host_bytes(len, size_of::<i64>())?;
+    let object = host_add(
+        host_object_size::<ArrayValue>()?,
+        host_object_size::<Rc<RefCell<ArrayValue>>>()?,
+    )?;
+    host_add(object, backing)
+}
+
+fn host_vec_storage_size<T>(len: usize) -> CustResult<i64> {
+    host_add(
+        host_object_size::<Vec<T>>()?,
+        host_bytes(len, size_of::<T>())?,
+    )
+}
+
+fn owned_name_storage_size(name: &str) -> CustResult<i64> {
+    host_add(host_object_size::<String>()?, host_bytes(name.len(), 1)?)
+}
+
+fn pointee_name_storage_size(pointee: &PointeeType) -> CustResult<i64> {
+    match pointee {
+        PointeeType::Struct(name) => owned_name_storage_size(name),
+        PointeeType::Void | PointeeType::Scalar(_) => Ok(0),
+    }
+}
+
 impl StructFieldType {
     fn contains_pointer_output_storage(
         &self,
@@ -1095,6 +1150,78 @@ impl StructFieldType {
         }
     }
 
+    fn allocation_size_inner(
+        &self,
+        struct_types: &HashMap<String, StructTypeDef>,
+        visiting: &mut HashSet<String>,
+        completed: &mut HashMap<(String, usize), i64>,
+        depth: usize,
+    ) -> CustResult<i64> {
+        match self {
+            Self::Scalar(ty) => Ok(ty.size()),
+            Self::Array(_ty, len) => host_array_storage_size(*len),
+            Self::Array2D(_ty, rows, columns) => {
+                let len = rows
+                    .checked_mul(*columns)
+                    .ok_or_else(|| CustError::new("array size overflow"))?;
+                host_array_storage_size(len)
+            }
+            Self::Struct(type_name) => {
+                if depth >= MAX_AGGREGATE_STORAGE_INSPECTION_DEPTH {
+                    return Err(CustError::new("aggregate storage nesting limit exceeded"));
+                }
+                // Cache by both type and path depth so a shallow computation
+                // cannot hide an over-limit path through the same type later.
+                let key = (type_name.clone(), depth);
+                if let Some(size) = completed.get(&key) {
+                    return Ok(*size);
+                }
+                if !visiting.insert(type_name.clone()) {
+                    return Err(CustError::new(
+                        "recursive aggregate storage is not supported",
+                    ));
+                }
+                let result = struct_types
+                    .get(type_name)
+                    .map(|aggregate| {
+                        aggregate.allocation_size_inner(
+                            struct_types,
+                            visiting,
+                            completed,
+                            depth + 1,
+                        )
+                    })
+                    .transpose()?
+                    .ok_or_else(|| CustError::new(format!("undefined struct type '{type_name}'")));
+                visiting.remove(type_name);
+                let size = host_add(result?, owned_name_storage_size(type_name)?)?;
+                completed.insert(key, size);
+                Ok(size)
+            }
+            Self::StructArray(type_name, len) => {
+                let element_size = Self::Struct(type_name.clone()).allocation_size_inner(
+                    struct_types,
+                    visiting,
+                    completed,
+                    depth,
+                )?;
+                // Even a zero-byte aggregate has a runtime element and field
+                // metadata allocation. Include the element's recursive cost and
+                // the owned vector backing for the aggregate elements.
+                let elements_size = checked_array_size(element_size.max(1), *len)?;
+                host_add(
+                    elements_size,
+                    host_vec_storage_size::<HashMap<String, StructFieldValue>>(*len)?,
+                )
+            }
+            Self::Pointer(pointee) => host_add(POINTER_SIZE, pointee_name_storage_size(pointee)?),
+            Self::PointerOutput(_) => Ok(POINTER_SIZE),
+            Self::PointerOutputArray(_, len) => {
+                host_vec_storage_size::<CharacterPointerOutput>(*len)
+            }
+        }
+    }
+
     fn size(&self, struct_types: &HashMap<String, StructTypeDef>) -> CustResult<i64> {
         self.size_inner(struct_types, &mut HashSet::new(), 0)
     }
@@ -1145,7 +1272,89 @@ impl StructFieldType {
     }
 }
 
+fn union_uses_persistent_bytes(definition: &StructTypeDef) -> bool {
+    if definition.kind != AggregateKind::Union
+        || definition.fields.is_empty()
+        || !definition
+            .fields
+            .iter()
+            .all(|field| matches!(field.ty, StructFieldType::Scalar(ty) if ty != CType::Double))
+        || !definition.fields.iter().any(|field| !field.is_const)
+    {
+        return false;
+    }
+    let storage_size = definition
+        .fields
+        .iter()
+        .filter_map(|field| match field.ty {
+            StructFieldType::Scalar(ty) => Some(ty.size()),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    !definition.fields.iter().any(|field| {
+        matches!(field.ty, StructFieldType::Scalar(ty) if ty != CType::Bool && !field.is_const && ty.size() == storage_size)
+    })
+}
+
 impl StructTypeDef {
+    fn allocation_size(&self, struct_types: &HashMap<String, StructTypeDef>) -> CustResult<i64> {
+        self.allocation_size_inner(struct_types, &mut HashSet::new(), &mut HashMap::new(), 0)
+    }
+
+    fn allocation_size_inner(
+        &self,
+        struct_types: &HashMap<String, StructTypeDef>,
+        visiting: &mut HashSet<String>,
+        completed: &mut HashMap<(String, usize), i64>,
+        depth: usize,
+    ) -> CustResult<i64> {
+        let fields_size = self
+            .fields
+            .iter()
+            .map(|field| {
+                let field_size =
+                    field
+                        .ty
+                        .allocation_size_inner(struct_types, visiting, completed, depth)?;
+                let name_size = i64::try_from(field.name.len())
+                    .map_err(|_| CustError::new("array size overflow"))?;
+                field_size
+                    .checked_add(name_size)
+                    .ok_or_else(|| CustError::new("array size overflow"))
+            })
+            .try_fold(0i64, |sum, size| {
+                sum.checked_add(size?)
+                    .ok_or_else(|| CustError::new("array size overflow"))
+            })?;
+        let metadata_size = host_add(
+            host_vec_storage_size::<StructFieldDef>(self.fields.len())?,
+            owned_name_storage_size(&self.display_name)?,
+        )?;
+        let map_size = host_add(
+            host_object_size::<HashMap<String, StructFieldValue>>()?,
+            host_bytes(self.fields.len(), size_of::<(String, StructFieldValue)>())?,
+        )?;
+        // Every materialized aggregate owns a field map, even when it has no
+        // fields or its C object size is zero.
+        let persistent_backing_size = if union_uses_persistent_bytes(self) {
+            self.fields
+                .iter()
+                .filter_map(|field| match field.ty {
+                    StructFieldType::Scalar(ty) => Some(ty.size()),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        host_add(
+            host_add(fields_size, metadata_size)?,
+            host_add(map_size, persistent_backing_size)?,
+        )
+    }
+
     fn size(&self, struct_types: &HashMap<String, StructTypeDef>) -> CustResult<i64> {
         // A directly sized aggregate object counts as the root nesting level,
         // matching SizeOfType::Struct's named-type entry path.
@@ -1877,7 +2086,10 @@ fn interpret_tokens(tokens: Vec<LocatedToken>, options: InterpretOptions) -> Cus
 
 #[cfg(test)]
 mod tests {
-    use super::{Parser, lex};
+    use super::{
+        InterpretOptions, LocatedToken, MAX_INTERPRETER_TOKENS, Parser, Token, interpret_tokens,
+        lex,
+    };
 
     #[test]
     fn nested_row_pointer_array_subscripts_store_one_index_per_level() {
@@ -1898,6 +2110,14 @@ mod tests {
         let body = format!("{:?}", program.functions["main"].body);
         assert_eq!(body.matches("index_marker").count(), 1);
         assert_eq!(body.matches("condition_marker").count(), depth);
+    }
+
+    #[test]
+    fn rejects_excess_tokens_before_ast_construction() {
+        let tokens = vec![LocatedToken::new(Token::Eof, 1, 1); MAX_INTERPRETER_TOKENS + 1];
+        let error = interpret_tokens(tokens, InterpretOptions::default())
+            .expect_err("excess tokens must be rejected before parsing");
+        assert_eq!(error.to_string(), "interpreter token limit exceeded");
     }
 }
 
@@ -7530,6 +7750,8 @@ struct Parser {
     unary_expression_depth: usize,
     type_name_expression_depth: usize,
     array_length_expression_depth: usize,
+    struct_initializer_depth: usize,
+    initializer_entries: usize,
 }
 
 const MAX_INTEGER_CONSTANT_EXPRESSION_DEPTH: usize = 64;
@@ -7655,10 +7877,23 @@ impl Parser {
             unary_expression_depth: 0,
             type_name_expression_depth: 0,
             array_length_expression_depth: 0,
+            struct_initializer_depth: 0,
+            initializer_entries: 0,
         }
     }
 
     fn parse_program(&mut self) -> CustResult<Program> {
+        if self.tokens.len() > MAX_INTERPRETER_TOKENS {
+            return Err(CustError::new("interpreter token limit exceeded"));
+        }
+        if let Some(token) = self.tokens.iter().find(|token| {
+            matches!(&token.kind, Token::Ident(name) if name.len() > MAX_C_IDENTIFIER_BYTES)
+        }) {
+            return Err(Self::error_at(
+                format!("identifier exceeds {MAX_C_IDENTIFIER_BYTES} bytes"),
+                token,
+            ));
+        }
         let mut globals = Vec::new();
         let mut functions = HashMap::new();
         let mut prototypes: HashMap<String, FunctionSignature> = HashMap::new();
@@ -13721,28 +13956,62 @@ impl Parser {
                 PointeeType::Struct(type_name) => {
                     let alias_len = len;
                     let (len, dimensions, init) = if self.matches(&Token::LBracket) {
-                        let rows = self.expect_array_len()?;
-                        self.expect_closing_bracket_after("struct array row count")?;
-                        if self.check(&Token::LBracket) {
-                            return Err(Self::error_at(
-                                "arrays with more than two dimensions are not supported"
-                                    .to_string(),
-                                self.peek_located(),
-                            ));
-                        }
-                        let columns = alias_len;
-                        let len = rows
-                            .checked_mul(columns)
-                            .ok_or_else(|| CustError::new("struct array size overflow"))?;
-                        let init = if self.matches(&Token::Assign) {
+                        if self.matches(&Token::RBracket) {
+                            if row_pointer_array_alias_count(&type_name).is_some() {
+                                return Err(Self::error_at(
+                                    "inferred row arrays over row pointer aliases are not supported"
+                                        .to_string(),
+                                    self.previous(),
+                                ));
+                            }
+                            if !self.matches(&Token::Assign) {
+                                self.expect_assign_after("inferred typedef row array declaration")?;
+                                unreachable!(
+                                    "expect_assign_after only returns Ok after consuming '='"
+                                );
+                            }
                             self.last_decl_had_initializer = true;
-                            self.parse_struct_array_2d_initializer(
-                                &name, &type_name, rows, columns,
-                            )?
+                            self.reject_missing_declaration_initializer_expr(
+                                "inferred typedef row array declaration",
+                            )?;
+                            let (init, rows) = self.parse_inferred_struct_array_2d_initializer(
+                                &name, &type_name, alias_len,
+                            )?;
+                            let len = rows
+                                .checked_mul(alias_len)
+                                .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                            if self.inferred_struct_array_storage_too_large(&type_name, len)? {
+                                return Err(Self::error_at(
+                                    "two-dimensional aggregate array storage is too large"
+                                        .to_string(),
+                                    self.previous(),
+                                ));
+                            }
+                            (len, Some(Box::new((rows, alias_len))), init)
                         } else {
-                            Vec::new()
-                        };
-                        (len, Some(Box::new((rows, columns))), init)
+                            let rows = self.expect_array_len()?;
+                            self.expect_closing_bracket_after("struct array row count")?;
+                            if self.check(&Token::LBracket) {
+                                return Err(Self::error_at(
+                                    "arrays with more than two dimensions are not supported"
+                                        .to_string(),
+                                    self.peek_located(),
+                                ));
+                            }
+                            let columns = alias_len;
+                            let len = rows
+                                .checked_mul(columns)
+                                .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                            let init = if self.matches(&Token::Assign) {
+                                self.last_decl_had_initializer = true;
+                                self.parse_struct_array_2d_initializer(
+                                    &name, &type_name, rows, columns,
+                                )?
+                            } else {
+                                Vec::new()
+                            };
+                            (len, Some(Box::new((rows, columns))), init)
+                        }
                     } else {
                         let init = if self.matches(&Token::Assign) {
                             self.last_decl_had_initializer = true;
@@ -14676,28 +14945,62 @@ impl Parser {
                 PointeeType::Struct(type_name) => {
                     let alias_len = len;
                     let (len, dimensions, init) = if self.matches(&Token::LBracket) {
-                        let rows = self.expect_array_len()?;
-                        self.expect_closing_bracket_after("struct array row count")?;
-                        if self.check(&Token::LBracket) {
-                            return Err(Self::error_at(
-                                "arrays with more than two dimensions are not supported"
-                                    .to_string(),
-                                self.peek_located(),
-                            ));
-                        }
-                        let columns = alias_len;
-                        let len = rows
-                            .checked_mul(columns)
-                            .ok_or_else(|| CustError::new("struct array size overflow"))?;
-                        let init = if self.matches(&Token::Assign) {
+                        if self.matches(&Token::RBracket) {
+                            if row_pointer_array_alias_count(&type_name).is_some() {
+                                return Err(Self::error_at(
+                                    "inferred row arrays over row pointer aliases are not supported"
+                                        .to_string(),
+                                    self.previous(),
+                                ));
+                            }
+                            if !self.matches(&Token::Assign) {
+                                self.expect_assign_after("inferred typedef row array declaration")?;
+                                unreachable!(
+                                    "expect_assign_after only returns Ok after consuming '='"
+                                );
+                            }
                             self.last_decl_had_initializer = true;
-                            self.parse_struct_array_2d_initializer(
-                                &name, &type_name, rows, columns,
-                            )?
+                            self.reject_missing_declaration_initializer_expr(
+                                "inferred typedef row array declaration",
+                            )?;
+                            let (init, rows) = self.parse_inferred_struct_array_2d_initializer(
+                                &name, &type_name, alias_len,
+                            )?;
+                            let len = rows
+                                .checked_mul(alias_len)
+                                .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                            if self.inferred_struct_array_storage_too_large(&type_name, len)? {
+                                return Err(Self::error_at(
+                                    "two-dimensional aggregate array storage is too large"
+                                        .to_string(),
+                                    self.previous(),
+                                ));
+                            }
+                            (len, Some(Box::new((rows, alias_len))), init)
                         } else {
-                            Vec::new()
-                        };
-                        (len, Some(Box::new((rows, columns))), init)
+                            let rows = self.expect_array_len()?;
+                            self.expect_closing_bracket_after("struct array row count")?;
+                            if self.check(&Token::LBracket) {
+                                return Err(Self::error_at(
+                                    "arrays with more than two dimensions are not supported"
+                                        .to_string(),
+                                    self.peek_located(),
+                                ));
+                            }
+                            let columns = alias_len;
+                            let len = rows
+                                .checked_mul(columns)
+                                .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                            let init = if self.matches(&Token::Assign) {
+                                self.last_decl_had_initializer = true;
+                                self.parse_struct_array_2d_initializer(
+                                    &name, &type_name, rows, columns,
+                                )?
+                            } else {
+                                Vec::new()
+                            };
+                            (len, Some(Box::new((rows, columns))), init)
+                        }
                     } else {
                         let init = if self.matches(&Token::Assign) {
                             self.last_decl_had_initializer = true;
@@ -15190,6 +15493,7 @@ impl Parser {
             return Ok(values);
         }
         loop {
+            self.charge_initializer_entry()?;
             let row_index = self.parse_two_dimensional_row_index(name, rows, next_row_index)?;
             if !self.check(&Token::LBrace) {
                 return Err(Self::error_at(
@@ -15280,6 +15584,7 @@ impl Parser {
             return Ok(values);
         }
         loop {
+            self.charge_initializer_entry()?;
             let context = format!("array '{name}' initializer");
             self.reject_missing_braced_initializer_element(&context)?;
             self.reject_invalid_braced_initializer_selector_element(&context, false)?;
@@ -15330,6 +15635,7 @@ impl Parser {
             return Ok(values);
         }
         loop {
+            self.charge_initializer_entry()?;
             self.reject_missing_braced_initializer_element("array compound literal initializer")?;
             self.reject_invalid_braced_initializer_selector_element(
                 "array compound literal initializer",
@@ -15825,7 +16131,42 @@ impl Parser {
         }
     }
 
+    fn charge_initializer_entry(&mut self) -> CustResult<()> {
+        self.initializer_entries = self
+            .initializer_entries
+            .checked_add(1)
+            .ok_or_else(|| CustError::new("initializer entry limit exceeded"))?;
+        if self.initializer_entries > MAX_INITIALIZER_ENTRIES {
+            return Err(CustError::new("initializer entry limit exceeded"));
+        }
+        Ok(())
+    }
+
     fn parse_struct_initializer(&mut self, type_name: &str) -> CustResult<Vec<StructInitializer>> {
+        self.with_struct_initializer_depth(|parser| {
+            parser.parse_struct_initializer_inner(type_name)
+        })
+    }
+
+    fn with_struct_initializer_depth<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> CustResult<T>,
+    ) -> CustResult<T> {
+        if self.struct_initializer_depth >= MAX_AGGREGATE_INITIALIZER_DEPTH {
+            return Err(CustError::new(
+                "aggregate initializer nesting limit exceeded",
+            ));
+        }
+        self.struct_initializer_depth += 1;
+        let result = parse(self);
+        self.struct_initializer_depth -= 1;
+        result
+    }
+
+    fn parse_struct_initializer_inner(
+        &mut self,
+        type_name: &str,
+    ) -> CustResult<Vec<StructInitializer>> {
         let struct_type = self
             .struct_types
             .get(type_name)
@@ -15843,6 +16184,7 @@ impl Parser {
             return Ok(values);
         }
         loop {
+            self.charge_initializer_entry()?;
             let context = format!("{aggregate_keyword} '{type_name}' initializer");
             self.reject_missing_braced_initializer_element(&context)?;
             self.reject_invalid_braced_initializer_selector_element(&context, true)?;
@@ -16196,6 +16538,16 @@ impl Parser {
         type_name: &str,
         fields: &[StructFieldDef],
     ) -> CustResult<(usize, String, StructInitializer, bool)> {
+        self.with_struct_initializer_depth(|parser| {
+            parser.parse_struct_designator_after_dot_inner(type_name, fields)
+        })
+    }
+
+    fn parse_struct_designator_after_dot_inner(
+        &mut self,
+        type_name: &str,
+        fields: &[StructFieldDef],
+    ) -> CustResult<(usize, String, StructInitializer, bool)> {
         let field_name = self.expect_ident_after("struct field name after '.'")?;
         let field_index = fields
             .iter()
@@ -16467,6 +16819,7 @@ impl Parser {
             {
                 let mut values = Vec::new();
                 while values.len() < *len && !self.check(&Token::RBrace) {
+                    self.charge_initializer_entry()?;
                     values.push(StructArrayInitializer::Element(
                         self.parse_row_pointer_array_initializer_value()?,
                     ));
@@ -16524,6 +16877,145 @@ impl Parser {
         }])
     }
 
+    fn inferred_struct_array_row_limit(
+        &self,
+        type_name: &str,
+        columns: usize,
+    ) -> CustResult<usize> {
+        if columns == 0 {
+            return Ok(MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS);
+        }
+        if columns > MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS {
+            return Ok(0);
+        }
+        let Some(struct_type) = self.struct_types.get(type_name) else {
+            return Ok(MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS / columns);
+        };
+        let element_size = struct_type.allocation_size(&self.struct_types)?;
+        let budget = MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS as i64;
+        let element_limit = if element_size <= 0 {
+            budget
+        } else {
+            budget / element_size
+        };
+        let element_limit = element_limit.min(budget);
+        let columns = i64::try_from(columns).map_err(|_| CustError::new("array size overflow"))?;
+        let rows = element_limit / columns;
+        usize::try_from(rows).map_err(|_| CustError::new("array size overflow"))
+    }
+
+    fn inferred_struct_array_storage_too_large(
+        &self,
+        type_name: &str,
+        len: usize,
+    ) -> CustResult<bool> {
+        if len > MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS {
+            return Ok(true);
+        }
+        let Some(struct_type) = self.struct_types.get(type_name) else {
+            return Ok(false);
+        };
+        let element_size = struct_type.allocation_size(&self.struct_types)?;
+        let len = i64::try_from(len).map_err(|_| CustError::new("array size overflow"))?;
+        let storage_size = element_size
+            .checked_mul(len)
+            .ok_or_else(|| CustError::new("array size overflow"))?;
+        Ok(storage_size > MAX_TWO_DIMENSIONAL_ARRAY_ELEMENTS as i64)
+    }
+
+    fn parse_inferred_struct_array_2d_initializer(
+        &mut self,
+        name: &str,
+        type_name: &str,
+        columns: usize,
+    ) -> CustResult<(Vec<StructArrayInitializer>, usize)> {
+        self.reject_missing_declaration_initializer_expr("struct array declaration")?;
+        self.expect_opening_brace_after("struct array initializer")?;
+        let mut values = Vec::new();
+        let mut rows = 0usize;
+        let row_limit = self.inferred_struct_array_row_limit(type_name, columns)?;
+        if self.matches(&Token::RBrace) {
+            return Err(Self::error_at(
+                "inferred two-dimensional array initializer requires at least one row initializer"
+                    .to_string(),
+                self.previous(),
+            ));
+        }
+        loop {
+            self.charge_initializer_entry()?;
+            if rows >= row_limit {
+                return Err(Self::error_at(
+                    "two-dimensional aggregate array storage is too large".to_string(),
+                    self.peek_located(),
+                ));
+            }
+            if self.check(&Token::LBracket) {
+                return Err(Self::error_at(
+                    "designator-driven inferred aggregate row initializers are not supported"
+                        .to_string(),
+                    self.peek_located(),
+                ));
+            }
+            if !self.check(&Token::LBrace) {
+                return Err(Self::error_at(
+                    format!("expected nested row initializer for array '{name}'"),
+                    self.peek_located(),
+                ));
+            }
+            let row_init = self.parse_struct_array_initializer(name, type_name, columns)?;
+            let row = rows;
+            let mut next_positional_index = 0usize;
+            for initializer in row_init {
+                match initializer {
+                    StructArrayInitializer::Element(element) => {
+                        let index = row
+                            .checked_mul(columns)
+                            .and_then(|base| base.checked_add(next_positional_index))
+                            .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                        values.push(StructArrayInitializer::Designated {
+                            index,
+                            value: element,
+                            replaces_whole_element: !self
+                                .row_pointer_array_element_type_is_hidden(type_name),
+                        });
+                        next_positional_index += 1;
+                    }
+                    StructArrayInitializer::Designated {
+                        index,
+                        value,
+                        replaces_whole_element,
+                    } => {
+                        let flat_index = row
+                            .checked_mul(columns)
+                            .and_then(|base| base.checked_add(index))
+                            .ok_or_else(|| CustError::new("struct array size overflow"))?;
+                        values.push(StructArrayInitializer::Designated {
+                            index: flat_index,
+                            value,
+                            replaces_whole_element,
+                        });
+                        next_positional_index = index + 1;
+                    }
+                }
+            }
+            rows = rows
+                .checked_add(1)
+                .ok_or_else(|| CustError::new("struct array size overflow"))?;
+            if self.check(&Token::RBrace) {
+                break;
+            }
+            if self.matches(&Token::Comma) {
+                if self.check(&Token::RBrace) {
+                    break;
+                }
+                continue;
+            }
+            self.expect_closing_brace_after("struct array row initializer")?;
+        }
+        self.expect_closing_brace_after("struct array initializer")?;
+        Ok((values, rows))
+    }
+
     fn parse_struct_array_2d_initializer(
         &mut self,
         name: &str,
@@ -16538,6 +17030,7 @@ impl Parser {
         let mut next_element = None;
         let mut element_continuation_row = None;
         while !self.check(&Token::RBrace) {
+            self.charge_initializer_entry()?;
             let element_count = rows
                 .checked_mul(columns)
                 .ok_or_else(|| CustError::new("struct array size overflow"))?;
@@ -16670,6 +17163,7 @@ impl Parser {
             return Ok(values);
         }
         loop {
+            self.charge_initializer_entry()?;
             let context = format!("struct array '{name}' initializer");
             self.reject_missing_braced_initializer_element(&context)?;
             self.reject_invalid_braced_initializer_selector_element(&context, false)?;
@@ -16747,6 +17241,7 @@ impl Parser {
             return Ok(values);
         }
         loop {
+            self.charge_initializer_entry()?;
             self.reject_missing_braced_initializer_element(
                 "aggregate array compound literal initializer",
             )?;
@@ -17240,6 +17735,14 @@ impl Parser {
                 } else {
                     self.parse_declarator_name(&format!("{keyword} field name after type"))?
                 };
+                if name.len() > MAX_AGGREGATE_FIELD_NAME_BYTES {
+                    return Err(Self::error_at(
+                        format!(
+                            "aggregate field name exceeds {MAX_AGGREGATE_FIELD_NAME_BYTES} bytes"
+                        ),
+                        self.previous(),
+                    ));
+                }
                 if self.check(&Token::Colon) {
                     return Err(Self::error_at(
                         "bit-field aggregate fields are not supported".to_string(),
@@ -23209,6 +23712,7 @@ impl Parser {
         if self.integer_constant_conditional_depth == 0
             && self.type_name_expression_depth == 0
             && self.array_length_expression_depth == 0
+            && self.struct_initializer_depth == 0
         {
             MAX_UNARY_EXPRESSION_DEPTH
         } else {
@@ -23229,6 +23733,11 @@ impl Parser {
                 .saturating_sub(integer_depth)
                 .saturating_sub(type_name_units)
                 .saturating_sub(array_length_units);
+            // Aggregate initializer depth has its own parser-frame guard. Do
+            // not charge it against ordinary unary expressions here: existing
+            // nested compound literals remain valid, while grouped expressions
+            // still retain the bounded mixed-expression allowance.
+            let remaining_units = remaining_units.max(ORDINARY_EXPRESSION_STACK_UNITS * 4);
             MAX_INTEGER_CONSTANT_OPERAND_DEPTH
                 .min(remaining_units / ORDINARY_EXPRESSION_STACK_UNITS)
         }
@@ -23244,11 +23753,15 @@ impl Parser {
         let array_length_units = self
             .array_length_expression_depth
             .saturating_mul(ARRAY_LENGTH_EXPRESSION_STACK_UNITS);
+        let aggregate_units = self
+            .struct_initializer_depth
+            .saturating_mul(AGGREGATE_INITIALIZER_STACK_UNITS);
         MAX_INTEGER_CONSTANT_EXPRESSION_DEPTH.min(
             MAX_MIXED_EXPRESSION_STACK_UNITS
                 .saturating_sub(ordinary_units)
                 .saturating_sub(type_name_units)
-                .saturating_sub(array_length_units),
+                .saturating_sub(array_length_units)
+                .saturating_sub(aggregate_units),
         )
     }
 
@@ -23266,6 +23779,10 @@ impl Parser {
             .saturating_add(
                 self.array_length_expression_depth
                     .saturating_mul(ARRAY_LENGTH_EXPRESSION_STACK_UNITS),
+            )
+            .saturating_add(
+                self.struct_initializer_depth
+                    .saturating_mul(AGGREGATE_INITIALIZER_STACK_UNITS),
             )
     }
 
@@ -31952,28 +32469,7 @@ impl Interpreter {
     }
 
     fn scalar_union_uses_persistent_bytes(definition: &StructTypeDef) -> bool {
-        if definition.kind != AggregateKind::Union
-            || definition.fields.is_empty()
-            || !definition
-                .fields
-                .iter()
-                .all(|field| matches!(field.ty, StructFieldType::Scalar(ty) if ty != CType::Double))
-            || !definition.fields.iter().any(|field| !field.is_const)
-        {
-            return false;
-        }
-        let storage_size = definition
-            .fields
-            .iter()
-            .filter_map(|field| match field.ty {
-                StructFieldType::Scalar(ty) => Some(ty.size()),
-                _ => None,
-            })
-            .max()
-            .unwrap_or(0);
-        !definition.fields.iter().any(|field| {
-            matches!(field.ty, StructFieldType::Scalar(ty) if ty != CType::Bool && !field.is_const && ty.size() == storage_size)
-        })
+        union_uses_persistent_bytes(definition)
     }
 
     fn scalar_union_persistent_prefix(
@@ -60248,10 +60744,10 @@ impl Interpreter {
             fields.insert(
                 UNION_OBJECT_BYTES_FIELD.to_string(),
                 StructFieldValue::Array {
-                    value: Rc::new(RefCell::new(ArrayValue::mutable_zeroed(
+                    value: Rc::new(RefCell::new(ArrayValue::mutable_zeroed_checked(
                         struct_type.size(&self.struct_types)? as usize,
                         CType::Char,
-                    ))),
+                    )?)),
                     is_const: false,
                 },
             );
@@ -60399,7 +60895,7 @@ impl Interpreter {
                 is_const: field.is_const,
             }),
             StructFieldType::Array(elem_type, len) => {
-                let mut array = ArrayValue::mutable_zeroed(*len, *elem_type);
+                let mut array = ArrayValue::mutable_zeroed_checked(*len, *elem_type)?;
                 array.read_only = field.is_const;
                 Ok(StructFieldValue::Array {
                     value: Rc::new(RefCell::new(array)),
