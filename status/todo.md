@@ -4,6 +4,21 @@ The [product roadmap](../docs/ROADMAP.md) is authoritative for task selection. C
 
 ## Verified work package
 
+### Completed (2027-01-02) — Inferred outer rows for direct scalar 2D declarations
+
+Implemented nonempty positional outer-row inference for direct `int`, `char`,
+`_Bool`, and `double` 2D object declarations across file/block/static/`for`
+storage and declaration lists. Nine focused tests, a registered native C11
+fixture, full host tests, `c_compat`, independent review, and all five canonical
+checks pass. See
+`references/cust-inferred-two-dimensional-array-declarations.md`.
+
+Next recommendation: reproduce a distinct roadmap semantic gap. A separate
+candidate is fixed and inferred outer rows for typedef-row object declarations
+(`typedef int Row[3]; Row values[2]` / `Row values[]`); require alias qualification,
+declaration-list, bounds/const, `sizeof`, and native-oracle coverage before
+choosing that representation.
+
 ### Completed (2027-01-01) — Inferred outer dimensions for 2D scalar compound literals
 
 Implemented direct and typedef-backed inferred outer rows for scalar 2D

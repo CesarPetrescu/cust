@@ -88,6 +88,7 @@ const COMPAT_FIXTURES: &[&str] = &[
     "tests/fixtures/compat/valid/two_dimensional_scalar_array_compound_literals.c",
     "tests/fixtures/compat/valid/fixed_two_dimensional_double_array_compound_literals.c",
     "tests/fixtures/compat/valid/inferred_two_dimensional_array_compound_literals.c",
+    "tests/fixtures/compat/valid/inferred_two_dimensional_scalar_array_declarations.c",
     "tests/fixtures/compat/valid/predefined_func_name.c",
     #[cfg(target_os = "linux")]
     "tests/fixtures/compat/valid/predefined_file_line.c",

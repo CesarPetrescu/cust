@@ -13884,6 +13884,43 @@ impl Parser {
         };
         if self.matches(&Token::LBracket) {
             let (len, init) = if self.matches(&Token::RBracket) {
+                if self.matches(&Token::LBracket) {
+                    let columns = self.expect_array_len()?;
+                    self.expect_closing_bracket_after("second array dimension")?;
+                    if self.check(&Token::LBracket) {
+                        return Err(Self::error_at(
+                            "arrays with more than two dimensions are not supported".to_string(),
+                            self.peek_located(),
+                        ));
+                    }
+                    self.expect_assign_after("inferred two-dimensional array declaration")?;
+                    self.last_decl_had_initializer = true;
+                    self.reject_missing_declaration_initializer_expr(
+                        "inferred two-dimensional array declaration",
+                    )?;
+                    let init =
+                        self.parse_two_dimensional_array_initializer(&name, None, columns)?;
+                    let stmt = Stmt::Array2DDecl {
+                        name,
+                        elem_type: ty,
+                        rows: init.len(),
+                        columns,
+                        init,
+                        is_const: leading_const,
+                    };
+                    if require_semi && self.matches(&Token::Comma) {
+                        return self.parse_declarator_list_tail_with_base_qualifier(
+                            stmt,
+                            DeclType::Scalar(ty),
+                            leading_const,
+                            declaration_base_qualifier.clone(),
+                        );
+                    }
+                    if require_semi {
+                        self.expect_semicolon_after("two-dimensional array declaration")?;
+                    }
+                    return Ok(stmt);
+                }
                 if !self.matches(&Token::Assign) {
                     self.expect_assign_after("inferred array declaration")?;
                     unreachable!("expect_assign_after only returns Ok after consuming '='")
@@ -14649,6 +14686,32 @@ impl Parser {
             DeclType::Scalar(ty) => {
                 if self.matches(&Token::LBracket) {
                     let (len, init) = if self.matches(&Token::RBracket) {
+                        if self.matches(&Token::LBracket) {
+                            let columns = self.expect_array_len()?;
+                            self.expect_closing_bracket_after("second array dimension")?;
+                            if self.check(&Token::LBracket) {
+                                return Err(Self::error_at(
+                                    "arrays with more than two dimensions are not supported"
+                                        .to_string(),
+                                    self.peek_located(),
+                                ));
+                            }
+                            self.expect_assign_after("inferred two-dimensional array declaration")?;
+                            self.last_decl_had_initializer = true;
+                            self.reject_missing_declaration_initializer_expr(
+                                "inferred two-dimensional array declaration",
+                            )?;
+                            let init =
+                                self.parse_two_dimensional_array_initializer(&name, None, columns)?;
+                            return Ok(Stmt::Array2DDecl {
+                                name,
+                                elem_type: ty,
+                                rows: init.len(),
+                                columns,
+                                init,
+                                is_const: leading_const,
+                            });
+                        }
                         if !self.matches(&Token::Assign) {
                             self.expect_assign_after("inferred array declaration")?;
                             unreachable!("expect_assign_after only returns Ok after consuming '='")
@@ -14954,7 +15017,7 @@ impl Parser {
         if self.matches(&Token::RBrace) {
             if rows.is_none() {
                 return Err(Self::error_at(
-                    "inferred two-dimensional array compound literal requires at least one row initializer"
+                    "inferred two-dimensional array initializer requires at least one row initializer"
                         .to_string(),
                     self.previous(),
                 ));

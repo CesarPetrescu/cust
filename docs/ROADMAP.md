@@ -8,6 +8,19 @@ Choose work by user-visible semantic value, not by the next number in a diagnost
 
 Before implementation, name (1) an example C program currently rejected or handled incorrectly, (2) the intended supported and excluded shapes, (3) the ownership/const/lifetime and non-evaluation consequences, and (4) the tests that would establish completion. Compare portable behavior with a C11 compiler when useful, but never execute user programs by compiling them as Cust's runtime. Reject a candidate that only inventories more syntax tokens without a real fallback or capability gap. A diagnostic fix is appropriate when a concrete malformed input currently produces a misleading, generic, or unsafe result; it should not become a sequence of speculative token-by-token audits.
 
+## Completed semantic slice: inferred outer rows for direct scalar 2D declarations
+
+Direct `T values[][C] = {{...}}` object declarations now infer the outer row
+count from nonempty positional nested row initializers. The slice covers `int`,
+`char`, `_Bool`, and `double` at file scope, in blocks and static locals, in
+`for` initializers, and in declaration lists. Fixed column counts and the
+existing `Array2DDecl` storage preserve bounds, constness, ownership, initializer
+execution, and non-evaluating `sizeof`. Typedef-row object declarations,
+aggregate 2D literals, designator-driven outer inference, and higher dimensions
+remain excluded. Nine focused regressions, a registered native C11 fixture, an
+independent `AI_REVIEW:CLEAR`, and the complete host/Docker gate pass. See
+[`references/cust-inferred-two-dimensional-array-declarations.md`](../references/cust-inferred-two-dimensional-array-declarations.md).
+
 ## Completed semantic slice: direct 2D array row expressions in bounded memory
 
 A direct fixed 2D scalar array used as `values + N` or `N + values` now reaches

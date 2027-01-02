@@ -9,6 +9,11 @@ Use this file to log blockers that need user input or deeper research.
 
 ## Active blockers
 
+- **2027-01-02 — inferred direct 2D declarations (verified; no active blocker):**
+  the initial review's formatting-only finding was fixed, a fresh independent
+  review returned `AI_REVIEW:CLEAR`, and all five canonical host/Docker checks
+  plus `git diff --check` pass.
+
 - **2027-01-01 — inferred 2D compound literals (verified; no active code or
   verification blocker):** the empty-literal panic and nested-literal stack
   findings have focused regressions and fixes. The eight-test focused suite,

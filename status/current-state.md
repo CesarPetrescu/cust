@@ -2,7 +2,20 @@
 
 Task-selection authority is [the product roadmap](../docs/ROADMAP.md) and the current guidance at the top of [`status/todo.md`](todo.md). Dated “next” notes below record their historical checkpoints, not a command to continue diagnostic audits.
 
-Last updated: 2027-01-01
+Last updated: 2027-01-02
+
+## 2027-01-02 — Inferred outer rows for direct scalar 2D declarations (canonical gate passed)
+
+Direct `T values[][C]` object declarations now infer their row count from
+nonempty positional nested initializers for `int`, `char`, `_Bool`, and `double`.
+File-scope, block, static-local, `for`-initializer, and declaration-list routes
+reuse `Array2DDecl`, preserving bounds, constness, ownership, one-time initializer
+evaluation, and `sizeof`. Empty/missing initializers and adjacent invalid shapes
+remain diagnostics; typedef-row objects, aggregate 2D literals, designator-driven
+inference, and higher dimensions stay excluded. Nine focused tests, the full
+2,826-test interpreter suite, `c_compat`, independent `AI_REVIEW:CLEAR`, and all
+five canonical host/Docker checks pass. See
+`references/cust-inferred-two-dimensional-array-declarations.md`.
 
 ## 2027-01-01 — Inferred outer dimensions for 2D scalar compound literals (canonical gate passed)
 

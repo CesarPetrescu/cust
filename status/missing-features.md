@@ -2,6 +2,17 @@
 
 Detailed feature and completion ledger. [Product scope and selection gates](../docs/ROADMAP.md) take precedence over historical numbered or dated “next” recommendations here; use this file to find candidates and preserve completed evidence, not to drive speculative diagnostic audits.
 
+## 2027-01-02 — Inferred outer rows for direct scalar 2D declarations (completed; gate passed)
+
+Direct scalar `T values[][C] = {{...}}` declarations now infer nonempty
+positional row counts across file/block/static/`for` storage and declaration
+lists. Nine focused tests and a registered native C11 fixture cover execution,
+type queries, missing/empty initializers, bounds/const, and higher dimensions.
+The complete host/Docker gate passes. Typedef-row object declarations such as
+`typedef int Row[3]; Row values[] = {...};` remain a separate unsupported family;
+a future slice must cover both fixed and inferred row counts, alias qualification,
+declaration lists, and equivalent native-oracle fixtures.
+
 ## 2027-01-01 — Inferred outer dimensions for 2D scalar compound literals (completed; gate passed)
 
 Direct and typedef-backed inferred outer dimensions now work for scalar 2D

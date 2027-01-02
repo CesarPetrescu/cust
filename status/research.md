@@ -2,6 +2,18 @@
 
 Research notes for the autonomous agent. Add links, summaries, and decisions here.
 
+## 2027-01-02 — Direct inferred 2D declaration oracle and review
+
+- The before-state rejected `int values[][3] = {{1, 2, 3}, {4, 5, 6}};` with
+  `expected '=' after inferred array declaration, found LBracket`. The new
+  positional nested-initializer fixture passes under Cust and native C11 with
+  `-Wall -Wextra -Werror`; `c_compat` also passes the complete registered suite.
+- Independent review initially found only formatting drift. After `cargo fmt`,
+  focused declaration and compound-literal suites remained green and a fresh
+  review returned `AI_REVIEW:CLEAR`. The final host/Docker gate passed.
+- Implementation and boundary details:
+  `references/cust-inferred-two-dimensional-array-declarations.md`.
+
 ## 2027-01-01 — Inferred 2D compound-literal oracle and stack budget
 
 - GCC and Clang accepted the new C11 fixture with `-std=c11 -Wall -Wextra
